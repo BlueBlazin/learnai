@@ -8,6 +8,7 @@
     "core:window:allow-start-dragging",
     "opener:default",
     "allow-list-tracks",
+    "allow-get-track-primer",
     "allow-list-problems",
     "allow-get-problem",
     "allow-read-solution",
@@ -49,6 +50,7 @@
     "allow-editor-send",
     "allow-editor-stop",
     "allow-editor-install",
-    "allow-editor-docs"
+    "allow-editor-docs",
+    "allow-run-scratch"
   ]
 }

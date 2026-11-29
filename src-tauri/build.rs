@@ -3,6 +3,7 @@
 /// the main window; a command missing from either place is rejected at runtime.
 const COMMANDS: &[&str] = &[
     "list_tracks",
+    "get_track_primer",
     "list_problems",
     "get_problem",
     "read_solution",
@@ -45,6 +46,7 @@ const COMMANDS: &[&str] = &[
     "editor_stop",
     "editor_install",
     "editor_docs",
+    "run_scratch",
 ];
 
 /// Fails the build when a command has no grant in `capabilities/default.json`. Without
