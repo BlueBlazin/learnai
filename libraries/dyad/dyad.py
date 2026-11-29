@@ -1033,9 +1033,16 @@ class Tensor:
     # ---- dyad-expand-broadcast ----
 
     def expand(self, *sizes):
-        """Broadcast to ``sizes`` without copying: a stretched or new axis gets stride 0.
+        """A view of ``self`` broadcast to ``sizes``: separate ints or one tuple or list.
 
-        Shapes align from the right. ``-1`` keeps the size of an existing axis.
+        Shapes align from the right. An axis of size 1 takes any size of 0 or more,
+        every other axis keeps its size, and ``-1`` stands for the size an axis has.
+        Sizes beyond the axes of ``self`` are new leading axes, and ``-1`` is not
+        allowed for one. An axis whose size changes gets stride 0, an axis whose size
+        stays keeps its stride, and a new axis left at size 1 gets the stride PyTorch
+        gives it. Raises ``RuntimeError`` for fewer sizes than axes, for a size that
+        differs from an axis whose size is not 1, and for a negative size other than
+        ``-1``.
         """
         sizes = _unpack(sizes)
         if len(sizes) < self.ndim:
@@ -1074,7 +1081,13 @@ class Tensor:
     # ---- dyad-view-reshape ----
 
     def view(self, *shape):
-        """The same elements under a new shape, with no copy. Raises when no strides express it."""
+        """The same elements in the same row-major order under ``shape``, as a view.
+
+        ``shape`` is separate ints or one tuple or list, and one entry may be ``-1``:
+        it is replaced by the size that makes the element counts agree. Raises
+        ``RuntimeError`` when the shape does not hold ``numel()`` elements, and when
+        no strides over this storage show the elements in that shape (PyTorch's rule).
+        """
         shape = _infer_size(_unpack(shape), self.numel())
         strides = _view_strides(self.shape, self._strides, shape)
         if strides is None:
@@ -1085,7 +1098,11 @@ class Tensor:
         return self._make_view(shape, strides, self._offset)
 
     def reshape(self, *shape):
-        """A view when one exists, otherwise a contiguous copy with the new shape."""
+        """What ``view(shape)`` returns when a view exists, and otherwise a copy.
+
+        The copy is a new contiguous tensor of that shape that owns its storage. The
+        errors for the shape are those of ``view``.
+        """
         shape = _infer_size(_unpack(shape), self.numel())
         strides = _view_strides(self.shape, self._strides, shape)
         if strides is None:
@@ -1093,7 +1110,12 @@ class Tensor:
         return self._make_view(shape, strides, self._offset)
 
     def flatten(self, start_dim=0, end_dim=-1):
-        """Merge axes ``start_dim`` through ``end_dim`` into one."""
+        """Merge axes ``start_dim`` through ``end_dim`` into one, as ``reshape`` does.
+
+        When the two name one axis, the result is ``self`` itself. A 0-d tensor gives
+        shape ``(1,)``. Raises ``RuntimeError`` when ``start_dim`` comes after
+        ``end_dim`` and ``IndexError`` for an axis out of range.
+        """
         if self.ndim == 0:
             return self.reshape(1)
         start, end = _normalize_dim(start_dim, self.ndim), _normalize_dim(end_dim, self.ndim)
@@ -1105,7 +1127,12 @@ class Tensor:
         return self.reshape(self.shape[:start] + (merged,) + self.shape[end + 1 :])
 
     def unflatten(self, dim, sizes):
-        """Split axis ``dim`` into axes of the given ``sizes``. One of them may be -1."""
+        """Split axis ``dim`` into axes of the given ``sizes``, as a view.
+
+        ``sizes`` is a tuple or a list, and one entry may be ``-1``. Raises
+        ``RuntimeError`` when the sizes do not multiply to the size of the axis and
+        for a 0-d tensor, and ``IndexError`` for ``dim`` out of range.
+        """
         if self.ndim == 0:
             raise RuntimeError("Dimension specified as 0 but tensor has no dimensions")
         dim = _normalize_dim(dim, self.ndim)
@@ -1121,7 +1148,14 @@ class Tensor:
     # ---- dyad-dtypes ----
 
     def to(self, target):
-        """Convert to a dtype, or move to a device. Returns ``self`` when nothing changes."""
+        """This tensor with the dtype ``target``, or on the device ``target``.
+
+        With the dtype of ``self``, the result is ``self`` itself. Another dtype gives
+        a new contiguous tensor that owns its storage, with the shape and device of
+        ``self`` and every element cast, in one call of the device's ``copy`` kernel.
+        A ``target`` that is not a ``DType`` names a device and is handed to
+        ``_to_device``, which lesson dyad-devices writes.
+        """
         if not isinstance(target, DType):
             return self._to_device(target)  # dyad-devices
         if target is self.dtype:
@@ -1132,15 +1166,19 @@ class Tensor:
         return out
 
     def float(self):
+        """``to(float32)``."""
         return self.to(float32)
 
     def double(self):
+        """``to(float64)``."""
         return self.to(float64)
 
     def long(self):
+        """``to(int64)``."""
         return self.to(int64)
 
     def bool(self):
+        """``to(bool)``."""
         return self.to(bool)
 
     # ---- dyad-elementwise ----
@@ -1712,10 +1750,13 @@ def randn(*size, generator, dtype=None, device=None):
 
 
 def broadcast_shapes(*shapes):
-    """The shape that all ``shapes`` broadcast to.
+    """The shape that all ``shapes`` broadcast to, as a tuple.
 
-    Shapes align from the right. On each axis the sizes must agree, except that a
-    size of 1 (or a missing axis) stretches to match.
+    Each shape is a tuple or a list of sizes, or one int, which stands for a shape
+    with one axis. Shapes align from the right. On each axis the sizes must agree,
+    except that a size of 1 (or a missing axis) stretches to match. No shapes give
+    ``()``. Raises ``RuntimeError`` when two sizes on one axis differ and neither
+    is 1.
     """
     shapes = [(shape,) if isinstance(shape, int) else tuple(shape) for shape in shapes]
     result = []
@@ -1734,11 +1775,15 @@ def broadcast_shapes(*shapes):
 
 
 def broadcast_to(input, size):
+    """``input.expand(size)``. ``size`` is a tuple or a list."""
     return input.expand(size)
 
 
 def broadcast_tensors(*tensors):
-    """Views of all ``tensors`` expanded to their common shape."""
+    """A tuple with one view per tensor, each expanded to the shape they all broadcast to.
+
+    Raises ``RuntimeError`` when the shapes do not broadcast.
+    """
     shape = broadcast_shapes(*[t.shape for t in tensors])
     return tuple(t.expand(shape) for t in tensors)
 
@@ -1747,7 +1792,12 @@ def broadcast_tensors(*tensors):
 
 
 def _infer_size(shape, numel):
-    """Replace one ``-1`` in ``shape`` so that it holds ``numel`` elements, and check the total."""
+    """``shape`` as a tuple, with its one ``-1`` replaced so that it holds ``numel`` elements.
+
+    Raises ``RuntimeError`` for two ``-1`` entries, for a size below ``-1``, for a
+    ``-1`` that no whole size satisfies, for a ``-1`` beside sizes that multiply to
+    0, and for a shape without ``-1`` whose sizes do not multiply to ``numel``.
+    """
     shape = list(shape)
     known, unknown = 1, None
     for i, n in enumerate(shape):
@@ -1776,12 +1826,17 @@ def _infer_size(shape, numel):
 def _view_strides(old_shape, old_strides, new_shape):
     """Strides that show the same elements under ``new_shape``, or ``None`` when a copy is needed.
 
-    A port of PyTorch's ``computeStride``. Walking from the last axis, the old axes
-    fall into chunks. Inside a chunk each stride equals the size times the stride of
-    the axis to its right, so the chunk is one evenly spaced run of elements in
-    storage. New axes are then cut from that run, also from the right. A chunk must
-    be used up by new axes exactly: a new axis can split a chunk but cannot span two.
+    The two shapes hold the same number of elements. With the returned strides and
+    the old offset, the row-major order of ``new_shape`` visits the cells that the
+    row-major order of the old record visits, in the same order. The answer is the
+    one PyTorch's ``computeStride`` gives, also for axes of size 1 and for a tensor
+    with no elements.
     """
+    # Walking from the last axis, the old axes fall into chunks. Inside a chunk each
+    # stride equals the size times the stride of the axis to its right, so the chunk
+    # is one evenly spaced run of elements in storage. New axes are then cut from that
+    # run, also from the right. A chunk must be used up by new axes exactly: a new
+    # axis can split a chunk but cannot span two.
     if math.prod(old_shape) == 0:
         same = tuple(old_shape) == tuple(new_shape)
         return tuple(old_strides) if same else _contiguous_strides(new_shape)
@@ -1822,6 +1877,8 @@ def result_type(*operands):
     Python scalars. Each group is promoted on its own. A later group changes the
     result only when its category is higher (bool, then integer, then float): a float
     scalar turns an int64 tensor into float32, and it leaves a float32 tensor alone.
+    There is at least one operand. A scalar that is not a bool, an int, or a float
+    raises ``TypeError``.
     """
     groups = [None, None, None]
     for operand in operands:

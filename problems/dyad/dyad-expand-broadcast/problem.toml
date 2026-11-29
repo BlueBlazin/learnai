@@ -1,0 +1,16 @@
+id = "dyad-expand-broadcast"
+title = "Expand and Broadcasting"
+track = "dyad"
+order = 60
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["broadcasting", "expand", "strides", "views", "from-scratch"]
+prerequisites = ["dyad-contiguity"]
+requires = "cpu"
+entry = ["Tensor", "broadcast_shapes", "broadcast_to", "broadcast_tensors"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

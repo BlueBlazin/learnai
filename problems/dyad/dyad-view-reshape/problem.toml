@@ -1,0 +1,16 @@
+id = "dyad-view-reshape"
+title = "`view` and `reshape`"
+track = "dyad"
+order = 70
+difficulty = "hard"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property", "cost"]
+tags = ["view", "reshape", "strides", "contiguity", "from-scratch"]
+prerequisites = ["dyad-expand-broadcast"]
+requires = "cpu"
+entry = ["Tensor"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

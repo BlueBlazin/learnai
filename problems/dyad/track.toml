@@ -9,4 +9,7 @@ core = [
     "dyad-permute-squeeze",
     "dyad-contiguity",
     "dyad-as-strided",
+    "dyad-expand-broadcast",
+    "dyad-view-reshape",
+    "dyad-dtypes",
 ]

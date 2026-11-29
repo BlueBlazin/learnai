@@ -1,0 +1,16 @@
+id = "dyad-dtypes"
+title = "Dtypes, Casting, and Promotion"
+track = "dyad"
+order = 80
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["dtypes", "casting", "type-promotion", "from-scratch"]
+prerequisites = ["dyad-contiguity"]
+requires = "cpu"
+entry = ["Tensor", "result_type"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

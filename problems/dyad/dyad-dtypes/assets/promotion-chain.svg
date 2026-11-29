@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 104">
+  <title>The four dtypes in promotion order</title>
+  <desc>bool, int64, float32, and float64 in a row, each wider than the one before. Brackets group them into category 0, category 1, and category 2.</desc>
+  <!-- Four boxes, width 84, x = 25, 137, 249, 361. Arrows point to the wider dtype. -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <rect x="25" y="14" width="84" height="26" rx="5"/>
+    <rect x="137" y="14" width="84" height="26" rx="5"/>
+    <rect x="249" y="14" width="84" height="26" rx="5"/>
+    <rect x="361" y="14" width="84" height="26" rx="5"/>
+    <line x1="113" y1="27" x2="128" y2="27"/>
+    <line x1="225" y1="27" x2="240" y2="27"/>
+    <line x1="337" y1="27" x2="352" y2="27"/>
+  </g>
+  <polygon points="134,27 127.5,23.7 127.5,30.3"/>
+  <polygon points="246,27 239.5,23.7 239.5,30.3"/>
+  <polygon points="358,27 351.5,23.7 351.5,30.3"/>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="67" y="31.5">bool</text>
+    <text x="179" y="31.5">int64</text>
+    <text x="291" y="31.5">float32</text>
+    <text x="403" y="31.5">float64</text>
+  </g>
+  <!-- Categories: bool alone, int64 alone, the two floats together. -->
+  <g fill="none" style="stroke: var(--figure-faint)" stroke-width="1">
+    <path d="M25 50 V58 H109 V50"/>
+    <path d="M137 50 V58 H221 V50"/>
+    <path d="M249 50 V58 H445 V50"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">
+    <text x="67" y="76">category 0</text>
+    <text x="179" y="76">category 1</text>
+    <text x="347" y="76">category 2</text>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="67" y="96">1 byte</text>
+    <text x="179" y="96">8 bytes</text>
+    <text x="291" y="96">4 bytes</text>
+    <text x="403" y="96">8 bytes</text>
+  </g>
+</svg>

@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 210">
+  <title>Evenly spaced cells form one chunk</title>
+  <desc>Twelve storage cells, drawn twice. The six cells of x[:, ::2] are 2 apart throughout, and those of x[:, :2] are alternately 1 and 3 apart.</desc>
+  <!-- Geometry: 12 cells, width 34, gap 2, x = 25 + 36 i. Cell p holds the number p. -->
+  <!-- Shape (3, 2), strides (4, 2): 4 == 2 * 2, one chunk of 6 elements. -->
+  <text x="25" y="22" font-size="13" style="font-family: var(--figure-mono)">x[:, ::2]</text>
+  <text x="455" y="22" font-size="13" text-anchor="end" style="font-family: var(--figure-mono); fill: var(--figure-muted)">view(6): strides (2,)</text>
+  <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+    <rect x="61" y="34" width="34" height="26" rx="4"/>
+    <rect x="133" y="34" width="34" height="26" rx="4"/>
+    <rect x="205" y="34" width="34" height="26" rx="4"/>
+    <rect x="277" y="34" width="34" height="26" rx="4"/>
+    <rect x="349" y="34" width="34" height="26" rx="4"/>
+    <rect x="421" y="34" width="34" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="25" y="34" width="34" height="26" rx="4"/>
+    <rect x="97" y="34" width="34" height="26" rx="4"/>
+    <rect x="169" y="34" width="34" height="26" rx="4"/>
+    <rect x="241" y="34" width="34" height="26" rx="4"/>
+    <rect x="313" y="34" width="34" height="26" rx="4"/>
+    <rect x="385" y="34" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="42" y="51.5">0</text>
+    <text x="78" y="51.5" style="fill: var(--figure-muted)">1</text>
+    <text x="114" y="51.5">2</text>
+    <text x="150" y="51.5" style="fill: var(--figure-muted)">3</text>
+    <text x="186" y="51.5">4</text>
+    <text x="222" y="51.5" style="fill: var(--figure-muted)">5</text>
+    <text x="258" y="51.5">6</text>
+    <text x="294" y="51.5" style="fill: var(--figure-muted)">7</text>
+    <text x="330" y="51.5">8</text>
+    <text x="366" y="51.5" style="fill: var(--figure-muted)">9</text>
+    <text x="402" y="51.5">10</text>
+    <text x="438" y="51.5" style="fill: var(--figure-muted)">11</text>
+  </g>
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <path d="M45 65 V72 H111 V65"/>
+    <path d="M117 65 V72 H183 V65"/>
+    <path d="M189 65 V72 H255 V65"/>
+    <path d="M261 65 V72 H327 V65"/>
+    <path d="M333 65 V72 H399 V65"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="78" y="88">+2</text>
+    <text x="150" y="88">+2</text>
+    <text x="222" y="88">+2</text>
+    <text x="294" y="88">+2</text>
+    <text x="366" y="88">+2</text>
+  </g>
+  <!-- Shape (3, 2), strides (4, 1): 4 != 2 * 1, two chunks. -->
+  <text x="25" y="126" font-size="13" style="font-family: var(--figure-mono)">x[:, :2]</text>
+  <text x="455" y="126" font-size="13" text-anchor="end" style="font-family: var(--figure-mono); fill: var(--figure-muted)">view(6): no view</text>
+  <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+    <rect x="97" y="138" width="34" height="26" rx="4"/>
+    <rect x="133" y="138" width="34" height="26" rx="4"/>
+    <rect x="241" y="138" width="34" height="26" rx="4"/>
+    <rect x="277" y="138" width="34" height="26" rx="4"/>
+    <rect x="385" y="138" width="34" height="26" rx="4"/>
+    <rect x="421" y="138" width="34" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="25" y="138" width="34" height="26" rx="4"/>
+    <rect x="61" y="138" width="34" height="26" rx="4"/>
+    <rect x="169" y="138" width="34" height="26" rx="4"/>
+    <rect x="205" y="138" width="34" height="26" rx="4"/>
+    <rect x="313" y="138" width="34" height="26" rx="4"/>
+    <rect x="349" y="138" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="42" y="155.5">0</text>
+    <text x="78" y="155.5">1</text>
+    <text x="114" y="155.5" style="fill: var(--figure-muted)">2</text>
+    <text x="150" y="155.5" style="fill: var(--figure-muted)">3</text>
+    <text x="186" y="155.5">4</text>
+    <text x="222" y="155.5">5</text>
+    <text x="258" y="155.5" style="fill: var(--figure-muted)">6</text>
+    <text x="294" y="155.5" style="fill: var(--figure-muted)">7</text>
+    <text x="330" y="155.5">8</text>
+    <text x="366" y="155.5">9</text>
+    <text x="402" y="155.5" style="fill: var(--figure-muted)">10</text>
+    <text x="438" y="155.5" style="fill: var(--figure-muted)">11</text>
+  </g>
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <path d="M45 169 V176 H75 V169"/>
+    <path d="M81 169 V176 H183 V169"/>
+    <path d="M189 169 V176 H219 V169"/>
+    <path d="M225 169 V176 H327 V169"/>
+    <path d="M333 169 V176 H363 V169"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="60" y="192">+1</text>
+    <text x="132" y="192">+3</text>
+    <text x="204" y="192">+1</text>
+    <text x="276" y="192">+3</text>
+    <text x="348" y="192">+1</text>
+  </g>
+</svg>
