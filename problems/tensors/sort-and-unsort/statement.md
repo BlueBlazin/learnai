@@ -46,14 +46,55 @@ $$
 
 Input `x` contains finite float32 values. Inputs `perm` and `order` use your framework's default integer type (`int64` in PyTorch, `int32` in JAX and MLX). `rank_descending` and `inverse_permutation` may return any integer type (including `uint32` from MLX's `argsort`).
 
-## Tools
+## Mental model
 
-- `argsort(x)` (`torch.argsort`, `jnp.argsort`, `mx.argsort`) returns the indices that sort `x` in **ascending** order along one axis. Gathering `x` along that axis with those indices gives the sorted values.
-- A sort is **stable** when equal elements keep their original relative order. `torch.argsort` is not stable unless you pass `stable=True`, and it also accepts `descending=True`. `jnp.argsort` is stable by default. `mx.argsort` is stable and takes neither argument.
-- Reading through a permutation is a gather, whereas writing through a permutation is a scatter.
+Sorting a row produces a permutation `order` that maps each rank `k` to its original column `order[b, k]`. Reading through `order` (gather) moves data *into* sorted order, whereas writing through `order` (scatter) moves data *back* into original column order.
+
+| Operation on `x = [0.5, 2.0, 0.5, 3.0]` | Result | Why it differs |
+|---|---|---|
+| Stable descending `argsort` | `[3, 1, 0, 2]` | Ties (`0.5`) stay lowest index first (`0` before `2`) |
+| Reversed stable ascending `argsort` | `[3, 1, 2, 0]` | Reversing flips ties to highest index first (`2` before `0`) |
+| Scatter vs. gather `keep = [T, T, F, F]` via `[3, 1, 0, 2]` | Scatter: `[F, T, F, T]` / Gather: `[F, T, T, F]` | Writing sends `keep[k]` to `order[k]`; reading pulls `keep[order[k]]` |
 
 > [!WARNING]
 > A descending sort is not an ascending sort reversed. Reversing a stable ascending sort also reverses every group of equal values, which ranks ties highest index first instead of lowest index first.
+
+> [!WORKED Worked micro-example: sorting and unsorting one row]
+> Consider a 1D score row `scores = [1.0, 5.0, 1.0]` and a sorted-order flag `keep = [True, True, False]`.
+>
+> ```python
+> # 1. Sort descending with ties broken by lowest index.
+> order = [1, 0, 2]           # values: 5.0 (col 1), 1.0 (col 0), 1.0 (col 2)
+>
+> # 2. Write ranks [0, 1, 2] through order to invert it: inv[order[k]] = k.
+> inv = [1, 0, 2]             # col 0 is rank 1, col 1 is rank 0, col 2 is rank 2
+>
+> # 3. Write keep through order to restore original column order: out[order[k]] = keep[k].
+> out = [True, True, False]   # col 1 gets True, col 0 gets True, col 2 gets False
+> ```
+
+> [!CHECK Why does a stable ascending sort of `-x` rank ties in `x` by lowest column index first?]
+> Equal entries in `x` remain equal after negation, and a stable ascending sort preserves their original left-to-right column order.
+
+> [!CHECK If `perm = [[2, 0, 1]]`, what is `inverse_permutation(perm)`?]
+> `[[1, 2, 0]]`. Column 0 sits at rank 1, column 1 sits at rank 2, and column 2 sits at rank 0.
+
+## Toolkit
+
+> [!FRAMEWORK torch]
+> - `torch.argsort(t, dim=-1, descending=True, stable=True)` returns indices in descending order with ties broken by lowest index. Without `stable=True`, tie order is unspecified.
+> - `torch.arange(n).expand_as(t)` broadcasts the vector `0 .. n - 1` to match `t`'s shape without copying.
+> - `torch.zeros_like(dst).scatter(dim, idx, src)` returns a new tensor where `out[r, idx[r, c]] = src[r, c]` along `dim=1`.
+
+> [!FRAMEWORK jax]
+> - `jnp.argsort(-t, axis=-1)` sorts in descending order along the last axis. `jnp.argsort` is stable by default, so negating `t` breaks ties by lowest index.
+> - `jnp.arange(n, dtype=...)` builds index vectors `0 .. n - 1`; `jnp.broadcast_to(jnp.arange(n), t.shape)` broadcasts a 1D vector to match `t`'s shape.
+> - `jnp.zeros_like(dst).at[rows, idx].set(values)` writes `values` at paired `(rows, idx)` positions (with `rows = jnp.arange(m)[:, None]`) and returns a new array.
+
+> [!FRAMEWORK mlx]
+> - `mx.argsort(-t, axis=-1)` sorts in descending order along the last axis. `mx.argsort` is stable and takes no `descending` argument, so negating `t` breaks ties by lowest index.
+> - `mx.arange(n, dtype=...)` builds index vectors `0 .. n - 1`; `mx.broadcast_to(mx.arange(n), t.shape)` (or `[None, :]`) broadcasts a 1D vector across rows to match `t`'s shape.
+> - `mx.put_along_axis(mx.zeros_like(dst), idx, values, axis=1)` returns a new array with `values` written to positions `idx` along axis 1.
 
 ## Example
 

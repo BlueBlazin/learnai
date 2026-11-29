@@ -7,6 +7,8 @@ color = "#f16c57"
 core = [
     "broadcast-align",
     "size-one-axes",
+    "reshape-and-memory-order",
+    "expand-and-repeat",
     "paired-and-outer-indexing",
     "gather-along-axis",
     "scatter-writes",

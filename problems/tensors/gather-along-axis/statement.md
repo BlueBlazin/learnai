@@ -42,24 +42,70 @@ All index tensors (`ids`, `idx`, `perm`) use your framework's default integer ty
 | `perm` | `(B, T)` | integer |
 | result of `reorder_steps` | `(B, T, D)` | float32 |
 
-## Tools
+## Mental model
 
-`torch.gather(input, dim, index)`, `jnp.take_along_axis(arr, indices, axis)`, and `mx.take_along_axis(a, indices, axis)` all perform the same gather operation. For a 3D input gathered along axis 1, each output entry at `(i, j, k)` looks up its axis-1 coordinate from `index[i, j, k]`:
+A gather along one named axis replaces that axis's coordinate with an entry looked up from `index`, keeping every other coordinate identical to the output position. For a 3D input gathered along axis 1:
 
 $$
 \text{out}[i, j, k] = \text{input}[i,\ \text{index}[i, j, k],\ k] .
 $$
 
-The index replaces the coordinate on the chosen axis, while every other coordinate comes directly from the output position. The output matches the shape of the index.
+Because every output position looks up its coordinate in `index`, `index` must have **the same number of axes as the input**. Suppose `x` has shape `(2, 3, 4)`:
+
+| call | `index` shape | output shape | what happens |
+|---|---|---|---|
+| gather axis 2 (pick 1 feature) | `(2, 3, 1)` | `(2, 3, 1)` | one value per `(b, t)`; remove axis 2 with `.squeeze(2)` |
+| gather axis 1 (expanded index) | `(2, 3, 4)` | `(2, 3, 4)` | moves full 4-feature vectors along axis 1 |
+| PyTorch `torch.gather(x, 1, idx)` | `(2, 3, 1)` | `(2, 3, 1)` | does not broadcast: reads only feature 0 |
+| JAX / MLX `take_along_axis(x, idx, axis=1)` | `(2, 3, 1)` | `(2, 3, 4)` | broadcasts size-1 axis across all 4 features |
+
+![Step through how gather reads along one axis while scatter writes back in the opposite direction.](interactive:gather-scatter)
 
 ![Along axis 1, entry `k` of the output row is read from the position that entry `k` of the index row names.](assets/gather-row.svg)
-
-The index tensor must have **the same number of axes as the input**. If your index has fewer axes, insert size-1 axes with `None` (as in Broadcasting on Purpose). When that leaves a size-1 axis in the output, remove it by explicit axis index (as in Axes of Size One).
 
 > [!WARNING]
 > The gather formula needs an index entry for every output entry, including along any feature axis. In PyTorch, `torch.gather` does not broadcast the index. Passing an index of size 1 along a feature axis returns only the first slice of that axis instead of the full vector.
 
+> [!CHECK In PyTorch, if `x` has shape `(2, 3, 4)` and `idx` has shape `(2, 3, 1)`, what shape does `torch.gather(x, 1, idx)` return?]
+> `(2, 3, 1)`. `torch.gather` always matches `idx.shape` without broadcasting, so it reads only feature `0`. Expand `idx` to `(2, 3, 4)` before gathering to keep all 4 features.
+
+> [!CHECK Why does `gather(logits, 2, ids[:, :, None]).squeeze()` fail on single-item batches?]
+> Bare `.squeeze()` removes every size-1 axis, dropping `B = 1` or `T = 1` along with axis 2. Call `.squeeze(2)` so only axis 2 is removed.
+
+## Toolkit
+
+> [!FRAMEWORK torch]
+> - `torch.gather(input, dim, index)` reads `input` along `dim`; `index` must have the same rank as `input`, and the output matches `index.shape`.
+> - `ids[:, :, None]` inserts a size-1 axis to match the input's rank without copying data.
+> - `t.expand(*sizes)` returns a zero-copy view stretching size-1 axes (`-1` keeps an axis size; example: `t[:, :, None].expand(-1, -1, 4)`).
+> - `t.squeeze(dim)` removes only the named size-1 axis (example: `.squeeze(2)`).
+
+> [!FRAMEWORK jax]
+> - `jnp.take_along_axis(arr, indices, axis=d)` gathers along `axis`; `indices` must have the same rank as `arr`, and size-1 axes in `indices` broadcast automatically over `arr`.
+> - `ids[:, :, None]` inserts a size-1 axis to match the input's rank.
+> - `t.squeeze(axis)` removes only the named size-1 axis (example: `.squeeze(2)`).
+
+> [!FRAMEWORK mlx]
+> - `mx.take_along_axis(a, indices, axis=d)` gathers along `axis`; `indices` must have the same rank as `a`, and size-1 axes in `indices` broadcast automatically over `a`.
+> - `ids[:, :, None]` inserts a size-1 axis to match the input's rank.
+> - `t.squeeze(axis)` removes only the named size-1 axis (example: `.squeeze(2)`).
+
 Paired indexing (from Paired and Outer Indexing) can express the same reads and is also a valid way to solve this problem.
+
+> [!WORKED Worked micro-example: gathering one feature vector per batch row along axis 1]
+> Suppose `a` has shape `(2, 3, 2)` (2 rows, 3 steps, 2 features) and `step = [2, 0]` (shape `(2,)`) picks one step per row to get shape `(2, 2)`.
+>
+> ```python
+> # 1. Add size-1 axes for step and feature so the index matches a's 3D rank -> shape (2, 1, 1).
+> idx = step[:, None, None]
+>
+> # 2. In PyTorch, expand across the feature axis so torch.gather reads all 2 features -> (2, 1, 2).
+> #    (JAX and MLX take_along_axis broadcast (2, 1, 1) automatically.)
+> idx = idx.expand(-1, -1, a.shape[2])
+>
+> # 3. Gather along axis 1 -> shape (2, 1, 2), then drop only axis 1 -> shape (2, 2).
+> out = gather(a, 1, idx).squeeze(1)
+> ```
 
 ## Example
 

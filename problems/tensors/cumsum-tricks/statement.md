@@ -43,14 +43,57 @@ The first `eos` of a row is `True`, and every position after it is `False` (incl
 
 `first_true` may return any integer type (your framework's default integer type is expected). Input `ids` uses your framework's default integer type (`int64` in PyTorch, `int32` in JAX and MLX), and `eos` is a Python `int`.
 
-## Tools
+## Mental model
 
-- `cumsum(x, axis)` (`torch.cumsum(x, dim=...)`, `jnp.cumsum`, `mx.cumsum`) computes the **inclusive** running sum along one axis in the same shape as `x`, where `out[i] = x[0] + ... + x[i]`.
-- Taking `cumsum` of a boolean mask produces an integer running count of how many `True` entries have appeared so far.
-- Comparing a running count against a threshold produces a new mask, and summing a mask along an axis counts the matching entries per row. Chaining these steps replaces a loop that stops at the first match.
+A cumulative sum turns a boolean event mask into a non-decreasing running count of how many `True` entries have appeared so far. Testing where that count is still `0` identifies every position before the first event, replacing a left-to-right loop that stops on the first match.
+
+| Operation on `m = [False, True, False, True]` | Output | What `== 0` selects |
+|---|---|---|
+| Inclusive `cumsum(m)` | `[0, 1, 1, 2]` | Positions strictly before the first `True` (`[T, F, F, F]`) |
+| Exclusive `cumsum(m)` | `[0, 0, 1, 1]` | Positions up to and including the first `True` (`[T, T, F, F]`) |
+| `(cumsum(m) == 0).sum()` on `[F, F, F, F]` | `4` (`T`) | Distinguishes all-`False` from `[T, F, F, F]` (unlike `argmax`, which returns `0` for both) |
 
 > [!WARNING]
 > `argmax` on a mask cannot distinguish a row whose first entry is `True` from a row with no `True` entry, because both return `0`. JAX and MLX accept boolean tensors in `argmax` directly. PyTorch raises `NotImplementedError` on boolean input, and casting the mask to integers still returns `0` in both cases.
+
+> [!WORKED Worked micro-example: positions strictly before the first stop flag]
+> Given a 1D boolean flag `stop = [False, False, True, False, True]`, find which entries occur strictly before the first `True` and count them.
+>
+> ```python
+> # 1. Build the inclusive running count of True flags.
+> seen = cumsum(stop)        # [0, 0, 1, 1, 2]
+>
+> # 2. Entries before the first True have seen == 0.
+> before_first = (seen == 0) # [True, True, False, False, False]
+>
+> # 3. Summing the mask gives the number of entries before the first True (its index).
+> idx = before_first.sum()   # 2
+> ```
+
+> [!CHECK On `x = [3.0, 1.0, 4.0]`, what do inclusive and exclusive `cumsum` each return?]
+> Inclusive returns `[3.0, 4.0, 8.0]`. Exclusive shifts those sums right by one with a leading `0.0`, returning `[0.0, 3.0, 4.0]`.
+
+> [!CHECK Why does `exclusive_cumsum(is_eos) == 0` mark the first `eos` token itself as `True`?]
+> At the first `eos` position, zero `eos` tokens appeared strictly before it, so its exclusive count is `0`. Every later position has an exclusive count of at least `1`.
+
+## Toolkit
+
+> [!FRAMEWORK torch]
+> - `torch.cumsum(t, dim=-1)` computes the inclusive running sum along the last axis. On a `bool` tensor, it returns `int64` running counts.
+> - `torch.zeros_like(t[..., :1])` creates a zero-filled slice of length 1 along the last axis while preserving arbitrary leading axes via ellipsis `...`.
+> - `torch.cat([a, b], dim=-1)` joins tensors along the last axis; slicing with `t[..., :-1]` drops the final entry along the last axis.
+> - `t.sum(dim=1)` counts `True` entries per row; `t.to(torch.int64)` converts a boolean tensor to integers.
+
+> [!FRAMEWORK jax]
+> - `jnp.cumsum(t, axis=-1)` computes the inclusive running sum along the last axis. On a `bool` array, it returns `int32` running counts.
+> - `jnp.zeros_like(t[..., :1])` creates a zero-filled slice of length 1 along the last axis while preserving arbitrary leading axes via ellipsis `...`.
+> - `jnp.concatenate([a, b], axis=-1)` joins arrays along the last axis; slicing with `t[..., :-1]` drops the final entry along the last axis.
+> - `t.sum(axis=1)` counts `True` entries per row; `t.astype(jnp.int32)` converts a boolean array to integers.
+
+> [!FRAMEWORK mlx]
+> - `mx.cumsum(t, axis=-1)` computes the inclusive running sum along the last axis. On a `bool` array, it returns `int32` running counts.
+> - `mx.cumsum(t, axis=-1, inclusive=False)` computes an exclusive cumulative sum directly, placing `0` at index 0. (Alternatively, `mx.zeros_like(t[..., :1])` and `mx.concatenate([a, b], axis=-1)` join along the last axis while preserving leading axes via ellipsis `...`.)
+> - `t.sum(axis=1)` counts `True` entries per row; `t.astype(mx.int32)` converts a boolean array to integers.
 
 ## Example
 

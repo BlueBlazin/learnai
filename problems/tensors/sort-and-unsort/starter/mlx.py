@@ -8,6 +8,8 @@ def rank_descending(x: mx.array) -> mx.array:
     Returns an integer tensor, shape (B, V): out[b, k] is the column of the k-th
     largest value of row b. Equal values are ranked by column, lowest first.
     """
+    # 1. Sort each row along the last axis in descending order.
+    # 2. Keep the sort stable so equal values stay in lowest-column-first order.
     raise NotImplementedError
 
 
@@ -17,6 +19,7 @@ def inverse_permutation(perm: mx.array) -> mx.array:
     perm: int32, shape (B, V); every row is a permutation of 0 .. V - 1.
     Returns an integer tensor, shape (B, V), with out[b, perm[b, k]] = k.
     """
+    # Write ranks 0 .. V - 1 into a zeros array along axis 1 using perm as indices.
     raise NotImplementedError
 
 

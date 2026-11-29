@@ -48,6 +48,11 @@ In JAX and MLX, `stack` takes `axis=-1` and the permutation is `x.transpose(0, 1
 - **Reading the matrix down its columns.** `w.T.reshape(R, C // g, g)` groups values that came from the same column. A misplaced transpose before a reshape is a common way to get the right shape with the wrong values.
 - **Strided groups.** `w.reshape(R, g, C // g).transpose(1, 2)` has the right shape, but group `k` ends up holding columns `k`, `k + C / g`, `k + 2 * C / g`, and so on. It splits each row into `g` groups of size `C / g` and then transposes them.
 
+## Idioms vs. workarounds
+
+- **`reshape` beats `view` after `permute` or `transpose` in PyTorch.** Transposing changes strides without moving memory, so `.view(...)` fails on non-contiguous tensors while `.reshape(...)` handles both views and copies safely.
+- **`stack(..., axis=-1)` + `reshape` beats preallocating and slice-assigning `out[..., 0::2] = a`.** Stack-and-reshape is functional, works identically in immutable JAX arrays, and keeps every shape transition explicit.
+
 ## Complexity
 
 Each function touches every element at most once. In PyTorch, `group_columns` returns a view without copying, while `interleave` and `patchify` copy the data once.

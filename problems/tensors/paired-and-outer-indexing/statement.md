@@ -1,14 +1,5 @@
 Implement `pick_pairs`, `pick_block`, and `pick_per_row` to select elements from a tensor using integer index tensors. All three use the same multi-axis indexing syntax, where the shapes of the index tensors determine whether indices are paired, crossed into a block, or matched per batch row.
 
-## Background
-
-When two or more axes are indexed with integer tensors, as in `x[i, j]`, the index tensors are first **broadcast against each other** and then read together element by element. The output takes the broadcast shape, and entry `[...]` of the result is `x[i[...], j[...]]`. Any axis that is not indexed, or is sliced with `:`, is kept whole.
-
-Because of this rule, the shapes of `i` and `j` determine what `x[i, j]` returns. You can use `arange` to build an index tensor that names every row in order.
-
-> [!WARNING]
-> `x[rows, cols]` never means "these rows and these columns." It pairs the two index tensors element by element. Likewise, `x[:, cols]` does not give each row its own columns. The slice selects every row and applies all of `cols` to each one.
-
 ## Specification
 
 ```python
@@ -50,6 +41,61 @@ $$
 | `x` of `pick_per_row` | `(B, T, D)` | float32 |
 | `cols` of `pick_per_row` | `(B, K)` | integer |
 | result of `pick_per_row` | `(B, K, D)` | float32 |
+
+## Mental model
+
+When two or more axes are indexed with integer tensors, as in `x[i, j]`, every framework runs one unified rule:
+
+1. **Broadcast** the index tensors against each other to one common shape `S`.
+2. **Zip** their coordinates element by element, so `out[s] = x[i[s], j[s]]` for every position `s` in `S`.
+
+Any unindexed trailing axis stays intact, and any slice `:` keeps that axis whole. Suppose `m` has shape `(3, 4)` and `y` has shape `(2, 3, 4)`:
+
+| expression | index shapes | output shape | what it selects |
+|---|---|---|---|
+| `m[r, c]` | `(3,)`, `(3,)` | `(3,)` | 3 paired entries `(r[n], c[n])` |
+| `m[r[:, None], c[None, :]]` | `(2, 1)`, `(1, 3)` | `(2, 3)` | 2-by-3 outer block where rows cross cols |
+| `y[:, idx]` | slice, `(2, 3)` | `(2, 2, 3, 4)` | applies the entire `idx` table to every batch row |
+| `y[b[:, None], idx]` | `(2, 1)`, `(2, 3)` | `(2, 3, 4)` | row `b` uses only its own row `idx[b]` |
+
+![Switch between paired, outer-block, and slice indexing to see which cells are selected and what shape returns.](interactive:indexing-modes)
+
+> [!WARNING]
+> `x[rows, cols]` never means "these rows and these columns." It pairs the two index tensors element by element. Likewise, `x[:, cols]` does not give each row its own columns. The slice selects every row and applies all of `cols` to each one.
+
+> [!CHECK If `y` has shape `(2, 3, 4)` and `idx` has shape `(2, 3)`, what shape does `y[:, idx]` return?]
+> `(2, 2, 3, 4)`. The slice `:` keeps axis 0 (`2`), and `idx` replaces axis 1 with its full shape `(2, 3)`, leaving trailing axis `4` intact.
+
+> [!CHECK If `m` has shape `(4, 5)` and both `rows` and `cols` have shape `(3,)`, what shape does `m[rows, cols]` return?]
+> `(3,)`. Both index tensors share shape `(3,)`, so they zip into 3 scalar lookups rather than a `(3, 3)` submatrix.
+
+## Toolkit
+
+> [!FRAMEWORK torch]
+> - `x[i, j]` broadcasts integer index tensors `i` and `j` together and zips their coordinates; unindexed trailing axes stay intact.
+> - `rows[:, None]` and `cols[None, :]` reshape 1D indices to `(R, 1)` and `(1, C)` so they broadcast to `(R, C)`.
+> - `torch.arange(n, device=x.device)` builds row indices `[0, 1, ..., n - 1]` on the same device as `x`.
+
+> [!FRAMEWORK jax]
+> - `x[i, j]` broadcasts integer index arrays `i` and `j` together and zips their coordinates; unindexed trailing axes stay intact.
+> - `rows[:, None]` and `cols[None, :]` reshape 1D indices to `(R, 1)` and `(1, C)` so they broadcast to `(R, C)`.
+> - `jnp.arange(n)` builds row indices `[0, 1, ..., n - 1]`.
+
+> [!FRAMEWORK mlx]
+> - `x[i, j]` broadcasts integer index arrays `i` and `j` together and zips their coordinates; unindexed trailing axes stay intact.
+> - `rows[:, None]` and `cols[None, :]` reshape 1D indices to `(R, 1)` and `(1, C)` so they broadcast to `(R, C)`.
+> - `mx.arange(n)` builds row indices `[0, 1, ..., n - 1]`.
+
+> [!WORKED Worked micro-example: picking one column from every row of a 2D matrix]
+> Suppose `m = [[0, 1, 2], [10, 11, 12], [20, 21, 22]]` (shape `(3, 3)`) and `col_per_row = [2, 0, 1]` (shape `(3,)`) names one column per row.
+>
+> ```python
+> # 1. Build explicit row indices [0, 1, 2] of shape (3,) to pair with col_per_row.
+> rows = arange(m.shape[0])  # [0, 1, 2]
+>
+> # 2. Pair rows (3,) with col_per_row (3,) to read m[0, 2], m[1, 0], m[2, 1].
+> out = m[rows, col_per_row]  # [2, 10, 21], shape (3,)
+> ```
 
 ## Example
 

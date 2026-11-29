@@ -1,7 +1,7 @@
 id = "expand-and-repeat"
 title = "Expand, Repeat, and Interleave"
 track = "tensors"
-order = 120
+order = 35
 difficulty = "easy"
 level = 2
 frameworks = ["torch", "jax", "mlx"]

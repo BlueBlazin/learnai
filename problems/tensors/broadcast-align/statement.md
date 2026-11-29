@@ -40,16 +40,60 @@ $$
 | `b` | `(M, D)` | float32 |
 | result of `pairwise_sq_dist` | `(N, M)` | float32 |
 
-## Tools
+## Mental model
 
-Two tensors broadcast when their shapes, **lined up from the right**, match at every position or have size 1. If one tensor has fewer axes, its shape is padded with 1s on the left. Each size-1 axis is then repeated to match the size of its partner.
+Two tensors broadcast when their shapes, **lined up from the right**, match at every position or have size 1. If one tensor has fewer axes, its shape is padded with 1s on the left. Each size-1 axis then stretches virtually to match its partner.
 
-To insert an axis of size 1 at a specific position, index with `None`. For a 1D tensor `v` of shape `(n,)`, `v[:, None]` has shape `(n, 1)` and `v[None, :]` has shape `(1, n)`. This syntax works identically in PyTorch, JAX, and MLX.
+To insert an axis of size 1 at any position, index with `None`. For a 1D tensor `v` of shape `(n,)`, `v[:, None]` has shape `(n, 1)` and `v[None, :]` has shape `(1, n)`.
+
+| left shape | right shape | aligned shapes | result shape | what pairs together |
+|---|---|---|---|---|
+| `(3, 2, 4)` | `(3,)` | `(3, 2, 4)` vs `(1, 1, 3)` | error (4 != 3) | right-aligns `3` under `4`, not `3` |
+| `(3, 2, 4)` | `(3, 1, 1)` | `(3, 2, 4)` vs `(3, 1, 1)` | `(3, 2, 4)` | one scale per batch item `b` |
+| `(3, 1)` | `(1, 3)` | `(3, 1)` vs `(1, 3)` | `(3, 3)` | every row index `i` with every col index `j` |
+| `(3, 1, 2)` | `(1, 4, 2)` | `(3, 1, 2)` vs `(1, 4, 2)` | `(3, 4, 2)` | every point of `a` with every point of `b` |
+
+![Adjust the shapes and inserted axes to see how right-aligned broadcasting pairs dimensions.](interactive:broadcast-align)
 
 ![The shape of `s` is lined up with the shape of `x` from the right, so without new axes its only axis meets `D`.](assets/align.svg)
 
 > [!WARNING]
 > Broadcasting never checks what an axis means. When two axes happen to have the same size, a tensor aligned with the wrong axis runs without error and produces wrong values.
+
+> [!CHECK If `x` has shape `(4, 2, 4)` and `s` has shape `(4,)`, does `x * s` raise an error or succeed?]
+> It succeeds silently with shape `(4, 2, 4)`. Right-alignment pads `s` to `(1, 1, 4)`, so `s` scales the last axis (`D = 4`) instead of the batch axis (`B = 4`).
+
+> [!CHECK What shape does `a[:, None, :] - b[None, :, :]` produce when `a` is `(3, 2)` and `b` is `(5, 2)`?]
+> `(3, 5, 2)`. Inserting size-1 axes separates `N = 3` and `M = 5` onto axes 0 and 1 while keeping the feature axis `D = 2` aligned on axis 2.
+
+## Toolkit
+
+> [!FRAMEWORK torch]
+> - `torch.arange(n)` creates a 1D integer tensor `[0, 1, ..., n - 1]`.
+> - `t[:, None]` or `t[None, :, :]` inserts size-1 axes without copying data (example: `v[:, None, None]` maps `(n,)` to `(n, 1, 1)`).
+> - `t.sum(dim=-1)` reduces along the last axis and drops that axis.
+
+> [!FRAMEWORK jax]
+> - `jnp.arange(n)` creates a 1D integer array `[0, 1, ..., n - 1]`.
+> - `t[:, None]` or `t[None, :, :]` inserts size-1 axes (example: `v[:, None, None]` maps `(n,)` to `(n, 1, 1)`).
+> - `jnp.sum(t, axis=-1)` reduces along the last axis and drops that axis.
+
+> [!FRAMEWORK mlx]
+> - `mx.arange(n)` creates a 1D integer array `[0, 1, ..., n - 1]`.
+> - `t[:, None]` or `t[None, :, :]` inserts size-1 axes (example: `v[:, None, None]` maps `(n,)` to `(n, 1, 1)`).
+> - `mx.sum(t, axis=-1)` reduces along the last axis and drops that axis.
+
+> [!WORKED Worked micro-example: pairwise sum of two 1D vectors]
+> Suppose `u = [1, 2]` (shape `(2,)`) and `v = [10, 20, 30]` (shape `(3,)`) and we want `out[i, j] = u[i] + v[j]`.
+>
+> ```python
+> # 1. Put u on axis 0 as a column (2, 1) and v on axis 1 as a row (1, 3).
+> u_col = u[:, None]  # [[1], [2]]
+> v_row = v[None, :]  # [[10, 20, 30]]
+>
+> # 2. Add them so broadcasting creates every (i, j) pair in shape (2, 3).
+> out = u_col + v_row  # [[11, 21, 31], [12, 22, 32]]
+> ```
 
 ## Example
 

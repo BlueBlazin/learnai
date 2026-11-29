@@ -8,6 +8,8 @@ def normalize_over(x: mx.array, dim: int) -> mx.array:
     dim: the axis to sum over; negative values count from the end.
     Returns float32 of the same shape as x; every slice along dim sums to 1.
     """
+    # Subgoal 1: compute the sum along dim while keeping that axis at size 1.
+    # Subgoal 2: divide x by that kept-dimension sum.
     raise NotImplementedError
 
 
@@ -18,6 +20,7 @@ def last_step(x: mx.array) -> mx.array:
     Returns float32, shape (B, D), with out[b] = x[b, T - 1]. The shape is (B, D) also
     when B, T, or D is 1.
     """
+    # Subgoal 1: select index -1 along axis 1 so only axis 1 is removed.
     raise NotImplementedError
 
 

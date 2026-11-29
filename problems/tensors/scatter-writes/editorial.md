@@ -66,6 +66,11 @@ mx.put_along_axis(x, idx, values, axis=1)
 - **Mutating `x` in place.** Calling `x.scatter_` or `x[rows, idx] = values` in PyTorch or MLX modifies the caller's tensor. Use the out-of-place `scatter` or copy `x` first (`x.clone()`, `mx.array(x)`).
 - **Returning the wrong dtype.** Returning floats from `token_counts` or integers from `one_hot_rows` fails the dtype contract. Note that `torch.nn.functional.one_hot` returns `int64` while `jax.nn.one_hot` returns `float32`, which is another reason to build the table with an explicit dtype.
 
+## Idioms vs. workarounds
+
+- **Accumulating scatter beats broadcasted comparison `(ids[:, :, None] == arange(V)).sum(1)`.** Broadcasted equality allocates an $O(B\,T\,V)$ boolean tensor that runs out of memory on real 50k to 128k vocabularies, whereas `scatter_add` and `.at[...].add` touch only $O(B\,T)$ entries on top of the `(B, V)` output.
+- **Out-of-place scatter (`scatter`, `put_along_axis`, `.at[...].set`) beats cloning and mutating.** Functional writes make it impossible to corrupt a caller's tensor by accident and map cleanly onto immutable JAX arrays.
+
 ## Complexity
 
 On top of allocating the $O(B\,V)$ output, each scatter touches one entry per index element: $O(B)$ writes for `one_hot_rows`, $O(B\,T)$ for `token_counts`, and $O(B\,K)$ for `write_at`. The broadcasted comparison version of `token_counts` takes $O(B\,T\,V)$ time and memory.

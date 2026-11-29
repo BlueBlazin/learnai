@@ -41,17 +41,63 @@ Input integer tensors (`rows[i]` and `ids`) use your framework's default integer
 | `steps[t]` | `(B, V)`, list of `T` | float32 |
 | result of `stack_steps` | `(B, T, V)` | float32 |
 
-## Tools
+## Mental model
 
-- **`cat`** (`torch.cat(tensors, dim=d)`, `jnp.concatenate(arrays, axis=d)`, `mx.concatenate`) joins tensors along an axis they **already have**. The result keeps the same number of axes, the sizes along axis `d` add up, and all other axis sizes must match.
-- **`stack`** (`torch.stack`, `jnp.stack`, `mx.stack`) joins tensors along a **new** axis inserted at position `d` (default `0`). Every input must have the same shape, and the output has one more axis than the inputs.
-- **Padding** can be written as `cat` with a fill tensor, or with a single pad call. `torch.nn.functional.pad(x, (before, after), value=v)` lists pairs starting from the **last** axis. `jnp.pad(x, pad_width, constant_values=v)` and `mx.pad` take one `(before, after)` pair per axis starting from axis 0, or a single pair for a 1D tensor.
-- **`roll`** (`torch.roll(x, shifts, dims)`, `jnp.roll(x, shift, axis)`, `mx.roll`) shifts entries along an axis.
+Joining primitives differ by whether they extend an existing axis, insert a brand-new axis, or rotate entries in place. Matching the right primitive to the target rank avoids silent axis swaps.
+
+| Operation (inputs `a`, `b` of shape `(2, 3)`) | Output shape | Behavior |
+|---|---|---|
+| `cat([a, b], axis=1)` | `(2, 6)` | Extends existing axis 1; rank stays 2 |
+| `stack([a, b], axis=1)` | `(2, 2, 3)` | Creates a new axis at position 1; rank becomes 3 |
+| `roll(a, shift=1, axis=1)` | `(2, 3)` | Circular shift; last column wraps into column 0 |
 
 > [!WARNING]
 > `roll` is a circular rotation. Elements pushed past one end wrap around to the other end, so nothing is dropped and no new value is inserted.
 
 Because `pad_rows` receives a Python list of variable-length tensors, looping over `rows` in Python is fine there.
+
+> [!WORKED Worked micro-example: shifting rows left and appending an EOS column]
+> Given `ids = [[10, 20, 30]]` of shape `(1, 3)` and `eos = 99`, produce `[[20, 30, 99]]`.
+>
+> ```python
+> # 1. Drop column 0 to keep the remaining (B, T - 1) tokens.
+> body = ids[:, 1:]            # [[20, 30]], shape (1, 2)
+>
+> # 2. Build a (B, 1) column filled with eos matching ids's dtype.
+> tail = full_like(ids[:, :1], eos)  # [[99]], shape (1, 1)
+>
+> # 3. Join along existing axis 1 (same rank, axis-1 lengths 2 + 1 = 3).
+> out = cat([body, tail], axis=1)    # [[20, 30, 99]], shape (1, 3)
+> ```
+
+> [!CHECK If `steps` is a list of 4 tensors each of shape `(2, 5)`, what shape does `stack(steps)` (default axis 0) return compared to `stack(steps, axis=1)`?]
+> Default axis 0 returns `(4, 2, 5)` (`(T, B, V)`). Passing axis 1 inserts the new step axis between `B` and `V`, returning `(2, 4, 5)` (`(B, T, V)`).
+
+> [!CHECK Why does `mask = (ids != pad)` fail on valid inputs to `pad_rows`?]
+> A real token in `rows[i]` can legally equal `pad`. The mask must be computed from the row lengths rather than by comparing token values.
+
+## Toolkit
+
+> [!FRAMEWORK torch]
+> - `torch.cat(tensors, dim=d)` joins tensors along existing axis `d`.
+> - `torch.stack(tensors, dim=d)` joins equal-shape tensors along a new axis at `d` (default `0`).
+> - `torch.nn.functional.pad(x, (before, after), value=v)` pads starting from the **last** axis inward (import as `import torch.nn.functional as F`).
+> - `torch.full_like(x[:, :1], fill_value)` creates a tensor with the same shape and dtype as the slice, filled with `fill_value`.
+> - `torch.tensor(list_of_ints)` and `torch.arange(n)` build 1D index tensors for computing the length mask.
+
+> [!FRAMEWORK jax]
+> - `jnp.concatenate(arrays, axis=d)` joins arrays along existing axis `d`.
+> - `jnp.stack(arrays, axis=d)` joins equal-shape arrays along a new axis at `d` (default `0`).
+> - `jnp.pad(x, (before, after), constant_values=v)` pads a 1D array (for higher ranks, pass one `(before, after)` pair per axis starting from axis 0).
+> - `jnp.full_like(x[:, :1], fill_value)` creates an array with the same shape and dtype as the slice, filled with `fill_value`.
+> - `jnp.array(list_of_ints)` and `jnp.arange(n)` build 1D index arrays for computing the length mask.
+
+> [!FRAMEWORK mlx]
+> - `mx.concatenate(arrays, axis=d)` joins arrays along existing axis `d`.
+> - `mx.stack(arrays, axis=d)` joins equal-shape arrays along a new axis at `d` (default `0`).
+> - `mx.pad(x, (before, after), constant_values=v)` pads a 1D array (for higher ranks, pass one `(before, after)` pair per axis starting from axis 0).
+> - `mx.full(shape, fill_value, dtype=x.dtype)` creates a filled array (MLX uses `mx.full` rather than `full_like`).
+> - `mx.array(list_of_ints)` and `mx.arange(n)` build 1D index arrays for computing the length mask.
 
 ## Example
 

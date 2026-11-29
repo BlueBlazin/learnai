@@ -41,6 +41,11 @@ The JAX and MLX versions are identical, using `jnp.arange` and `mx.arange`.
 - **A slice for the batch axis.** `x[:, cols]` applies all of `cols` to every row, producing shape `(B, B, K, D)`. Writing `x[:, cols[0]]` gives the right shape, but copies row 0's choices to every row.
 - **Row numbers that are not a column.** `x[arange(B), cols]` broadcasts `(B,)` against `(B, K)` from the right, aligning the row numbers with axis `K`. It raises an error unless `K == B` or one of them is 1. When `K == B`, entry `[b, k]` is read from row `k`. When `K == 1`, the indices broadcast to `(B, B)` and produce `(B, B, D)`. It only matches the spec when `B == 1`.
 
+## Idioms vs. workarounds
+
+- **`x[rows[:, None], cols[None, :]]` beats `x[rows][:, cols]`.** Chained indexing copies all `W` columns of the selected rows into an intermediate `(R, W)` tensor before slicing columns, whereas single-step outer indexing copies only the `(R, C)` output.
+- **`torch.arange(B, device=x.device)` beats bare `torch.arange(B)` in PyTorch.** Matching the input tensor's device prevents CPU/GPU mismatch errors as soon as the same helper runs on an accelerator.
+
 ## Complexity
 
 Each function copies one scalar (or one vector of `D` values) per output entry, giving time and space complexity $O(N)$, $O(R\,C)$, and $O(B\,K\,D)$.

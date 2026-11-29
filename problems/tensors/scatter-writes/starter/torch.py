@@ -9,6 +9,8 @@ def one_hot_rows(ids: torch.Tensor, V: int) -> torch.Tensor:
     Returns float32, shape (B, V), with out[b, ids[b]] = 1 and 0 elsewhere.
     Do not call the framework's built-in one_hot.
     """
+    # Subgoal 1: allocate a float32 tensor of zeros with shape (B, V).
+    # Subgoal 2: give ids a trailing size-1 axis and scatter 1.0 along dim=1.
     raise NotImplementedError
 
 
@@ -20,6 +22,7 @@ def token_counts(ids: torch.Tensor, V: int) -> torch.Tensor:
     Returns an integer tensor, shape (B, V); out[b, v] is the number of t with
     ids[b, t] == v, so a repeated token counts every time.
     """
+    # Subgoal 1: allocate an integer (B, V) zeros tensor and accumulate ones at ids with scatter_add.
     raise NotImplementedError
 
 

@@ -49,6 +49,12 @@ In JAX and MLX, use `jnp.where` or `mx.where`, `axis=1`, `.max(axis=1)`, and `jn
 - **Unaligned counts.** Dividing `(B, D)` by `(B,)` fails for most shapes and silently divides feature `d` by row `d`'s count when `B == D`.
 - **Using a bare `squeeze()`.** Reducing with `keepdim=True` and calling `squeeze()` drops the batch axis when `B == 1`. Reduce without `keepdim`, or pass the axis explicitly to `squeeze`.
 
+## Idioms vs. workarounds
+
+- **`count.clamp(min=1)` / `maximum(count, 1)` beats `count + 1e-8`.** Clamping turns `0 / 0` into exact `0 / 1 = 0` without altering any non-empty denominator, whereas adding an epsilon slightly biases every valid row's mean.
+- **`t.amax(dim=1)` beats `t.max(dim=1).values` in PyTorch.** `amax` computes only the maximum values without tracking argmax indices.
+- **`where(keep, scores, -inf)` beats `scores.masked_fill(~keep, -inf)`.** Using `where` avoids inverting the boolean condition and works identically across PyTorch, JAX, and MLX.
+
 ## Complexity
 
 Each function makes one pass over its input in $O(B\,V)$ time for `fill_masked` and $O(B\,T\,D)$ time for `masked_mean` and `masked_max`. `where` allocates one selected copy of the input, and no other large intermediates are stored.

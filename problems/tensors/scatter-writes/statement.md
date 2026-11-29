@@ -46,22 +46,65 @@ All index tensors (`ids`, `idx`) use your framework's default integer type (`int
 | `idx`, `values` | `(B, K)` | integer, float32 |
 | result of `write_at` | `(B, V)` | float32 |
 
-## Tools
+## Mental model
 
-A scatter along axis 1 of a 2D tensor writes each source entry to the column named by the index:
+A scatter along axis 1 of a 2D tensor writes each source entry into the column named by the index:
 
 $$
 \text{out}[i,\ \text{index}[i, j]] = \text{src}[i, j] .
 $$
 
-This write starts from a copy of the target tensor, so entries that no index names keep their original values. Compare it with the gather from Gathering Along an Axis, $\text{out}[i, j] = \text{input}[i,\ \text{index}[i, j]]$. The index has moved to the left-hand side, and it still needs as many axes as the target tensor.
+Compare this with gather from Gathering Along an Axis, $\text{out}[i, j] = \text{input}[i,\ \text{index}[i, j]]$. The index moved from the right-hand side (reading) to the left-hand side (writing). Starting from a target tensor decides what untouched entries hold, and choosing between a **setting** write and an **accumulating** write decides what happens when two indices hit the same slot.
 
-- **PyTorch:** `x.scatter(dim, index, src)` returns a new tensor, while `x.scatter_` mutates `x` in place. `src` can be a tensor matching `index.shape` or a Python scalar.
-- **JAX:** Arrays are immutable. `x.at[rows, cols].set(values)` returns a new array, pairing `rows` and `cols` as in Paired and Outer Indexing so `rows` must broadcast against `cols`.
-- **MLX:** `mx.put_along_axis(x, index, values, axis)` returns a new array. Indexed assignment `x[rows, cols] = values` mutates `x` in place.
+Suppose a single row starts at `[0, 0, 0, 0]` and we write `1` at indices `[1, 1, 3]`:
+
+| write kind | result row | why |
+|---|---|---|
+| setting write (`scatter`, `put_along_axis`, `.at[...].set`) | `[0, 1, 0, 1]` | second write to index `1` overwrites the first |
+| plain augmented assignment (`out[idx] += 1`) | `[0, 1, 0, 1]` | reads `[0, 0, 0]`, adds `1`, and overwrites index `1` twice |
+| accumulating write (`scatter_add`, `.at[...].add`) | `[0, 2, 0, 1]` | adds both `1`s that land on index `1` |
+| in-place write (`scatter_`, `x[r, c] = v`) | mutates input | modifies the caller's tensor `x` directly |
+
+![Compare how gather reads along an axis and how scatter writes values back to indexed destinations.](interactive:gather-scatter)
 
 > [!WARNING]
-> When an index names the same entry multiple times, a setting write keeps only one value and drops the rest. In PyTorch and MLX, `x[rows, cols] += 1` has the same behavior and increments a repeated entry only once. Use each framework's accumulating form instead: `scatter_add` in PyTorch, and `x.at[rows, cols].add(values)` in JAX and MLX.
+> When an index names the same entry multiple times, a setting write keeps only one value and drops the rest. In PyTorch and MLX, `x[rows, cols] += 1` has the same behavior and increments a repeated entry only once. Use each framework's accumulating form instead.
+
+> [!CHECK If `counts = [0, 0, 0, 0]` and `idx = [2, 2, 2]`, what does `counts[idx] += 1` leave at `counts[2]` in PyTorch or MLX?]
+> `1`, not `3`. Indexed `+=` reads `counts[idx]` as `[0, 0, 0]`, adds `1` to get `[1, 1, 1]`, and writes `1` into `counts[2]` three times.
+
+> [!CHECK In `write_at(x, idx, values)`, why must you avoid `x.scatter_` or `x[rows, idx] = values`?]
+> Both mutate `x` in place, violating the requirement that `x` remain unchanged after the call. Use an out-of-place scatter or copy `x` first.
+
+## Toolkit
+
+> [!FRAMEWORK torch]
+> - `torch.zeros(B, V, dtype=torch.float32)` (or `dtype=torch.int64`) allocates the zero-initialized target tensor.
+> - `out.scatter(dim, index, src)` returns a new tensor with `src` (a tensor or Python scalar) written at `index`; `index` must have the same rank as `out` (use `ids[:, None]` for 1D `ids`).
+> - `out.scatter_add(dim, index, src)` returns a new tensor that **adds** duplicate writes; `src` must be a tensor matching `index.shape` (use `torch.ones_like(ids)`).
+
+> [!FRAMEWORK jax]
+> - `jnp.zeros((B, V), dtype=jnp.float32)` (or `dtype=jnp.int32`) allocates the zero-initialized target array.
+> - `jnp.arange(B)` (shape `(B,)`) and `jnp.arange(B)[:, None]` (shape `(B, 1)`) provide row indices that pair with 1D `(B,)` or 2D `(B, T)` column indices.
+> - `arr.at[rows, cols].set(values)` returns a new array with setting writes; `arr.at[rows, cols].add(values)` returns a new array that **adds** duplicate writes (accepts scalar `1`).
+
+> [!FRAMEWORK mlx]
+> - `mx.zeros((B, V), dtype=mx.float32)` (or `dtype=mx.int32`) allocates the zero-initialized target array.
+> - `mx.put_along_axis(arr, index, values, axis=1)` returns a new array with setting writes; `index` must match `arr`'s rank (`ids[:, None]` for 1D `ids`) and `values` must be an array (wrap scalars as `mx.array(1.0)`).
+> - `rows = mx.arange(B)[:, None]` paired with `arr.at[rows, ids].add(1)` returns a new array that **adds** duplicate writes.
+
+> [!WORKED Worked micro-example: summing floating-point weights into buckets per row]
+> Suppose `buckets = [[2, 0, 2]]` (shape `(1, 3)`) and `weights = [[0.5, 1.0, 2.5]]` (shape `(1, 3)`), and we want total weight per bucket across `V = 4` buckets.
+>
+> ```python
+> # 1. Allocate the (1, 4) float32 target initialized to zeros.
+> totals = zeros((1, 4), dtype=float32)
+>
+> # 2. Accumulate weights into the bucket named by buckets[b, t]:
+> #    PyTorch: totals.scatter_add(1, buckets, weights)
+> #    JAX/MLX: totals.at[arange(1)[:, None], buckets].add(weights)
+> #    Result: [[1.0, 0.0, 3.0, 0.0]]  (0.5 + 2.5 = 3.0 in bucket 2)
+> ```
 
 ## Example
 

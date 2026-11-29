@@ -9,6 +9,8 @@ def group_columns(w: jax.Array, g: int) -> jax.Array:
     g: a Python int that divides C.
     Returns float32, shape (R, C // g, g), with out[r, k, i] = w[r, k * g + i].
     """
+    # Subgoal 1: read the row and column counts (R, C) from w.shape.
+    # Subgoal 2: split the column axis into (C // g, g) with reshape.
     raise NotImplementedError
 
 
@@ -19,6 +21,7 @@ def interleave(a: jax.Array, b: jax.Array) -> jax.Array:
     Returns float32, shape (..., 2 * n), with out[..., 2 * i] = a[..., i] and
     out[..., 2 * i + 1] = b[..., i].
     """
+    # Subgoal 1: stack a and b on a new last axis of size 2, then merge the last two axes.
     raise NotImplementedError
 
 

@@ -59,6 +59,11 @@ Paired indexing supplies an explicit index tensor for every indexed axis. A gath
 - **Applying `perm` on the batch axis.** Calling `gather(x, 0, index)` picks a batch row using a step number (`out[b, t] = x[perm[b, t], t]`). This runs without error whenever `T <= B`.
 - **Reusing one permutation for the whole batch.** Writing `x[:, perm[0]]` works only when `B == 1` or when every batch item shares the same permutation.
 
+## Idioms vs. workarounds
+
+- **`.squeeze(2)` beats `.reshape_as(ids)` or bare `.squeeze()`.** Naming axis 2 states exactly which size-1 axis was added for the gather, refuses to drop `B = 1` or `T = 1`, and fails loudly if an upstream bug produced the wrong shape instead of silently reshaping mismatched elements.
+- **`perm[:, :, None].expand(-1, -1, D)` beats `.repeat(1, 1, D)` in PyTorch.** `expand` creates a stride-0 view of `perm` in $O(1)$ memory, whereas `repeat` allocates a full `(B, T, D)` integer buffer before calling `torch.gather`.
+
 ## Complexity
 
 Each function copies one float per output entry, taking $O(B\,T)$ time for `token_scores`, $O(B\,K)$ for `take_columns`, and $O(B\,T\,D)$ for `reorder_steps`. In PyTorch, `expand` returns a view and allocates no extra memory.

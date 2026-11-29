@@ -11,6 +11,7 @@ def segment_means(x: jax.Array, seg: jax.Array, S: int) -> jax.Array:
     Returns float32, shape (S, D): row s is the mean of the rows n with seg[n] == s,
     and all zeros when there is no such row.
     """
+    # Accumulate per-segment row sums and counts with an adding scatter, then divide safely.
     raise NotImplementedError
 
 

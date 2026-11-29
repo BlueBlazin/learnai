@@ -50,18 +50,59 @@ $$
 
 `S` and `V` are positive Python ints. Integer inputs use your framework's default integer type (`int64` in PyTorch, `int32` in JAX and MLX). `common_prefix_len` may return any integer width.
 
-## Tools
+## Mental model
 
-You can build all three functions from operations introduced earlier in this track:
+A reliable way to vectorize a row loop is to write the loop first, then translate each pattern to its tensor equivalent. Data-dependent accumulation maps to adding scatters, "stop at the first mismatch" maps to cumulative products or sums, and adjacent pairs map to shifted slices (`t[:, :-1]` and `t[:, 1:]`).
 
-- **Adding scatters** (from Scatter and Indexed Writes) accumulate multiple inputs into the same output entry (`index_add_` and `scatter_add_` in PyTorch, `.at[...].add` in JAX and MLX).
-- **Cumulative operations** (from Cumulative Sums as Control Flow) turn "until the first time a condition fails" into elementwise arithmetic.
-- **Shifted slices** such as `ids[:, :-1]` and `ids[:, 1:]` align every position with its immediate successor.
-
-A reliable way to vectorize a loop is to write the loop first, then translate each line. Data-dependent reads and writes map to gathers or scatters, running state maps to cumulative operations, and branches map to masks and `where`.
+| Loop idiom | Broken shortcut | Correct vectorized pattern |
+|---|---|---|
+| Accumulate into `out[idx]` | `out[idx] += vals` (drops duplicates in PyTorch and MLX) | Adding scatter (`index_add_` / `.at[idx].add`) |
+| Prefix match until first mismatch | `(a == b).sum(axis=1)` (counts matches after a mismatch) | Cumulative product of 0/1 match flags, then sum |
+| Mark any hit at `col = second[b, t]` | Setting scatter of `True`/`False` (`False` can overwrite `True`) | Adding scatter of `0`/`1` counts, then `counts > 0` |
 
 > [!WARNING]
 > In PyTorch and MLX, `out[idx] += values` does not accumulate when `idx` contains duplicates. Only one value is kept per repeated index. Use an adding scatter instead.
+
+> [!WORKED Worked micro-example: per-bucket means with empty buckets]
+> Given 1D values `vals = [2.0, 6.0, 4.0]` assigned to buckets `bucket = [1, 1, 0]` with `K = 3` buckets:
+>
+> ```python
+> # 1. Accumulate values and counts per bucket with an adding scatter.
+> sums   = zeros(3).scatter_add(bucket, vals)   # [4.0, 8.0, 0.0]
+> counts = zeros(3).scatter_add(bucket, 1.0)    # [1.0, 2.0, 0.0]
+>
+> # 2. Clamp counts below at 1.0 so empty bucket 2 divides 0.0 / 1.0 = 0.0 instead of NaN.
+> means  = sums / maximum(counts, 1.0)          # [4.0, 4.0, 0.0]
+> ```
+
+> [!CHECK For `a = [5, 6, 0, 8]` and `b = [5, 6, 7, 8]`, what does `cumprod((a == b).astype(int))` return?]
+> `[1, 1, 0, 0]`. As soon as position 2 evaluates to `0`, the running product stays `0` at position 3 even though `8 == 8`.
+
+> [!CHECK Why can a setting scatter of booleans fail in `repeated_bigram_ban`?]
+> If token `v` appears twice in `ids[:, 1:]`, once after `last` (`True`) and once after a different token (`False`), a setting scatter lets the `False` overwrite the `True`. Accumulating `0`/`1` counts and testing `counts > 0` preserves every match.
+
+## Toolkit
+
+> [!FRAMEWORK torch]
+> - `out.index_add_(dim, idx, src)` accumulates slices of `src` into `out` at positions `idx` along `dim`, handling duplicate indices (in-place on a `torch.zeros(...)` buffer).
+> - `t.clamp(min=1.0)` floors values below at `1.0` for safe denominators; `torch.ones_like(v)` creates unit counts matching a tensor's shape and dtype.
+> - `torch.cumprod(t, dim=1)` computes the running product along axis 1; convert boolean flags with `.to(torch.int64)` first, then reduce with `.sum(dim=1)`.
+> - `out.scatter_add_(dim, idx, src)` accumulates `src` into `out` at per-row index positions `idx` along `dim`.
+> - Shifted slices `t[:, :-1]` and `t[:, 1:]` pair adjacent columns along axis 1; `t[:, -1:]` keeps the final column as a 2D slice for broadcasting.
+
+> [!FRAMEWORK jax]
+> - `out.at[idx].add(src)` returns a new array accumulating slices of `src` into `out` at positions `idx` (starting from `jnp.zeros(...)`), handling duplicate indices.
+> - `jnp.maximum(t, 1.0)` floors values below at `1.0` for safe denominators; `.at[idx].add(1.0)` accumulates unit counts directly.
+> - `jnp.cumprod(t, axis=1)` computes the running product along axis 1; convert boolean flags with `.astype(jnp.int32)` first, then reduce with `.sum(axis=1)`.
+> - `out.at[rows, cols].add(src)` accumulates `src` at paired `(rows, cols)` coordinates (with `rows = jnp.arange(n)[:, None]` broadcasting across columns).
+> - Shifted slices `t[:, :-1]` and `t[:, 1:]` pair adjacent columns along axis 1; `t[:, -1:]` keeps the final column as a 2D slice for broadcasting.
+
+> [!FRAMEWORK mlx]
+> - `out.at[idx].add(src)` returns a new array accumulating slices of `src` into `out` at positions `idx` (starting from `mx.zeros(...)`), handling duplicate indices.
+> - `mx.maximum(t, 1.0)` floors values below at `1.0` for safe denominators; `.at[idx].add(1.0)` accumulates unit counts directly.
+> - `mx.cumprod(t, axis=1)` computes the running product along axis 1; convert boolean flags with `.astype(mx.int32)` first, then reduce with `.sum(axis=1)`.
+> - `out.at[rows, cols].add(src)` accumulates `src` at paired `(rows, cols)` coordinates (with `rows = mx.arange(n)[:, None]` broadcasting across columns).
+> - Shifted slices `t[:, :-1]` and `t[:, 1:]` pair adjacent columns along axis 1; `t[:, -1:]` keeps the final column as a 2D slice for broadcasting.
 
 ## Example
 

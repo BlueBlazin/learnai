@@ -47,19 +47,58 @@ Additional requirements:
 | `pos` | `(T,)` | integer |
 | result of `tile_positions` | `(B, T)` | integer |
 
-## Tools
+## Mental model
 
-Repeating `[a, b]` twice along an axis produces one of two layouts:
+Repeating an axis can lay out copies in two different orders with the exact same shape. For `v = [10, 20]`:
 
-- **Interleaving each element in place** gives `[a, a, b, b]`. Use `torch.repeat_interleave(x, n, dim=d)`, `jnp.repeat(x, n, axis=d)`, or `mx.repeat(x, n, axis=d)`.
-- **Tiling the whole axis** gives `[a, b, a, b]`. Use `torch.tile(x, reps)` or `x.repeat(*reps)` in PyTorch, `jnp.tile(x, reps)` in JAX, or `mx.tile(x, reps)` in MLX, supplying one repetition count per axis.
+| operation | result | entry `i` reads | layout |
+|---|---|---|---|
+| interleave each item twice | `[10, 10, 20, 20]` | `v[i // 2]` | consecutive copies in place |
+| tile whole axis twice | `[10, 20, 10, 20]` | `v[i % 2]` | whole axis repeated again |
+| `v[:, None]` -> `(2, 2)` -> `(4,)` | `[10, 10, 20, 20]` | `v[i // 2]` | size-1 axis **after** -> interleave |
+| `v[None, :]` -> `(2, 2)` -> `(4,)` | `[10, 20, 10, 20]` | `v[i % 2]` | size-1 axis **before** -> tile |
+| broadcast `(2,)` to `(3, 2)` | `[[10, 20], [10, 20], [10, 20]]` | `v[t]` | stretches a new leading axis |
+
+To repeat an axis of size `> 1` with `expand` or `broadcast_to`, insert a size-1 axis with `None`, expand it, and merge it with `reshape`. Placing `None` after the axis interleaves; placing `None` before it tiles.
 
 > [!WARNING]
 > `repeat` tiles the whole axis in PyTorch, but interleaves each element in JAX, MLX, and NumPy. Porting code between them preserves the output shape while silently changing the element order.
 
-To repeat a size-1 axis or add leading axes, use `x.expand(sizes)` in PyTorch or `broadcast_to(x, shape)` in any of the three frameworks. In PyTorch, `expand` returns a zero-copy view that reads the same memory repeatedly. In MLX, an evaluated `mx.broadcast_to` also adds no extra memory. In JAX, `jnp.broadcast_to` takes about the same time as `jnp.tile` when run eagerly.
+> [!CHECK If `g = [0, 1]` has shape `(2,)`, what values does `g[None, :]` expanded to `(3, 2)` and reshaped to `(6,)` produce?]
+> `[0, 1, 0, 1, 0, 1]` (tiled). Because the new size-1 axis sits before `g`, `g` stays on the fastest-varying last axis during the row-major reshape.
 
-To repeat an axis whose size is greater than `1` using `expand` or `broadcast_to`, insert a size-1 axis with `None`, expand it, and merge it into the adjacent axis with `reshape`. Whether the merged result interleaves or tiles depends on which side of the target axis you place the new size-1 axis.
+> [!CHECK What shape do you get if you omit `dim` or `axis` when calling `repeat_interleave(x, 2)` or `repeat(x, 2)` on a `(2, 3)` tensor?]
+> `(12,)`. Without an axis argument, all three frameworks flatten `x` to 1D before repeating every element.
+
+## Toolkit
+
+> [!FRAMEWORK torch]
+> - `t.repeat_interleave(n, dim=d)` repeats each element `n` times in place along axis `d` (`[a, b] -> [a, a, b, b]`).
+> - `t.expand(*sizes)` returns a zero-copy view that stretches size-1 axes (pass `-1` to keep an axis size; example: `t[None, :].expand(4, -1)`).
+> - `torch.tile(t, reps)` and `t.repeat(*reps)` tile the whole axis (`[a, b] -> [a, b, a, b]`).
+
+> [!FRAMEWORK jax]
+> - `jnp.repeat(t, n, axis=d)` repeats each element `n` times in place along axis `d` (`[a, b] -> [a, a, b, b]`).
+> - `jnp.broadcast_to(t, shape)` broadcasts `t` to `shape` by right-aligning shapes (example: `jnp.broadcast_to(t, (4, 3))` for a 1D array of length 3). Note: `-1` is not accepted in `shape`.
+> - `jnp.tile(t, reps)` tiles the whole axis (`[a, b] -> [a, b, a, b]`).
+
+> [!FRAMEWORK mlx]
+> - `mx.repeat(t, n, axis=d)` repeats each element `n` times in place along axis `d` (`[a, b] -> [a, a, b, b]`).
+> - `mx.broadcast_to(t, shape)` broadcasts `t` to `shape` by right-aligning shapes without adding memory when evaluated (example: `mx.broadcast_to(t, (4, 3))` for a 1D array of length 3). Note: `-1` is not accepted in `shape`.
+> - `mx.tile(t, reps)` tiles the whole axis (`[a, b] -> [a, b, a, b]`).
+
+> [!WORKED Worked micro-example: repeating columns of a 2D matrix in place]
+> Suppose `m = [[1, 2], [3, 4]]` (shape `(2, 2)`) and we want every column repeated 3 times consecutively to shape `(2, 6)`.
+>
+> ```python
+> # 1. Repeat each entry along axis 1 (columns) 3 times in place.
+> #    PyTorch: m.repeat_interleave(3, dim=1)
+> #    JAX/MLX: repeat(m, 3, axis=1)
+> out = [[1, 1, 1, 2, 2, 2], [3, 3, 3, 4, 4, 4]]
+>
+> # 2. Equivalent view + merge construction: insert size-1 axis AFTER axis 1 -> (2, 2, 1),
+> #    broadcast to (2, 2, 3), then reshape to (2, 6).
+> ```
 
 ## Example
 

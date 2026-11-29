@@ -44,6 +44,11 @@ Because this form subtracts numbers of similar magnitude, two nearly identical p
 - **Transposing the distance table.** `a[None, :, :] - b[:, None, :]` produces shape `(M, N)`. When `N == M`, the shape matches `(N, M)` even though the table is transposed.
 - **Summing over the wrong axis.** Calling `sum(dim=1)` on the `(N, M, D)` differences sums over `b`'s points instead of the feature axis. The result has shape `(N, D)`, which looks like `(N, M)` when `M == D`.
 
+## Idioms vs. workarounds
+
+- **`s[:, None, None]` beats `s.reshape(-1, 1, 1)` or chained `unsqueeze`.** Indexing with `None` shows the exact output rank visually, works identically in PyTorch, JAX, and MLX, and fails fast if `s` ever has the wrong rank instead of silently flattening it with `-1`.
+- **Direct broadcasting vs. `cdist(a, b) ** 2`.** Computing `(diff * diff).sum(-1)` avoids the square root inside `torch.cdist`, which loses precision near zero and is PyTorch-only. When `N` and `M` are large, use the expanded matmul identity instead of materializing `(N, M, D)`.
+
 ## Complexity
 
 `relative_positions` takes $O(T^2)$ time and memory. `scale_rows` takes $O(B\,T\,D)$ time and memory. `pairwise_sq_dist` takes $O(N\,M\,D)$ time, with $O(N\,M\,D)$ memory in the direct form or $O(N\,M)$ memory in the expanded form.

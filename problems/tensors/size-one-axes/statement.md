@@ -39,14 +39,60 @@ These output shapes apply to every input. `last_step` always returns a 2D tensor
 | `x` of `column` | `(B, V)` | float32 |
 | result of `column` | `(B, 1)` | float32 |
 
-## Tools
+## Mental model
 
-- A reduction (`sum`, `mean`, `max`) removes the reduced axis by default. Passing `keepdim=True` (PyTorch) or `keepdims=True` (JAX, MLX) keeps that axis with size 1.
-- Indexing with an integer removes that axis. Indexing with a slice keeps the axis, even if the slice has length 1.
-- Calling `squeeze(dim)` (PyTorch) or `squeeze(axis)` (JAX, MLX) removes only the named size-1 axis.
+Every indexing or reduction operation follows a fixed rule for keeping or dropping axes, regardless of runtime axis sizes:
+
+- An integer index removes its axis; a slice keeps its axis, even when the slice length is 1.
+- A reduction drops the reduced axis unless you keep it explicitly (`keepdim=True` or `keepdims=True`).
+- Calling `squeeze` with an explicit axis removes only that named size-1 axis.
+
+Suppose `x` has shape `(1, 3, 2)` (a single-item batch):
+
+| expression | output shape | why |
+|---|---|---|
+| `sum` along axis 1 (default) | `(1, 2)` | reduction drops axis 1 |
+| `sum` along axis 1 (keep axis) | `(1, 1, 2)` | axis 1 stays at size 1 and broadcasts back over `x` |
+| `x[:, -1]` | `(1, 2)` | integer index `-1` drops axis 1 and keeps `B = 1` |
+| `x[:, -1:]` | `(1, 1, 2)` | slice keeps axis 1 with size 1 |
+| `x[:, -1:].squeeze()` | `(2,)` | bare `squeeze()` drops both axis 1 and the `B = 1` batch axis |
 
 > [!WARNING]
 > Calling `squeeze()` with no argument removes **every** axis of size 1, including a batch axis that happens to have size 1 for a single input. Code using bare `squeeze()` passes every test where `B > 1` and breaks on a batch of size 1.
+
+> [!CHECK If `x` has shape `(3, 3)`, what happens when you divide `x` by its row sums without keeping the reduced axis?]
+> It runs silently and returns the wrong values. The `(3,)` row sums right-align with the columns of `(3, 3)`, dividing column `j` by row `j`'s sum.
+
+> [!CHECK If `x` has shape `(1, 4, 1)`, what shape does `x[:, -1]` return?]
+> `(1, 1)`. Integer indexing on axis 1 removes only axis 1 and never drops `B = 1` or `D = 1`.
+
+## Toolkit
+
+> [!FRAMEWORK torch]
+> - `t.sum(dim=d, keepdim=True)` reduces along axis `d` (including negative axes) while keeping axis `d` at size 1.
+> - `t[:, 0]` drops axis 1 with an integer index; `t[:, 0:1]` (or `t[:, 0, None]`) keeps axis 1 at size 1.
+> - `t.squeeze(d)` removes only the named size-1 axis `d`.
+
+> [!FRAMEWORK jax]
+> - `jnp.sum(t, axis=d, keepdims=True)` reduces along axis `d` (including negative axes) while keeping axis `d` at size 1.
+> - `t[:, 0]` drops axis 1 with an integer index; `t[:, 0:1]` (or `t[:, 0, None]`) keeps axis 1 at size 1.
+> - `jnp.squeeze(t, axis=d)` (or `t.squeeze(d)`) removes only the named size-1 axis `d`.
+
+> [!FRAMEWORK mlx]
+> - `mx.sum(t, axis=d, keepdims=True)` reduces along axis `d` (including negative axes) while keeping axis `d` at size 1.
+> - `t[:, 0]` drops axis 1 with an integer index; `t[:, 0:1]` (or `t[:, 0, None]`) keeps axis 1 at size 1.
+> - `mx.squeeze(t, axis=d)` (or `t.squeeze(d)`) removes only the named size-1 axis `d`.
+
+> [!WORKED Worked micro-example: centering each row of a matrix by its mean]
+> Suppose `m = [[2.0, 4.0, 6.0], [10.0, 20.0, 30.0]]` (shape `(2, 3)`) and we want to subtract each row's mean from its entries.
+>
+> ```python
+> # 1. Compute row means while keeping axis 1 at size 1 -> shape (2, 1).
+> row_mean = m.mean(axis=1, keepdims=True)  # [[4.0], [20.0]] (dim=1, keepdim=True in PyTorch)
+>
+> # 2. Subtract: (2, 3) - (2, 1) broadcasts each row's mean across its 3 columns.
+> centered = m - row_mean  # [[-2.0, 0.0, 2.0], [-10.0, 0.0, 10.0]]
+> ```
 
 ## Example
 

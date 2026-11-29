@@ -39,6 +39,12 @@ The JAX and MLX versions use `axis=dim, keepdims=True` in `normalize_over`. The 
 - **Selecting row `j` instead of column `j`.** `x[j][:, None]` produces a column of the wrong slice and has the expected shape whenever `B == V`.
 - **Re-inserting the reduced axis by position.** Manually inserting `None` at index `dim` works for `dim >= 0`, but places the axis in the wrong position when `dim` is negative. Using `keepdim`/`keepdims` handles negative axes automatically.
 
+## Idioms vs. workarounds
+
+- **`x[:, j : j + 1]` or `x[:, j, None]` beats `x[:, j].reshape(-1, 1)`.** Slicing or inserting `None` directly expresses the intent ("keep axis 1 as size 1") in one indexing operation and works without reshaping or flattening accidental extra axes.
+- **`keepdim=True` / `keepdims=True` beats manually reinserting an axis.** Re-adding `None` after a reduction requires branching on negative `dim` values, whereas `keepdim`/`keepdims` preserves every axis position for any rank and any sign of `dim`.
+- **`x[:, -1]` beats `x[:, -1:, :].squeeze(1)`.** Integer indexing drops axis 1 directly in a single step, and unlike bare `squeeze()`, never touches `B = 1` or `D = 1`.
+
 ## Complexity
 
 `normalize_over` reads and writes every element once. `last_step` and `column` touch $B\,D$ and $B$ elements respectively (and in PyTorch they return views without copying memory).

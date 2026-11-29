@@ -1,14 +1,5 @@
 Implement three functions that rearrange tensor elements without modifying their values. `group_columns` splits each row of a matrix into fixed-size groups, `interleave` alternates elements from two tensors along the last axis, and `patchify` divides a batch of 2D images into square patches.
 
-## Background
-
-A tensor's elements have a single **row-major** order in which the last index changes fastest. For example, `[[0, 1, 2], [3, 4, 5]]` reads left to right, then top to bottom, as `0, 1, 2, 3, 4, 5`.
-
-`reshape` preserves that flat element order and only redraws the boundaries between axes. It can split one axis into several or merge neighboring axes into one, and nothing else. `transpose` and `permute` reorder the axes, which changes the row-major order of the elements. `stack` joins tensors along a new axis.
-
-> [!WARNING]
-> Getting the right output shape does not guarantee the right rearrangement. `reshape` accepts any target shape with the same element count and never raises an error when values land in the wrong positions.
-
 ## Specification
 
 ```python
@@ -47,6 +38,65 @@ Each function returns a float32 tensor containing the exact elements of its inpu
 | result of `interleave` | `(..., 2n)` | float32 |
 | `x` | `(B, H, W)` | float32 |
 | result of `patchify` | `(B, (H / p) * (W / p), p * p)` | float32 |
+
+## Mental model
+
+A tensor's elements have one **row-major** flat order in which the last index changes fastest. For example, `[[0, 1, 2], [3, 4, 5]]` reads left to right, then top to bottom, as `0, 1, 2, 3, 4, 5`.
+
+- **`reshape`** keeps that flat order intact and only redraws axis boundaries (splitting one axis or merging adjacent axes).
+- **`permute` and `transpose`** reorder axes, changing which index moves fastest and therefore changing the row-major traversal order.
+- **`stack`** joins tensors along a brand-new axis.
+
+Suppose `m = [[0, 1, 2], [3, 4, 5]]` (shape `(2, 3)`), and `a = [1, 2]`, `b = [10, 20]`:
+
+| operation | output shape | flat row-major order | what happened |
+|---|---|---|---|
+| `m.reshape(3, 2)` | `(3, 2)` | `0, 1, 2, 3, 4, 5` | redraws boundaries only |
+| `m.T` (transpose `(1, 0)`) | `(3, 2)` | `0, 3, 1, 4, 2, 5` | changes traversal order to column-first |
+| `stack((a, b), axis=0)` | `(2, 2)` | `1, 2, 10, 20` | all of `a`, then all of `b` |
+| `stack((a, b), axis=-1)` | `(2, 2)` | `1, 10, 2, 20` | alternates `a[i], b[i]` pairs |
+
+![Compare how reshape redraws boundaries over the flat buffer while transpose changes strides and reading order.](interactive:reshape-strides)
+
+> [!WARNING]
+> Getting the right output shape does not guarantee the right rearrangement. `reshape` accepts any target shape with the same element count and never raises an error when values land in the wrong positions.
+
+> [!CHECK On a `(1, 4, 4)` image, why does `x.reshape(1, 4, 4)` fail to form `2 x 2` patches even though the shape matches?]
+> `reshape` never reorders the flat pixels. The first row `[0, 1, 2, 3]` spans the top rows of two side-by-side patches instead of collecting `[0, 1, 4, 5]`.
+
+> [!CHECK After splitting `(B, H, W)` into `(B, H // p, p, W // p, p)`, why must you reorder axes before the final reshape?]
+> The patch grid axes `(H // p, W // p)` are separated by the in-patch row axis `p`, and `reshape` can only merge adjacent axes.
+
+## Toolkit
+
+> [!FRAMEWORK torch]
+> - `t.reshape(*shape)` splits one axis or merges adjacent axes without reordering flat elements (example: splitting `(6,)` into `(2, 3)`). Use `reshape` instead of `view` after `permute`, since `permute` creates a non-contiguous view.
+> - `torch.stack((u, v), dim=-1)` creates a new last axis of size 2 pairing `u[..., i]` with `v[..., i]`.
+> - `t.permute(0, 2, 1)` reorders all axes to the given order (here swapping axes 1 and 2 of a 3D tensor). Note: `t.transpose(d1, d2)` in PyTorch swaps only two axes.
+
+> [!FRAMEWORK jax]
+> - `t.reshape(*shape)` splits one axis or merges adjacent axes without reordering flat elements (example: splitting `(6,)` into `(2, 3)`).
+> - `jnp.stack((u, v), axis=-1)` creates a new last axis of size 2 pairing `u[..., i]` with `v[..., i]`.
+> - `jnp.transpose(t, (0, 2, 1))` (or `t.transpose(0, 2, 1)`) reorders all axes to the given order.
+
+> [!FRAMEWORK mlx]
+> - `t.reshape(*shape)` splits one axis or merges adjacent axes without reordering flat elements (example: splitting `(6,)` into `(2, 3)`).
+> - `mx.stack((u, v), axis=-1)` creates a new last axis of size 2 pairing `u[..., i]` with `v[..., i]`.
+> - `mx.transpose(t, (0, 2, 1))` (or `t.transpose(0, 2, 1)`) reorders all axes to the given order.
+
+> [!WORKED Worked micro-example: separating interleaved pairs into two halves]
+> Suppose `z = [[1, 10, 2, 20, 3, 30]]` (shape `(1, 6)`) holds 3 interleaved `(x, y)` pairs and we want `[[1, 2, 3, 10, 20, 30]]`.
+>
+> ```python
+> # 1. Split the last axis into (num_pairs, 2) so each pair is explicit -> shape (1, 3, 2).
+> z = z.reshape(1, 3, 2)
+>
+> # 2. Move the pair-member axis before num_pairs so all x come before all y -> shape (1, 2, 3).
+> z = z.transpose(0, 2, 1)  # permute(0, 2, 1) in PyTorch
+>
+> # 3. Merge the last two axes back into one flat row -> shape (1, 6).
+> out = z.reshape(1, 6)  # [[1, 2, 3, 10, 20, 30]]
+> ```
 
 ## Example
 

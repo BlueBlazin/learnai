@@ -10,6 +10,8 @@ def one_hot_rows(ids: jax.Array, V: int) -> jax.Array:
     Returns float32, shape (B, V), with out[b, ids[b]] = 1 and 0 elsewhere.
     Do not call the framework's built-in one_hot.
     """
+    # Subgoal 1: allocate a float32 array of zeros with shape (B, V) and row indices arange(B).
+    # Subgoal 2: use .at[rows, ids].set(1.0) to write 1.0 into each row's chosen column.
     raise NotImplementedError
 
 
@@ -21,6 +23,7 @@ def token_counts(ids: jax.Array, V: int) -> jax.Array:
     Returns an integer tensor, shape (B, V); out[b, v] is the number of t with
     ids[b, t] == v, so a repeated token counts every time.
     """
+    # Subgoal 1: allocate an integer (B, V) zeros array and accumulate 1 with .at[rows, ids].add(1).
     raise NotImplementedError
 
 

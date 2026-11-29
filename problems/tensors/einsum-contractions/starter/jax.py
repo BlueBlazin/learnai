@@ -10,6 +10,8 @@ def attention_scores(q: jax.Array, k: jax.Array) -> jax.Array:
     Returns float32, shape (B, H, T, S), with
     out[b, h, t, s] = sum over d of q[b, h, t, d] * k[b, h, s, d].
     """
+    # 1. Name the axes of q ("bhtd") and k ("bhsd") so b, h pair and d is shared.
+    # 2. Contract over d into output order "bhts" (via jnp.einsum or swapaxes + @).
     raise NotImplementedError
 
 
@@ -22,6 +24,7 @@ def bilinear(x: jax.Array, w: jax.Array, y: jax.Array) -> jax.Array:
     Returns float32, shape (B,), with
     out[b] = sum over d and e of x[b, d] * w[d, e] * y[b, e].
     """
+    # Pair x and y on batch axis b while contracting both d and e.
     raise NotImplementedError
 
 

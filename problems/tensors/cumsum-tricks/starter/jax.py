@@ -9,6 +9,9 @@ def exclusive_cumsum(x: jax.Array) -> jax.Array:
     Returns float32 of the same shape as x, with out[..., i] = x[..., 0] + ... +
     x[..., i - 1]. out[..., 0] is 0.
     """
+    # 1. Compute the inclusive cumulative sum along the last axis.
+    # 2. Build a leading-zero slice matching x's rank with size 1 on the last axis.
+    # 3. Concatenate the leading zero with all but the final entry of the inclusive sum.
     raise NotImplementedError
 
 
@@ -19,6 +22,7 @@ def first_true(mask: jax.Array) -> jax.Array:
     Returns an integer tensor, shape (B,): the smallest t with mask[b, t] true, and T
     for a row with no true entry.
     """
+    # Count how many positions in each row still have an inclusive True count of 0.
     raise NotImplementedError
 
 

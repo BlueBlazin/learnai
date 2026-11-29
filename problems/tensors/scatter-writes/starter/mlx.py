@@ -9,6 +9,8 @@ def one_hot_rows(ids: mx.array, V: int) -> mx.array:
     Returns float32, shape (B, V), with out[b, ids[b]] = 1 and 0 elsewhere.
     Do not call the framework's built-in one_hot.
     """
+    # Subgoal 1: allocate a float32 array of zeros with shape (B, V).
+    # Subgoal 2: give ids a trailing size-1 axis and write mx.array(1.0) with mx.put_along_axis.
     raise NotImplementedError
 
 
@@ -20,6 +22,7 @@ def token_counts(ids: mx.array, V: int) -> mx.array:
     Returns an integer tensor, shape (B, V); out[b, v] is the number of t with
     ids[b, t] == v, so a repeated token counts every time.
     """
+    # Subgoal 1: allocate an integer (B, V) zeros array and accumulate 1 with .at[rows, ids].add(1).
     raise NotImplementedError
 
 

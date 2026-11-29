@@ -8,6 +8,8 @@ def exclusive_cumsum(x: mx.array) -> mx.array:
     Returns float32 of the same shape as x, with out[..., i] = x[..., 0] + ... +
     x[..., i - 1]. out[..., 0] is 0.
     """
+    # 1. Compute the exclusive cumulative sum along the last axis (inclusive=False).
+    # 2. Return the result in the same shape and dtype as x.
     raise NotImplementedError
 
 
@@ -18,6 +20,7 @@ def first_true(mask: mx.array) -> mx.array:
     Returns an integer tensor, shape (B,): the smallest t with mask[b, t] true, and T
     for a row with no true entry.
     """
+    # Count how many positions in each row still have an inclusive True count of 0.
     raise NotImplementedError
 
 

@@ -44,16 +44,56 @@ Because the division rounds toward negative infinity, $0 \le \text{offset} < \te
 | `pos` | any, 1 to 3 axes | integer |
 | `block`, `offset` | same as `pos` | integer |
 
-## Tools
+## Mental model
 
-- **Result dtype promotion** depends only on the operand types, never on their values. Two tensors of the same integer type keep that type. Two different types promote to a type that holds both, so `uint8` with `int8` yields `int16`, and an integer with a float yields a float.
-- **Python scalars do not widen tensors.** A Python int that fits in an integer tensor's type is combined in that tensor's type across all three frameworks. If the Python int does not fit (such as `200` with `int8`), PyTorch and JAX wrap it to that type, while MLX raises `ValueError`.
-- **Integer arithmetic wraps silently.** Results outside the range of the dtype wrap modulo $2^{\text{bits}}$ with no error or warning. Casting to a narrower integer type wraps the same way.
-- **Casting** uses `x.to(torch.int16)` in PyTorch, `x.astype(jnp.int16)` in JAX, and `x.astype(mx.int16)` in MLX.
-- **Integer division has two conventions.** Floor division rounds toward negative infinity, and its remainder has the sign of the divisor. Truncating division rounds toward zero, and its remainder has the sign of the dividend. Both agree when operands are positive. All three frameworks provide the floor pair as `floor_divide` and `remainder`. For truncation, PyTorch provides `torch.div(..., rounding_mode="trunc")` and `torch.fmod`, JAX provides `jax.lax.div` and `jnp.fmod`, and MLX provides neither. Casting a float to an integer truncates in all three frameworks.
+Dtype promotion depends only on the operand types, never on their values. Two tensors of the same integer type stay in that type, Python integers that fit do not widen a narrow tensor, and out-of-range integer results wrap silently modulo $2^{\text{bits}}$. Always widen *before* arithmetic, clamp while wide, and narrow only after every entry is in range.
+
+| Computation | Result | Why |
+|---|---|---|
+| `uint8(200) + uint8(100)` then clamp to 255 | `uint8(44)` | Addition wraps modulo 256 before the clamp runs |
+| Widen to `int16`, add `200 + 100`, clamp, cast to `uint8` | `uint8(255)` | Exact sum `300` fits in `int16`, then saturates cleanly |
+| `int8(100) - (-100)` before casting to `float32` | `int8(-56)` | Python int `-100` fits in `int8`, so subtraction wraps |
+| Floor vs. truncating division of `-7` by `3` | Floor: `(-3, 2)` / Trunc: `(-2, -1)` | Floor rounds toward $-\infty$ so `0 <= offset < size` |
 
 > [!WARNING]
 > A clamp or range check applied after an overflow only sees the already-wrapped value, which is already in range.
+
+> [!WORKED Worked micro-example: saturating subtraction on uint8]
+> Compute $\max(a - b, 0)$ in `uint8` for `a = uint8([10, 50])` and `b = uint8([25, 20])`.
+>
+> ```python
+> # 1. Widen to signed int16 before subtracting so 10 - 25 does not wrap to 241.
+> diff = a.astype(int16) - b.astype(int16)   # [-15, 30] in int16
+>
+> # 2. Clamp in the wide dtype so every value lies in [0, 255].
+> clamped = maximum(diff, 0)                 # [0, 30] in int16
+>
+> # 3. Cast back to uint8 now that no value can wrap.
+> out = clamped.astype(uint8)                # [0, 30] in uint8
+> ```
+
+> [!CHECK What do PyTorch and JAX return for `int8(100) - (-100)`, and why?]
+> `int8(-56)`. Because `-100` fits in `int8`, the Python scalar does not widen the tensor, and `200` wraps modulo 256 to `-56`.
+
+> [!CHECK Why is signed `int16` wide enough for `saturating_add_u8(a, b)`?]
+> The largest exact sum of two `uint8` values is `255 + 255 = 510`, which fits comfortably inside signed `int16` (max `32767`).
+
+## Toolkit
+
+> [!FRAMEWORK torch]
+> - `x.to(torch.float32)`, `x.to(torch.int16)`, and `x.to(torch.uint8)` cast `x` to a new dtype.
+> - `torch.clamp(x, max=255)` caps values above `255` before narrowing back to `uint8`.
+> - `torch.div(pos, size, rounding_mode="floor")` (or `torch.floor_divide`) and `torch.remainder(pos, size)` give floor division and non-negative remainder. (`rounding_mode="trunc"` and `torch.fmod` truncate toward zero instead.)
+
+> [!FRAMEWORK jax]
+> - `x.astype(jnp.float32)`, `x.astype(jnp.int16)`, and `x.astype(jnp.uint8)` cast `x` to a new dtype.
+> - `jnp.minimum(x, 255)` (or `jnp.clip`) caps values above `255` before narrowing back to `uint8`.
+> - `jnp.floor_divide(pos, size)` and `jnp.remainder(pos, size)` give floor division and non-negative remainder. (`jax.lax.div` and `jnp.fmod` truncate toward zero instead.)
+
+> [!FRAMEWORK mlx]
+> - `x.astype(mx.float32)`, `x.astype(mx.int16)`, and `x.astype(mx.uint8)` cast `x` to a new dtype.
+> - `mx.minimum(x, 255)` (or `mx.clip`) caps values above `255` before narrowing back to `uint8`.
+> - `mx.floor_divide(pos, size)` and `mx.remainder(pos, size)` give floor division and non-negative remainder. (Note: combining a narrow tensor with an out-of-range Python int raises `ValueError` in MLX.)
 
 ## Example
 

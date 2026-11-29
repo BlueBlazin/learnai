@@ -45,17 +45,58 @@ Kept entries in `scores` and `x` are always finite, while masked-out entries may
 | `mask` | `(B, T)` | bool |
 | result of `masked_mean`, `masked_max` | `(B, D)` | float32 |
 
-## Tools
+## Mental model
 
-- `where(condition, a, b)` (`torch.where`, `jnp.where`, `mx.where`) selects `a` where `condition` is true and `b` elsewhere, element by element. The three arguments broadcast against each other, and `a` or `b` can be a Python scalar. No arithmetic runs on the unchosen entry.
-- A mask with fewer axes than the data aligns from the right, just like any other broadcast operand. As in Broadcasting on Purpose, indexing with `None` inserts a size-1 axis where needed.
-- To reduce over kept entries only, first replace masked-out entries with an identity value that cannot change the reduction. That value depends on the reduction.
-- `mask.sum(...)` counts true entries and returns an integer tensor.
+A boolean mask marks which entries belong to a computation. To keep tensor shapes fixed while ignoring dropped entries (even if they hold `inf`, `-inf`, or `NaN`), select with `where(mask, x, fill)` and choose `fill` to be the reduction's **identity element**: `0.0` for sum/mean, `-inf` for max or softmax, and `+inf` for min.
+
+Suppose a single row is `x = [-2.0, inf, -5.0]` with `keep = [True, False, True]`:
+
+| operation | intermediate / output | result for sum / max | why |
+|---|---|---|---|
+| `x * keep` | `[-2.0, NaN, -5.0]` | `NaN` / `NaN` | `0 * inf = NaN` poisons the reduction |
+| `where(keep, x, 0.0)` | `[-2.0, 0.0, -5.0]` | sum `-7.0`, max `0.0` (wrong) | `0.0` is neutral for sum, but beats negative values in max |
+| `where(keep, x, -inf)` | `[-2.0, -inf, -5.0]` | sum `-inf` (wrong), max `-2.0` | `-inf` loses to every finite value in max |
+| `x[keep]` | `[-2.0, -5.0]` | variable-length 1D | drops batch structure; unsupported in MLX and `jax.jit` |
 
 > [!WARNING]
 > Multiplying by a mask is not selection because `0 * inf` and `0 * nan` produce `NaN`. In PyTorch and MLX, `x * mask` produces `NaN` wherever a masked-out entry is non-finite, which then poisons a sum or max. JAX does the same when the mask broadcasts against `x`, and returns `0` only when a boolean mask has the exact shape of `x`.
 
-Boolean indexing such as `x[mask]` returns the kept entries as a flat 1D tensor whose length depends on the data, losing the row structure. MLX does not support it at all. None of these functions needs boolean indexing.
+> [!CHECK If `x = [-3.0, -1.0, 5.0]` and `keep = [True, True, False]`, what does `where(keep, x, 0.0).max()` return vs. `where(keep, x, float("-inf")).max()`?]
+> `0.0` vs. `-1.0`. Filling with `0.0` inserts a fake zero that beats all negative kept values; filling with `-inf` returns the true maximum `-1.0`.
+
+> [!CHECK In `masked_mean`, why is clamping the kept count with `max(count, 1)` cleaner than dividing by `count + 1e-8`?]
+> When `count == 0`, the masked sum is `0.0`, so `0.0 / 1` yields exact `0.0`, while every non-empty row (`count >= 1`) keeps its exact integer denominator with zero bias.
+
+## Toolkit
+
+> [!FRAMEWORK torch]
+> - `torch.where(cond, a, b)` selects `a` where `cond` is True and `b` elsewhere without running arithmetic on the unchosen entry (broadcasts all three arguments; accepts scalars like `0.0` and `float("-inf")`).
+> - `mask[:, :, None]` gives a `(B, T)` mask shape `(B, T, 1)` so it aligns with `(B, T, D)`.
+> - `mask.sum(dim=1)` counts True entries per row; `count.clamp(min=1)` guards against division by zero.
+> - `t.amax(dim=1)` returns the maximum values along axis 1 directly (unlike `t.max(dim=1)`, which returns a `(values, indices)` tuple).
+
+> [!FRAMEWORK jax]
+> - `jnp.where(cond, a, b)` selects `a` where `cond` is True and `b` elsewhere without running arithmetic on the unchosen entry (broadcasts all three arguments; accepts scalars like `0.0` and `-jnp.inf`).
+> - `mask[:, :, None]` gives a `(B, T)` mask shape `(B, T, 1)` so it aligns with `(B, T, D)`.
+> - `mask.sum(axis=1)` counts True entries per row; `jnp.maximum(count, 1)` guards against division by zero.
+> - `t.max(axis=1)` returns the maximum values along axis 1.
+
+> [!FRAMEWORK mlx]
+> - `mx.where(cond, a, b)` selects `a` where `cond` is True and `b` elsewhere without running arithmetic on the unchosen entry (broadcasts all three arguments; accepts scalars like `0.0` and `float("-inf")`).
+> - `mask[:, :, None]` gives a `(B, T)` mask shape `(B, T, 1)` so it aligns with `(B, T, D)`.
+> - `mask.sum(axis=1)` counts True entries per row; `mx.maximum(count, 1)` guards against division by zero.
+> - `t.max(axis=1)` returns the maximum values along axis 1.
+
+> [!WORKED Worked micro-example: masked minimum over each row of a 2D matrix]
+> Suppose `a = [[3.0, nan, -1.0], [inf, -inf, 2.0]]` (shape `(2, 3)`) and `keep = [[True, False, True], [False, False, False]]`, and we want the minimum kept entry per row (`+inf` if no entry is kept).
+>
+> ```python
+> # 1. Replace dropped entries with +inf (the identity element for min) using where.
+> clean = where(keep, a, float("inf"))  # [[3.0, inf, -1.0], [inf, inf, inf]]
+>
+> # 2. Reduce along axis 1: row 0 gives -1.0, and the empty row 1 naturally gives +inf.
+> out = clean.min(axis=1)  # [-1.0, inf] (use .amin(dim=1) in PyTorch)
+> ```
 
 ## Example
 

@@ -11,6 +11,8 @@ def dequantize(q: jax.Array, scale: float, zero_point: int) -> jax.Array:
     Returns float32, the shape of q, with out = (q - zero_point) * scale, where the
     subtraction is the exact difference of the two integers.
     """
+    # 1. Cast q to float32 before subtracting zero_point so the difference cannot wrap in int8.
+    # 2. Multiply the float32 difference by scale and return the result.
     raise NotImplementedError
 
 
@@ -20,6 +22,7 @@ def saturating_add_u8(a: jax.Array, b: jax.Array) -> jax.Array:
     a, b: uint8, the same shape.
     Returns uint8, that shape, with out = min(a + b, 255) for the true sum a + b.
     """
+    # Widen both operands to int16, add, cap at 255, and cast back to uint8.
     raise NotImplementedError
 
 

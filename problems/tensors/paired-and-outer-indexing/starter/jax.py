@@ -9,6 +9,8 @@ def pick_pairs(x: jax.Array, rows: jax.Array, cols: jax.Array) -> jax.Array:
     rows, cols: integer, shape (N,), with 0 <= rows[n] < H and 0 <= cols[n] < W.
     Returns float32, shape (N,), with out[n] = x[rows[n], cols[n]].
     """
+    # Subgoal 1: note that rows and cols both have shape (N,), so indexing pairs them element by element.
+    # Subgoal 2: index axis 0 with rows and axis 1 with cols in a single lookup.
     raise NotImplementedError
 
 
@@ -20,6 +22,7 @@ def pick_block(x: jax.Array, rows: jax.Array, cols: jax.Array) -> jax.Array:
     cols: integer, shape (C,), with 0 <= cols[c] < W.
     Returns float32, shape (R, C), with out[r, c] = x[rows[r], cols[c]].
     """
+    # Subgoal 1: reshape rows to (R, 1) and cols to (1, C) so their broadcast shape is (R, C).
     raise NotImplementedError
 
 

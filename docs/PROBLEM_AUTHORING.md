@@ -2926,12 +2926,16 @@ order:
 4. **`## Shapes`**. A table of name, shape, dtype for every tensor in and out. Omit for
    framework-free problems. Do not repeat the same shape and dtype list verbatim in bullets
    above the table.
-5. **`## Example`**. A worked example with concrete numbers, small enough to verify by
+5. **`## Mental model` and `## Toolkit`** *(optional)*. Use when a problem relies on
+   non-obvious tensor mechanics, numerical tricks, or framework-specific primitives. Put a
+   compact contrasting-cases table and optional worked micro-example or intuition check in
+   `## Mental model`, and put framework-filtered primitive references in `## Toolkit`.
+6. **`## Example`**. A worked example with concrete numbers, small enough to verify by
    hand, with the interesting steps traced clearly. The first public case must be this
    example.
-6. **`## Constraints`**. Input ranges and sizes, the tolerance or exactness of the
+7. **`## Constraints`**. Input ranges and sizes, the tolerance or exactness of the
    comparison, cost or speed limits with their reasoning, and what is not allowed.
-7. **`## Why this matters`**. One or two short, concrete paragraphs connecting the problem
+8. **`## Why this matters`**. One or two short, concrete paragraphs connecting the problem
    to real inference systems: where this code runs and what breaks when it is wrong.
 
 Style (applies to `statement.md`, `hints.md`, and `editorial.md`):
@@ -2954,11 +2958,15 @@ Style (applies to `statement.md`, `hints.md`, and `editorial.md`):
 - **Exact and framework-neutral.** Say "returns a float32 tensor of shape `(B, V)`", not
   "returns the result". Describe tensors rather than `torch.Tensor`s unless the problem is
   framework-specific (`mlx`, `cuda`, or `python`); framework specifics belong in the
-  starter's type hints.
-- **Explicit rules, no leaked hints.** State the rule when a built-in would trivialize the
-  exercise ("do not call your framework's built-in `softmax`") and enforce it with
-  `forbidden` in `problem.toml` (section 4.1). Never leak implementation hints into
-  `statement.md`: the statement specifies, `hints.md` helps.
+  starter's type hints and in `[!FRAMEWORK ...]` blocks.
+- **Vocabulary vs. Solution Boundary.** Always teach required framework primitives and
+  API quirks up front (such as `torch.argsort(..., descending=True, stable=True)`,
+  `jax.scipy.special.erf`, or `mx.cumsum(..., inclusive=False)`) so learners never have to
+  search external docs for function names or flags. State explicit rules when a built-in
+  would trivialize the exercise ("do not call your framework's built-in `softmax`") and
+  enforce them with `forbidden` in `problem.toml` (section 4.1). Reserve `hints.md` for
+  problem-solving strategy, decomposition, and the key solution line, never for hiding
+  basic API vocabulary.
 
 ### Markdown the app renders
 
@@ -2984,9 +2992,50 @@ Statements, hints, and editorials are rendered by the same component, which supp
   ```
 
   Each renders as an indented block with a colored hairline and a small label ("Note",
-  "Tip", "Warning"). Any other marker, or a blockquote without one, renders as an
-  ordinary quotation. Use callouts sparingly: one or two per statement, for something
-  the reader must not miss.
+  "Tip", "Warning"). Use callouts sparingly: one or two per statement, for something the
+  reader must not miss.
+- Three pedagogical directives built on the same blockquote syntax:
+
+  1. **Framework-filtered blocks** (`> [!FRAMEWORK torch]`, `> [!FRAMEWORK jax]`,
+     `> [!FRAMEWORK mlx]`). The UI renders only the block matching the learner's active
+     editor framework, hiding the others so API notes stay uncluttered:
+
+     ```markdown
+     > [!FRAMEWORK torch]
+     > - `torch.argsort(x, dim=-1, descending=True, stable=True)` sorts descending with
+     >   ties broken by lowest index.
+     ```
+
+     Whenever a problem includes `[!FRAMEWORK ...]` blocks, provide one for every supported
+     framework and cover every primitive used in that framework's reference solution.
+  2. **Collapsible worked micro-example** (`> [!WORKED Title]`). Renders collapsed by
+     default under `Title` so learners can expand an analogous tiny toy walkthrough with
+     numbered subgoal comments without cluttering the statement:
+
+     ```markdown
+     > [!WORKED Worked micro-example: strict upper triangle]
+     > ...
+     ```
+
+  3. **Interactive intuition check** (`> [!CHECK Question?]`). Displays the question
+     inline and hides the blockquote body behind a Reveal button so learners predict the
+     answer before coding:
+
+     ```markdown
+     > [!CHECK What shape does `arange(3)[:, None] < arange(4)[None, :]` produce?]
+     > Shape `(3, 4)`, comparing each row index against all four column indices.
+     ```
+
+Any other marker, or a blockquote without one, renders as an ordinary quotation.
+
+### Module primers
+
+A track may include a concise, one-page `problems/<track>/primer.md` that summarizes the
+core mental models, invariants, and cross-framework gotchas shared across its problems
+(for example, `problems/tensors/primer.md` and `problems/foundations/primer.md`). Primers
+follow the same Markdown and prose rules as statements: start with an opening paragraph
+(no `#` title), organize into short numbered `##` sections, use compact tables, and avoid
+duplicating individual problem specs.
 
 ### Figures
 
@@ -3180,7 +3229,7 @@ keep every frame inside the same `viewBox`.
 ![The dashed outline is the model's distribution and a filled bar is the probability the chain samples from.](interactive:sampler-order)
 ```
 
-The figure is numbered and captioned like any other. There are five:
+The figure is numbered and captioned like any other. Available interactive figures:
 
 | name | what the reader turns | what it shows |
 |---|---|---|
@@ -3190,14 +3239,29 @@ The figure is numbered and captioned like any other. There are five:
 | `rope-shift` | the query position, the key position, and one shift added to both | the rotated query and key in each pair's plane, and a score that the shift does not change |
 | `draft-overlap` | the sharpness and the shift of the draft `q` against the target `p` | each token's bar split into the overlap `min(p, q)`, the residual, and the rejected draft mass; the acceptance rate and `R` |
 | `batch-window` | `max_batch_size` and `max_wait_ms` | ten fixed arrivals on a time axis, the batches they fall into, each request's wait, the mean wait and the mean batch size |
+| `broadcast-align` | the shapes of two operands and where `None` axes sit | right-aligned dimension pairing, virtual size-1 expansion, and incompatible axis conflicts |
+| `indexing-modes` | paired, outer-product, and slice-plus-array index shapes | how index broadcasting zips coordinates and changes the output shape |
+| `gather-scatter` | read (gather) vs. write (scatter), axis, and duplicate indices | how values flow through an index tensor and how duplicate writes collide or accumulate |
+| `reshape-strides` | `reshape` vs. `transpose` / `permute` on a 2D or 3D grid | flat row-major memory layout, stride changes, and why direct reshape scrambles non-adjacent axes |
 
 A new one is a change to the app (`src/components/figures/registry.ts`), not something
 a problem can carry, and a name the app does not have fails the front-end tests.
 
 **Starters** contain the imports the learner will need, the exact signature with type
 hints, a docstring restating argument and return shapes, and `raise NotImplementedError`.
-For classes, give the constructor and method signatures. A starter must import
-cleanly.
+For classes, give the constructor and method signatures. A starter must import cleanly.
+
+Apply **guidance fading** across difficulties so scaffolding helps beginners without
+cluttering experienced learners:
+
+- In Easy foundational drills (`problems/tensors/`), place 2 to 3 brief numbered subgoal
+  comments above `raise NotImplementedError` in Function 1, at most 1 brief nudge in
+  Function 2, and leave Function 3 blank.
+- In Medium foundational drills (such as `loops-to-tensors`), fade to at most 1 brief
+  framing comment on Function 1 and leave Functions 2 and 3 blank.
+- In Module 2 (`problems/foundations/`) and all higher tracks, leave starters completely
+  free of subgoal comments. Keep primitive vocabulary in `## Toolkit` and problem-solving
+  help in `hints.md`.
 
 **References** are the solution you would want a learner to end up with: short,
 idiomatic for the framework, with comments on the non-obvious steps. The three

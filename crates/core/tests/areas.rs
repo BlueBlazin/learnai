@@ -328,7 +328,7 @@ fn the_shipped_content_loads_without_issues_and_every_area_module_is_dressed() {
         .filter(|track| first.modules.contains(&track.id))
         .map(|track| track.core.len())
         .sum();
-    assert_eq!(core_of_first, 92);
+    assert_eq!(core_of_first, 94);
     for area in &areas {
         for module in &area.modules {
             let track = catalog

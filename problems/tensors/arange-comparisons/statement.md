@@ -43,14 +43,59 @@ Segment IDs are arbitrary non-negative integers. Equal IDs do not need to be adj
 | `seg` | `(T,)` | integer |
 | result of `same_segment` | `(T, T)` | bool |
 
-## Tools
+## Mental model
 
-- `arange(n)` (`torch.arange`, `jnp.arange`, `mx.arange`) builds the 1D tensor $0, 1, \dots, n - 1$ in the default integer dtype.
-- Elementwise comparisons (`<`, `<=`, `>=`, `==`) broadcast two tensors just like arithmetic and return a boolean tensor. Comparing a `(n, 1)` column against a `(1, m)` row produces an `(n, m)` table indexed by `(row, column)`, using `None` to place the size-1 axes as in Broadcasting on Purpose.
-- Combine boolean tensors element by element with `&` (and), `|` (or), and `~` (not).
+A 2D boolean mask is a table of comparisons between a row index and a column index. Reshaping one 1D vector into a `(n, 1)` column and another into a `(1, m)` row lets a single comparison operator evaluate every `(row, column)` pair at once.
+
+| Expression (with `T = 4`, `n = 2`) | Result for `pos = [0, 1, 2, 3]` | What it marks |
+|---|---|---|
+| `pos < n` | `[True, True, False, False]` | First `n` positions (right-padded) |
+| `pos >= T - n` | `[False, False, True, True]` | Last `n` positions (left-padded) |
+| `pos <= n` | `[True, True, True, False]` | Off-by-one: marks `n + 1` entries |
 
 > [!WARNING]
 > In Python, `&` and `|` bind more tightly than comparison operators, so `a >= 0 & a < w` parses as `a >= (0 & a) < w`. Always wrap each comparison in parentheses. Chained comparisons (`0 <= a < w`) and the keywords `and`, `or`, and `not` also fail on multi-element tensors because they ask the tensor for a single truth value.
+
+> [!WORKED Worked micro-example: strict upper triangle]
+> Suppose you want a `(3, 3)` boolean mask where `out[i, j]` is true when `i < j`.
+>
+> ```python
+> # 1. Build a (3, 1) column of row indices and a (1, 3) row of column indices.
+> rows = arange(3)[:, None]   # [[0], [1], [2]]
+> cols = arange(3)[None, :]   # [[0, 1, 2]]
+>
+> # 2. Compare them to broadcast into a (3, 3) boolean table.
+> mask = rows < cols
+> # [[False,  True,  True],
+> #  [False, False,  True],
+> #  [False, False, False]]
+> ```
+
+> [!CHECK What shape does `arange(3)[:, None] < arange(4)[None, :]` produce, and how many `True` entries are in row 1?]
+> Shape `(3, 4)`. Row 1 compares `1 < [0, 1, 2, 3]`, which yields `[False, False, True, True]` (two `True` entries).
+
+> [!CHECK For `T = 4` and `lengths = [0, 4]`, what does `pos >= T - n` produce for each row?]
+> For `n = 0`, `pos >= 4` is all `False` because positions end at `3`. For `n = 4`, `pos >= 0` is all `True`.
+
+## Toolkit
+
+> [!FRAMEWORK torch]
+> - `torch.arange(n)` builds the 1D tensor `0, 1, ..., n - 1` in `int64`.
+> - Index with `None` (`v[:, None]` or `v[None, :]`) to insert a size-1 axis for broadcasting.
+> - Comparisons (`<`, `<=`, `>=`, `==`) broadcast and return a `bool` tensor.
+> - Combine boolean tensors elementwise with `&` (and), `|` (or), and `~` (not).
+
+> [!FRAMEWORK jax]
+> - `jnp.arange(n)` builds the 1D array `0, 1, ..., n - 1` in `int32`.
+> - Index with `None` (`v[:, None]` or `v[None, :]`) to insert a size-1 axis for broadcasting.
+> - Comparisons (`<`, `<=`, `>=`, `==`) broadcast and return a `bool` array.
+> - Combine boolean arrays elementwise with `&` (and), `|` (or), and `~` (not).
+
+> [!FRAMEWORK mlx]
+> - `mx.arange(n)` builds the 1D array `0, 1, ..., n - 1` in `int32`.
+> - Index with `None` (`v[:, None]` or `v[None, :]`) to insert a size-1 axis for broadcasting.
+> - Comparisons (`<`, `<=`, `>=`, `==`) broadcast and return a `bool` array.
+> - Combine boolean arrays elementwise with `&` (and), `|` (or), and `~` (not).
 
 ## Example
 

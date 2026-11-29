@@ -47,22 +47,51 @@ Each head `h` uses its own matrix `w[h]`, shared across all batch rows and seque
 | `w` in `per_head_project` | `(H, D, E)` | float32 |
 | result of `per_head_project` | `(B, H, T, E)` | float32 |
 
-## Tools
+## Mental model
 
-`einsum(equation, *operands)` (`torch.einsum`, `jnp.einsum`, `mx.einsum`) computes any sum of products from an index equation. The equation lists one group of letters per operand (one letter per axis), followed by `->` and the letters of the output:
+In an `einsum` equation, each letter names an axis. Letters shared across inputs and kept after `->` are paired batch or head dimensions. Letters omitted after `->` are summed over. The exact order of letters after `->` sets the output shape.
 
-- Each letter names an axis. Using the same letter on two operands links those axes, so they are indexed together and must have the same size.
-- Any letter omitted after `->` is summed over.
-- The letters after `->` define the output axes in that exact order.
-
-For example, `"ij,j->i"` multiplies a matrix by a vector, $\text{out}[i] = \sum_j a[i, j]\, v[j]$, while `"bi,bj->bij"` computes an outer product per row without summing any axis.
-
-The `@` operator handles the special case of matrix multiplication. Writing `a @ b` sums the last axis of `a` against the second-to-last axis of `b` and broadcasts all leading axes. Contractions that do not match this layout require reordering or adding axes first with `transpose`, `swapaxes`, or `None`.
+| Equation | Input shapes | Output shape | What happens |
+|---|---|---|---|
+| `"ij,jk->ik"` | `(I, J), (J, K)` | `(I, K)` | Standard matrix multiplication (`j` summed) |
+| `"ij,kj->ik"` | `(I, J), (K, J)` | `(I, K)` | Pairwise row dot products without transposing (`j` summed) |
+| `"bi,bj->bij"` | `(B, I), (B, J)` | `(B, I, J)` | Per-row outer product (`b` paired, no axis summed) |
 
 > [!WARNING]
 > Nothing checks that your index letters match your intent. Putting letters in the wrong order after `->`, or swapping two axes that happen to have the same size, silently produces a transposed result with the expected shape.
 
-Either `einsum` or `@` is a valid way to solve this problem.
+> [!WORKED Worked micro-example: translating a sum formula to einsum]
+> Suppose `x` has shape `(B, T, D)` and `w` has shape `(B, D)`, and you want $\text{out}[b, t] = \sum_d x[b, t, d]\, w[b, d]$.
+>
+> ```python
+> # 1. Copy each operand's index letters directly from the formula.
+> #    x[b, t, d] -> "btd",  w[b, d] -> "bd"
+> # 2. Write the output's index letters after "->": out[b, t] -> "bt".
+> #    Axis d is omitted after "->", so it is summed; b stays in both inputs and output, so rows pair.
+> out = einsum("btd,bd->bt", x, w)
+> ```
+
+> [!CHECK What output shape does `einsum("bhtd,bhsd->bhst", q, k)` produce when `q` is `(2, 4, 3, 8)` and `k` is `(2, 4, 5, 8)`?]
+> `(2, 4, 5, 3)`. Writing `s` before `t` after `->` transposes the last two axes compared to `"bhts"`.
+
+> [!CHECK In `einsum("bd,de,be->b", x, w, y)`, which axes are summed over and which axis pairs `x` with `y`?]
+> Both `d` and `e` are summed over because neither appears after `->`. Axis `b` stays in the output and links row `b` of `x` exclusively to row `b` of `y`.
+
+## Toolkit
+
+Either `einsum` or `@` (batched matrix multiplication) is a valid way to solve this problem. Writing `a @ b` sums the last axis of `a` against the second-to-last axis of `b` and broadcasts all leading axes.
+
+> [!FRAMEWORK torch]
+> - `torch.einsum("...", *operands)` evaluates any multi-operand contraction from its index string.
+> - `a @ b`, `x.transpose(dim0, dim1)`, and `x.swapaxes(a, b)` express contractions as batched matrix multiplications.
+
+> [!FRAMEWORK jax]
+> - `jnp.einsum("...", *operands)` evaluates any multi-operand contraction from its index string.
+> - `a @ b`, `jnp.swapaxes(x, a, b)`, and `jnp.transpose(x, axes)` express contractions as batched matrix multiplications.
+
+> [!FRAMEWORK mlx]
+> - `mx.einsum("...", *operands)` evaluates any multi-operand contraction from its index string.
+> - `a @ b`, `mx.swapaxes(x, a, b)`, and `mx.transpose(x, axes)` express contractions as batched matrix multiplications.
 
 ## Example
 

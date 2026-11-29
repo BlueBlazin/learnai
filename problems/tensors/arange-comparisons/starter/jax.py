@@ -11,6 +11,9 @@ def length_mask(lengths: jax.Array, T: int, side: str) -> jax.Array:
     Returns bool, shape (B, T). Row b has lengths[b] true entries: the first ones for
     "right", the last ones for "left".
     """
+    # 1. Build column positions of shape (1, T) and row lengths of shape (B, 1).
+    # 2. Compare positions against lengths for "right" or against (T - lengths) for "left".
+    # 3. Return the resulting (B, T) boolean mask.
     raise NotImplementedError
 
 
@@ -21,6 +24,7 @@ def band_mask(T: int, w: int) -> jax.Array:
     w: the window width, a positive Python int; it may be larger than T.
     Returns bool, shape (T, T), with out[i, j] true when 0 <= i - j < w.
     """
+    # Build the (T, T) offset grid (i - j) and combine two parenthesized bounds with &.
     raise NotImplementedError
 
 

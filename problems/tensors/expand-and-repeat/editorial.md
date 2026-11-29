@@ -69,6 +69,11 @@ In MLX, an evaluated `mx.broadcast_to` of the same size adds no active memory, a
 - **Adding the new axis after positions.** `pos[:, None].expand(-1, B)` produces `(T, B)` (the transpose), which still has the expected shape whenever `B == T`.
 - **Calling bare `squeeze()` at the end.** On `tile_positions`, `.squeeze()` drops the batch axis when `B == 1` or the position axis when `T == 1`. On `expand_for_beams`, it returns `(B * K,)` when `T == 1` and `(T,)` when `B * K == 1`.
 
+## Idioms vs. workarounds
+
+- **`repeat_interleave` (PyTorch) / `repeat` (JAX, MLX) beats `expand` + `reshape` when you must materialize the merged axis.** Merging an expanded axis forces a full copy anyway, so `repeat_interleave` / `repeat` states the interleaved layout directly in one call. Reserve `expand` without `reshape` for cases where downstream broadcasting can keep the `(B, G, 1, T, D)` view unmaterialized.
+- **`expand` / `broadcast_to` beats `tile` for repeating a 1D vector across a batch.** In PyTorch and MLX, `pos[None, :].expand(B, -1)` and `mx.broadcast_to(pos, (B, T))` express read-only broadcasting directly without allocating `B` copies.
+
 ## Complexity
 
 Each function writes one value per output element, except for an expanded view that does $O(1)$ work. The costs are $O(B\,G\,n_{\text{rep}}\,T\,D)$ for `repeat_kv_heads`, $O(B\,K\,T)$ for `expand_for_beams`, and $O(B\,T)$ (or $O(1)$ as a view) for `tile_positions`.

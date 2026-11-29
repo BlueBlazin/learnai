@@ -10,6 +10,8 @@ def repeat_kv_heads(k: jax.Array, n_rep: int) -> jax.Array:
     Returns float32, shape (B, G * n_rep, T, D), with
     out[b, g * n_rep + r] = k[b, g] for 0 <= r < n_rep.
     """
+    # Subgoal 1: target the key/value group axis (axis=1) of k.
+    # Subgoal 2: repeat each group n_rep times consecutively in place (not tiled).
     raise NotImplementedError
 
 
@@ -21,6 +23,7 @@ def expand_for_beams(x: jax.Array, K: int) -> jax.Array:
     Returns an integer tensor, shape (B * K, T), with out[b * K + j] = x[b] for
     0 <= j < K.
     """
+    # Subgoal 1: repeat each prompt row K times consecutively along axis 0.
     raise NotImplementedError
 
 
