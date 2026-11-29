@@ -70,7 +70,9 @@ The table covers the fifteen tracks of sections 4 to 7. The five tracks of secti
 (milestone M6) add 24 problems, 11 easy, 11 medium, and 2 hard: `recurrent-mixers` 6,
 `sparse-attention` 5, `block-components` 7, `drafts-and-diffusion` 3, `real-hybrid-model`
 3. With them the catalog has 237 problems: 102 easy, 93 medium, 42 hard. The `tensors`
-module of section 10 adds 15 (14 easy, 1 medium), for 252: 116 easy, 94 medium, 42 hard.
+module of section 10 adds 15 (14 easy, 1 medium), for 252: 116 easy, 94 medium, 42 hard. The
+"From Scratch" area of section 11 is planned at 60 lessons in five modules and is not
+counted here until its lessons exist.
 
 Difficulty split: 43% easy, 39% medium, 18% hard. Each difficulty has three levels (`level` in `problem.toml`); how a problem is placed is in `docs/PROBLEM_AUTHORING.md` section 2. At the end of M2 the catalog has 81 problems. M3 is the 18 MLX problems plus 10 real-model problems in other tracks (two more real-model problems are inside the MLX track).
 
@@ -1451,6 +1453,427 @@ Rules for this module, in addition to section 1:
 
 **Batches.** A: orders 10 to 50. B: orders 60 to 100. C: orders 110 to 150. Each batch is
 authored, then reviewed (process step 6), then committed.
+
+## 11. From Scratch (2026-11-30)
+
+A third area, asked for by the owner on 2026-11-29: "to understand something its best to
+create/build it yourself." The learner builds a tensor library, trains an RNN with
+gradients derived by hand, and builds a reverse-mode automatic differentiation library
+on tensors. The owner's standards, in their words: "I don't want this dumbed down"; the
+tensor library is to "use the same techniques for strides, reshapes, permutations,
+broadcasting, etc. as real PyTorch/numpy/etc. do and not some dumbed down
+simplification"; the autodiff library is not "restricted to scalars" and should give "a
+sense of how the real deal works and a sense of real accomplishment"; "Pedagogy is key";
+"the whole 'device' abstraction forms an important software engineering part of a proper
+pytorch style library".
+
+The research behind this section is in `docs/research/`:
+`from-scratch-technical.md` (how NumPy 2.5.4 and PyTorch 2.15.0 work, read from source
+and checked by running; a survey of ten existing courses) and
+`from-scratch-learning-science.md` (what the evidence says about teaching by building,
+ending in twenty design rules). `from-scratch-webgpu-spike.py` is the check that a WebGPU
+compute shader runs from Python here (`wgpu` 0.33.0, Metal, float32 only).
+
+### 11.1 Area and modules
+
+Area `from-scratch`, title "From Scratch", listed after the two existing areas. The
+learner's tensor library is named `dyad` (imported as `dd`); the autodiff library is
+named `nabla`. Both names are the owner's.
+
+| order | track | title | lessons | written in | ends with |
+|---|---|---|---|---|---|
+| 310 | `dyad` | Dyad: A Tensor Library | 16 | pure Python | a network's forward pass on `dyad` matches the reference |
+| 320 | `backprop-by-hand` | Backpropagation by Hand | 8 | NumPy, float64 | an RNN memorizes a sequence with hand-derived gradients |
+| 330 | `nabla` | Nabla: An Autodiff Engine | 15 | Python on `dyad` | `backward()` reproduces the hand-derived RNN gradients |
+| 340 | `nabla-internals` | Nabla: Inside a Real Engine | 11 | Python on `dyad` | a gated cell trains with no new backward code |
+| 350 | `dyad-backends` | Dyad Backends | 10 | NumPy kernels, then WGSL | `nabla` trains on the GPU with no change to `nabla` |
+
+The modules do not depend on each other's completion (owner, 2026-11-30: "a full working
+`dyad` will be available for the `nabla` lessons. No need to do the two modules in
+order"). `nabla`, `nabla-internals`, and `dyad-backends` import a provided, complete
+`dyad`. `nabla-internals` continues the `nabla` file.
+
+### 11.2 Rules for this area
+
+These replace or add to the rules of section 1.
+
+- **Chains.** Section 1 says a problem never imports the learner's earlier solutions.
+  Here a module is a chain: one library file that grows lesson by lesson. A lesson
+  starts from the learner's accepted file of the previous lesson with the new lesson's
+  empty signatures inserted, and its submit also reruns the cases of the earlier lessons.
+  A learner who is stuck may adopt the reference for one lesson's piece and go on; the
+  lesson then shows as adopted, not solved (design rule 8 of the learning-science notes).
+  The platform work is in 11.3.
+- **Pieces.** Each lesson owns a set of named definitions (functions, classes, methods):
+  its piece. A piece relies only on the public interface of earlier pieces and on the
+  data layout fixed by the course, never on a private helper of an earlier piece, so
+  that a reference piece can replace a learner's piece. One source file per chain holds
+  the complete reference library; lesson references and starters are cut from it.
+- **PyTorch is the model.** Names, signatures, results, error conditions, and conventions
+  follow PyTorch 2.15 (`view`, `permute`, `expand`, strides counted in elements,
+  `keepdim`, `dim`). Every behavior a lesson states was checked by running PyTorch.
+  Statements do not describe how NumPy differs (owner, 2026-11-30).
+- **Pure Python in `dyad`.** Storage is a flat typed buffer from the standard library;
+  the loops are the learner's. No NumPy and no PyTorch in a `dyad` solution; the rule is
+  stated and enforced with `forbidden_source`, as other problems do.
+- **Devices from the first loop.** Every loop over storage is a kernel of a device
+  (11.4). The front end computes offsets, shapes, and strides and never touches a
+  buffer directly. The judge checks this with a device whose buffers are opaque.
+- **Dtypes.** `float32` (default), `float64`, `int64`, `bool`. Gradient checks run in
+  float64: in float32 a finite-difference check never gets below a relative error of
+  about 1e-4 (technical notes, B4).
+- **Oracles.** `dyad` is compared with PyTorch on values and on metadata (shape, strides,
+  offset, contiguity, whether storage is shared). Hand-derived and `nabla` gradients are
+  compared with central differences in float64 and with `torch.autograd`.
+- **Shapes that expose the mistake.** No two axes of a test tensor have the same size
+  unless the case is about that, and sizes of 1 appear on every axis somewhere.
+- **Failure messages name the rule** that the result breaks and show the state involved:
+  shape, strides, and offset, or which node's gradient differs and by how much (rule 9).
+- **Explain the domain; leave the code to the learner** (rules 1, 5, and 6). Each new
+  mechanism gets a full specification and a worked example with numbers; within a group
+  of lessons the worked examples fade. Starters give signatures, the data layout, and
+  docstrings, with empty bodies and no subgoal comments.
+- **One prediction per new idea** (rule 3): a `[!CHECK]` aimed at the likely mistake,
+  placed before the specification is used. An interactive figure comes with a task
+  (rule 14).
+- **The learner builds the oracle** (rule 11): the gradient checker is a lesson, judged
+  by whether it accepts a correct derivative and rejects planted wrong ones, and later
+  lessons use it.
+- **In the wild** (rule 16): each editorial ends by putting the learner's design beside
+  PyTorch's on one point, with the source file and function named.
+- **Milestones** (rules 17 and 18): the last lesson of each group produces a real result
+  from the learner's own code. Its hints point back to earlier lessons and give no
+  solution.
+- **The map** (rule 19): each module's primer opens with the finished library in use and
+  a figure of the parts; each statement says where the lesson sits.
+- **Randomness is still an argument.** Initial weights and data are given to the
+  solution or drawn from a seeded generator the statement names.
+
+### 11.3 Platform additions needed
+
+None of this exists yet. Each item is kit and judge work, core work, or front-end work,
+done before the batch that needs it.
+
+1. **Chains** [core, judge, front end]. `problem.toml` gains `chain` (the chain's id) and
+   `pieces` (the names this lesson owns). The chain's complete reference library is one
+   file in the track directory. A tool cuts each lesson's `reference/python.py` (the
+   library without later pieces) and stub file (this lesson's pieces with bodies replaced
+   by `raise NotImplementedError`), and checks that the committed files match. Opening a
+   lesson with no saved file seeds it from the learner's last accepted file of the
+   previous lesson plus the stubs (merged by name: methods into their class, functions
+   at the end), or from the previous lesson's reference when there is none. Each lesson
+   keeps its own file.
+2. **Regression cases** [judge]. A chain lesson's submit also runs the cases of the
+   earlier lessons, shown as one group.
+3. **Adopt a piece** [core, front end]. After the editorial is open, the learner can
+   replace their definitions of this lesson's piece with the reference's. The lesson is
+   recorded as adopted.
+4. **Overlay mutants** [judge]. A mutant of a chain lesson is a file holding only the
+   definitions it changes, applied over the reference by name.
+5. **Provided libraries** [judge, editor]. `problem.toml` gains `libraries`; the harness
+   makes each named chain's reference importable under its name (`dyad`) before the
+   solution is imported. The scratchpad and the editor's language server see the same
+   module.
+6. **`requires = "webgpu"`** [judge, core] and an optional `webgpu` extra (`wgpu`), on
+   the pattern of `mlx-gpu`: cases are skipped, and the lesson cannot be accepted, where
+   no adapter is found.
+7. **Area order** [core]. Areas are listed in file-name order, which would put
+   `from-scratch` first. An optional `order` key keeps the existing areas where they are.
+8. **Reviews** [core]. A spaced review of a chain lesson reopens the learner's file with
+   that lesson's piece blanked (rule 15).
+9. **Kit**. A torch-backed comparison helper for `dyad` tensors (values and metadata,
+   with messages per the rule above), the opaque-buffer device, and a kernel-call
+   counter.
+10. **Figures** [front end]. Interactive: the address formula on a strided view (extends
+    `reshape-strides`), the odometer loop, a backward pass through a graph with the ready
+    queue, an unrolled RNN with its two gradient paths.
+11. **Scenes and skills.** Five banners and a set of skills for the Accomplishments
+    page, made last.
+
+### 11.4 The device contract
+
+The front end of `dyad` owns metadata; a device owns memory and loops. The contract is
+fixed by the course because three backends and the opaque test device implement it. The
+reference library build settles the exact signatures; the shape of it:
+
+- A **view** handed to a kernel is `(buffer, offset, shape, strides)`. All operands of
+  one kernel call have the same shape; broadcasting has already been done by the front
+  end with stride 0.
+- **Memory**: allocate a buffer of `n` elements of a dtype, upload a flat list, download
+  a flat list, read one element, write one element. Which dtypes a device supports is
+  the device's answer (`webgpu` has no float64, as PyTorch's MPS device has none).
+- **Kernels**: `fill`, `copy` (strided, with a cast), `unary`, `binary`, `where`,
+  `reduce` (the destination has stride 0 on the reduced axes, which is how PyTorch runs
+  a reduction through its elementwise iterator), `matmul` on `(B, n, m) @ (B, m, p)`,
+  and three kernels on flat storage positions, `take`, `put`, and `put_add`. Indexing
+  with tensors, `gather`, and `scatter_add` compute storage positions with ordinary
+  tensor arithmetic and then call one of the three.
+- **Devices**: `python` (the reference kernels the learner writes in `dyad`), `numpy`
+  (vectorized kernels on flat buffers) and `webgpu` (WGSL compute shaders), both written
+  in `dyad-backends`.
+- A tensor's device is its storage's device. An operation on tensors of two devices is
+  an error, as in PyTorch. `to(device)` copies through a flat list.
+
+### 11.5 Track `dyad` Dyad: A Tensor Library (order 310)
+
+Chain `dyad`, `fw` python, milestone M8. Groups: memory (10 to 50), shape (60, 70),
+computing (80 to 140), devices (150), milestone (160).
+
+| order | id | title | diff | judges | prereq |
+|---|---|---|---|---|---|
+| 10 | `dyad-storage-and-strides` | Storage, Shape, and Strides | medium 1 | numeric | - |
+| 20 | `dyad-index-views` | Indexing Makes Views | medium 2 | numeric, property | `dyad-storage-and-strides` |
+| 30 | `dyad-permute-squeeze` | Permute, Squeeze, Unsqueeze | easy 3 | numeric, property | `dyad-index-views` |
+| 40 | `dyad-contiguity` | Contiguity and the Strided Copy | medium 2 | numeric, property | `dyad-permute-squeeze` |
+| 50 | `dyad-as-strided` | Every View Is `as_strided` | medium 2 | numeric, property | `dyad-contiguity` |
+| 60 | `dyad-expand-broadcast` | Expand and Broadcasting | medium 1 | numeric, property | `dyad-contiguity` |
+| 70 | `dyad-view-reshape` | `view` and `reshape` | hard 1 | numeric, property | `dyad-expand-broadcast` |
+| 80 | `dyad-dtypes` | Dtypes, Casting, and Promotion | medium 1 | numeric | `dyad-contiguity` |
+| 90 | `dyad-elementwise` | Elementwise Kernels | medium 3 | numeric, property | `dyad-expand-broadcast`, `dyad-dtypes` |
+| 100 | `dyad-inplace` | In-Place Writes and Aliasing | medium 3 | numeric, property | `dyad-elementwise` |
+| 110 | `dyad-reductions` | Reductions | medium 3 | numeric, property | `dyad-elementwise` |
+| 120 | `dyad-matmul` | `matmul` | medium 2 | numeric | `dyad-view-reshape`, `dyad-reductions` |
+| 130 | `dyad-index-tensors` | Indexing with Tensors | hard 1 | numeric, property | `dyad-inplace`, `dyad-reductions` |
+| 140 | `dyad-join-split` | `cat`, `stack`, `split` | medium 1 | numeric | `dyad-inplace` |
+| 150 | `dyad-devices` | Devices | medium 3 | numeric, cost | `dyad-index-tensors` |
+| 160 | `dyad-forward-pass` | A Forward Pass on `dyad` | medium 2 | numeric | `dyad-devices`, `dyad-join-split`, `dyad-matmul` |
+
+**`dyad-storage-and-strides`**: Build `Storage` (a device buffer, a dtype, a version
+number), the memory half of the `python` device (allocate, upload, download, read one,
+write one, over `array.array`), `Tensor(storage, shape, strides, offset)`, and
+`dd.tensor(nested)` (shape from the nesting, row-major order, dtype inferred, contiguous
+strides). Then `shape`, `stride()`, `storage_offset()`, `numel()`, reading `t[i, j, k]`
+with integers (negative indices wrap, out of range raises), `item()`, and `tolist()`.
+Goal: the address formula `offset + sum(i_k * strides[k])`. Cases build tensors directly
+with unusual strides and offsets, so the formula is the only thing that reads right.
+Mutants: strides ignored (reads row-major from the offset); offset ignored; strides in
+bytes; `tolist` that assumes contiguity; ragged nesting accepted.
+
+**`dyad-index-views`**: `__getitem__` with integers, slices with positive steps, `None`,
+and `...`, returning a view: a new offset, shape, and strides over the same storage, with
+`_base` set to the tensor that owns the storage's first view (PyTorch keeps the root, not
+the parent). Writing one element through a view changes the base. Goal: basic indexing is
+arithmetic on three small tuples. Property: for random index chains the view equals
+PyTorch's in values and metadata. Mutants: a slice start not multiplied by the stride;
+step not folded into the stride; an integer index that keeps its axis; `...` counted
+wrong beside `None`; a copy returned; negative step accepted (PyTorch raises).
+
+**`dyad-permute-squeeze`**: `permute`, `transpose`, `mT`, `squeeze(dim)` and
+`squeeze()`, `unsqueeze(dim)`, with PyTorch's stride for the new axis. Goal: no element
+moves. Mutants: the inverse permutation applied; `squeeze` of an axis that is not 1
+raising or dropping; `unsqueeze` at a negative `dim` off by one; a copy.
+
+**`dyad-contiguity`**: `is_contiguous()` by PyTorch's test (size-1 axes skipped, an
+empty tensor contiguous), the `python` device's `copy` and `fill` kernels (the strided
+loop with a carry), `contiguous()`, `clone()`, and the factories `zeros`, `ones`, `full`,
+`arange`. Goal: the loop every later kernel repeats. Mutants: size-1 axes not skipped;
+`contiguous()` copying an already contiguous tensor; the copy reading row-major from the
+offset; the carry resetting the wrong axis; a clone that shares storage.
+
+**`dyad-as-strided`** (milestone of the memory group): `as_strided(size, stride,
+storage_offset)`, then `diagonal` and `unfold(dim, size, step)` written with it, each a
+line or two of stride arithmetic. Property cases are the gauntlet: random chains of every
+view operation so far, compared with PyTorch in values, shape, strides, offset,
+contiguity, and shared storage. Goal: any view is an offset, a shape, and strides.
+Mutants: `unfold` windows that do not overlap; the window axis put first; diagonal stride
+`strides[0]`.
+
+**`dyad-expand-broadcast`**: `dd.broadcast_shapes`, `expand(*sizes)` with `-1` and new
+leading axes (stride 0), `broadcast_to`, `broadcast_tensors`. Goal: broadcasting copies
+nothing. Mutants: alignment from the left; a size-1 axis expanded by copying; a
+non-singleton axis "expanded"; stride kept on an expanded axis.
+
+**`dyad-view-reshape`**: `view(*shape)` with `-1`, by the rule of PyTorch's
+`computeStride`: runs of old axes that a new axis merges must be laid out contiguously
+within the run. `view` raises PyTorch's error when no strides exist; `reshape` returns
+the view or copies; `flatten`, `unflatten`. Goal: when a reshape is free. Cases include
+non-contiguous inputs that can be viewed (a transposed tensor whose last axis is split, a
+stepped slice whose leading axes merge) and ones that cannot. Mutants: contiguity
+required for every view; contiguity never checked; `-1` with a product that does not
+divide; `reshape` always copying; strides of the new shape computed as if contiguous.
+
+**`dyad-dtypes`**: The four dtypes with their typecodes and item sizes, inference in
+`dd.tensor`, `to(dtype)`, `float()`, `double()`, `long()`, `bool()` through the `copy`
+kernel's cast, and `dd.result_type` by PyTorch's rule (category first, then size; a
+Python scalar does not widen within its category; true division of integers gives the
+default float). Mutants: int with float32 giving float64; a float scalar widening a
+float32 tensor; float to int rounding instead of truncating; a float32 value not rounded
+on store.
+
+**`dyad-elementwise`**: The `unary` and `binary` kernels of the `python` device over
+strided operands of one shape, and the front end that broadcasts, promotes, allocates
+the result, and calls them: `+ - * / **`, negation, `exp`, `log`, `tanh`, `sqrt`, `abs`,
+comparisons (bool results), `maximum`, `minimum`, logical operators, and `dd.where`.
+Goal: one loop serves every operator and every layout. Mutants: an operand's storage read
+row-major; the broadcast done by copying; the result typed as the left operand;
+reflected operators with the operands swapped (`2 - x`); a comparison returning floats.
+
+**`dyad-inplace`**: `add_`, `sub_`, `mul_`, `div_`, `fill_`, `zero_`, `copy_`,
+`__setitem__` with slices and broadcast values (make the view, then copy into it), the
+augmented operators, the storage's version number raised on every in-place write, and
+PyTorch's two refusals: a write to a tensor whose elements share memory (an expanded
+tensor), and an operation whose input partly overlaps its output. Mutants: `x += y`
+rebinding to a new tensor; the version not raised through a view; a write to an expanded
+tensor allowed; the result dtype widened in place.
+
+**`dyad-reductions`**: The `reduce` kernel, called with a destination that has the
+source's shape and stride 0 on the reduced axes, and `sum`, `mean`, `prod`, `amax`,
+`amin`, `max(dim)` and `min(dim)` with indices, `argmax`, `argmin`, `all`, `any`, each
+with `dim` (one axis or several), `keepdim`, and no `dim`. Goal: a reduction is a
+broadcast run backward. Mutants: `keepdim=False` squeezing every size-1 axis; the wrong
+axis on a tensor with two equal sizes; `mean` dividing by `numel()`; `argmax` of a
+non-contiguous tensor reporting storage positions; ties taking the last index.
+
+**`dyad-matmul`**: The `matmul` kernel on three-dimensional operands and the front end's
+cases as PyTorch decomposes them: 1-D with 1-D, 2-D with 2-D, a 1-D operand given and
+then stripped of an axis, and batches broadcast with `expand`, folded to three
+dimensions with `reshape`, and viewed back. Mutants: batch axes not broadcast; the
+result of a 1-D operand keeping its extra axis; `B.T` in place of the last two axes
+swapped; an operand read as contiguous.
+
+**`dyad-index-tensors`**: The `take`, `put`, and `put_add` kernels on storage positions;
+indexing with integer tensors (several, broadcast against each other, mixed with slices)
+and with a bool mask, both returning copies; assignment through them; `gather`,
+`scatter_`, `scatter_add_`, `index_select`, `index_add_`, `masked_fill`, `nonzero`. The
+positions are computed with the tensor arithmetic of the earlier lessons. Goal: why
+these cannot be views, and that a repeated index needs an accumulating write. Mutants:
+a view returned; the result axes in the wrong place when index tensors are separated by
+a slice; `index_add_` writing once per distinct index; `gather` on the wrong axis; a
+mask applied to the storage and not to the view.
+
+**`dyad-join-split`**: `dd.cat`, `dd.stack`, `split`, `chunk`, `unbind`. `cat` and
+`stack` allocate and copy; `split`, `chunk`, and `unbind` return views. Mutants: `stack`
+as `cat`; the last chunk dropped when sizes do not divide; `split` copying; dtypes of
+the inputs not promoted.
+
+**`dyad-devices`**: `dd.device(name)`, a registry with `register_device`, `Tensor.device`,
+`to(device)`, `device=` on the factories, the same-device error of PyTorch, and a
+device's refusal of a dtype it does not support. The lesson's cases run the whole
+library on the kit's opaque-buffer device and on a call-counting device. Goal: nothing
+above the kernels knows where memory lives. Cost: an operation on contiguous operands
+makes the expected number of kernel calls and no element reads. Mutants: a front-end
+function that indexes a buffer; `to` returning the same storage; tensors of two devices
+combined; a result allocated on the default device.
+
+**`dyad-forward-pass`** (milestone): With given weights, write on `dyad` the forward
+pass and loss of a small RNN language model: embedding lookup, `tanh(x @ W + h @ U + b)`
+over `T` steps, logits, a stable `logsumexp`, the mean cross-entropy by `gather`. No new
+library code is required; whatever the learner's library lacks shows here. Judged against
+the reference in float64 at 1e-12 and float32 at 1e-5, on the `python` device and the
+opaque device.
+
+### 11.6 Track `backprop-by-hand` Backpropagation by Hand (order 320)
+
+Chain `backprop`, `fw` python with NumPy float64, no autograd in a solution (owner,
+2026-11-29: "the RNN will not be pure-python. It will use Numpy and it doesn't
+necessarily have to actually run full training. We can just overfit it to output the
+same sequence as input but shifted"). The judge's oracles are central differences and
+`torch.autograd` in float64.
+
+| order | id | title | diff | builds |
+|---|---|---|---|---|
+| 10 | `gradient-checker` | A Gradient Checker | medium 1 | `numeric_grad(f, x, h)` by central differences and `rel_error`; judged by accepting a correct derivative and rejecting planted wrong ones |
+| 20 | `affine-tanh-backward` | Backward Through an Affine Layer and `tanh` | medium 1 | `forward` with a cache and `backward` for `h = tanh(x @ W + b)`, batched; the derivation goes numbers, indices, matrix form |
+| 30 | `softmax-xent-backward` | Softmax Cross-Entropy from Logits | medium 1 | a stable forward and `(p - onehot) / N` |
+| 40 | `rnn-step-backward` | One RNN Step | medium 2 | `step_forward` and `step_backward` for an embedding input, returning parameter gradients and the gradient of the previous state; `np.add.at` for repeated token ids |
+| 50 | `bptt` | Backpropagation Through Time | medium 3 | the unrolled forward and backward over `T` steps: shared weights accumulate, each state has two gradient paths |
+| 60 | `gradient-norms-and-clipping` | Vanishing, Exploding, and Clipping | medium 2 | the norm of the state gradient `k` steps back for several scales of the recurrent matrix, from the learner's own backward pass; clipping by global norm |
+| 70 | `rnn-memorize` | Train It: Memorize a Sequence | medium 2 | Adam and a training loop that drives the loss on a short sequence (the input shifted by one) near zero, then generates the sequence from its first token (milestone) |
+| 80 | `lstm-step-backward` | An LSTM Cell by Hand | hard 1 | forward and backward of one LSTM step; the norms of lesson 60 rerun on the cell path (further) |
+
+Mutants named for the group: the derivative checked one-sided; `dW` overwritten at each
+step instead of accumulated; the state path `dh_next` dropped; `h_t` in place of
+`h_{t-1}` in the recurrent gradient; a plain indexed `+=` on the embedding gradient; the
+mean taken in the loss and not in the gradient; clipping each array by its own norm.
+
+### 11.7 Track `nabla` Nabla: An Autodiff Engine (order 330)
+
+Chain `nabla`, `fw` python, `libraries = ["dyad"]`. `nabla.Tensor` holds a `dyad` tensor
+in `data`, with `requires_grad`, `grad`, `grad_fn`, and `is_leaf`. A `Function` is the
+backward node of one operation, with `next_edges` of `(node, input_nr)`; backward
+formulas are written with `nabla` operations, so lesson 60 of the next module needs no
+rewrite. The API is PyTorch's.
+
+| order | id | title | diff | builds |
+|---|---|---|---|---|
+| 10 | `nabla-graph-recording` | Recording the Graph | medium 2 | `Tensor`, `Function`, edges with input slots, `requires_grad` propagation, leaves; `add` and `mul`; judged on the graph's structure |
+| 20 | `nabla-first-backward` | The First `backward()` | medium 2 | the seed gradient, a walk down one chain, accumulation into a leaf's `grad`, the scalar-output rule |
+| 30 | `nabla-fan-out` | Fan-Out and Order | medium 3 | a topological order; contributions to one node summed before it runs; `x * x` and a diamond |
+| 40 | `nabla-gradcheck` | `gradcheck` | medium 2 | finite differences over tensor inputs in float64; judged against planted wrong backward functions |
+| 50 | `nabla-broadcast-arith` | Arithmetic and Un-Broadcasting | medium 3 | `add`, `sub`, `neg`, `mul`, `div` with broadcast operands; `sum_to` first inside two formulas, then once in the engine, where PyTorch does it |
+| 60 | `nabla-pow-exp-log` | Powers, `exp`, and `log` | medium 1 | `pow` with a scalar and a tensor exponent, `sqrt`, `exp`, `log`, and their values at the edges of the domain |
+| 70 | `nabla-shape-ops` | Shape Operations | medium 2 | `reshape`, `view`, `permute` (the inverse permutation), `transpose`, `squeeze`, `unsqueeze`, `expand` |
+| 80 | `nabla-sum-mean` | `sum` and `mean` | medium 2 | reductions with `dim` and `keepdim`; the reduced axes go back before the expand |
+| 90 | `nabla-max-relu-where` | `max`, `relu`, and `where` | medium 3 | `amax` (ties share), `max(dim)` (the index takes all), `relu` at zero, `maximum`, `where`, `masked_fill`; comparisons carry no gradient |
+| 100 | `nabla-matmul` | `matmul` | medium 3 | 2-D, batched with broadcast batch axes, and 1-D operands |
+| 110 | `nabla-indexing` | Indexing | hard 1 | slices (the gradient is written into zeros), integer-tensor indexing and `gather` (accumulating writes; the embedding gradient) |
+| 120 | `nabla-cat-stack-split` | `cat`, `stack`, and Nodes with Several Outputs | medium 3 | `cat` and `stack`; `split` and `unbind` as one node with several outputs, which is what `input_nr` is for |
+| 130 | `nabla-nonlinear-losses` | Nonlinearities and Stable Losses | medium 3 | `tanh`, `sigmoid`, `logsumexp`, `log_softmax`, `cross_entropy`, composed and as single functions; where the composed form loses precision |
+| 140 | `nabla-custom-function` | Custom Functions | medium 2 | the public `Function` API with `forward`, `backward`, and `save_for_backward`; a new operation that passes the learner's `gradcheck` |
+| 150 | `nabla-rnn-backward` | The RNN, Forward Only | medium 3 | the RNN of `backprop-by-hand` written as a forward pass; `backward()` matches the hand-derived gradients and PyTorch, and the model trains (milestone) |
+
+### 11.8 Track `nabla-internals` Nabla: Inside a Real Engine (order 340)
+
+Continues chain `nabla`.
+
+| order | id | title | diff | builds |
+|---|---|---|---|---|
+| 10 | `nabla-ready-queue` | Dependency Counts and the Ready Queue | hard 1 | PyTorch's scheduler: count each node's incoming edges, run a node when its count reaches zero, newest first; input buffers; a chain of 10,000 nodes with no recursion |
+| 20 | `nabla-graph-lifetime` | The Graph's Lifetime | medium 3 | saved tensors freed after `backward`, `retain_graph`, the error on a second pass, `grad` accumulating across calls |
+| 30 | `nabla-no-grad-detach` | `no_grad` and `detach` | medium 2 | `no_grad`, `enable_grad`, `detach`, `requires_grad_`, the leaf rules |
+| 40 | `nabla-version-counters` | In-Place Writes and Version Counters | hard 1 | saved tensors record the storage version; a stale one raises PyTorch's error; in-place on a leaf that requires grad is refused; in-place on a non-leaf replaces its `grad_fn` |
+| 50 | `nabla-grad-function` | `nabla.grad` | medium 3 | gradients of chosen outputs with respect to chosen inputs, `grad_outputs` for non-scalars, `allow_unused`, the graph pruned to what reaches the inputs |
+| 60 | `nabla-create-graph` | Gradients of Gradients | hard 1 | `create_graph`; a second derivative; a Hessian-vector product checked against differences of the gradient |
+| 70 | `nabla-hooks` | Hooks and `retain_grad` | medium 2 | `register_hook` on a tensor; `retain_grad` written as a hook |
+| 80 | `nabla-forward-mode` | Forward Mode | medium 3 | dual tensors and Jacobian-vector products for a set of operations; `jvp(f, x, v)` equals the gradient dotted with `v`; forward over reverse (further) |
+| 90 | `nabla-modules-optimizers` | Parameters, Modules, and Optimizers | medium 2 | `Parameter`, `Module` with `parameters()` and `to(device)`, `Linear`, `Embedding`, SGD with momentum, Adam, `zero_grad` |
+| 100 | `nabla-training-loop` | Truncated Backpropagation and Clipping | medium 2 | a state carried across chunks with `detach`, `clip_grad_norm_`, a loop that reproduces the hand-written training run step for step |
+| 110 | `nabla-gated-cells` | A GRU and an LSTM for Free | medium 3 | both cells as forward passes; gradients match PyTorch; each trains with no backward code (milestone) |
+
+### 11.9 Track `dyad-backends` Dyad Backends (order 350)
+
+Chain `backends`, `libraries = ["dyad"]`. A backend is a file that registers a device
+with the provided `dyad`. Lessons 60 to 100 have `requires = "webgpu"`.
+
+| order | id | title | diff | builds |
+|---|---|---|---|---|
+| 10 | `backend-numpy-memory` | A Second Device: Memory and Copies | medium 2 | a device whose buffers are flat NumPy arrays; `copy` and `fill` by computing every storage position at once from the strides |
+| 20 | `backend-numpy-elementwise` | Vectorized Elementwise Kernels | medium 2 | `unary`, `binary`, `where` |
+| 30 | `backend-numpy-reduce-matmul` | Vectorized Reductions and `matmul` | medium 3 | `reduce` into a stride-0 destination; `matmul` |
+| 40 | `backend-numpy-positions` | `take`, `put`, `put_add`, and Conformance | medium 2 | the position kernels; the whole `dyad` test battery passes on the new device |
+| 50 | `backend-fast-paths` | Fast Paths | hard 1 | contiguous operands skip the position arrays; axes merged where every operand allows it; judged by speed against the plain kernels |
+| 60 | `backend-webgpu-memory` | GPU Buffers | medium 3 | an adapter and a device, storage buffers, upload and readback, the dtypes the GPU has |
+| 70 | `backend-webgpu-binary` | The First Compute Shader | hard 1 | a strided, broadcast `binary` kernel in WGSL with the shape and strides passed as data |
+| 80 | `backend-webgpu-templates` | One Shader per Operation | hard 1 | `unary`, comparisons, `where`, `copy`, and `fill` from one WGSL template; pipelines cached by operation |
+| 90 | `backend-webgpu-reduce-matmul` | Reductions and `matmul` on the GPU | hard 2 | both kernels in WGSL |
+| 100 | `backend-webgpu-training` | Training on the GPU | hard 1 | the position kernels; where a readback forces a wait; `nabla` trains the RNN on `webgpu` with no change to `nabla` (milestone) |
+
+### 11.10 Order of work
+
+1. This section and the research notes.
+2. The complete reference `dyad` with the `python` device, checked against PyTorch by a
+   differential battery. Its interface is then the contract of 11.4.
+3. Platform items 1 to 5 and 9 of 11.3.
+4. `dyad` lessons 10 to 50, then a stop for the owner's review, as agreed on 2026-11-29.
+5. The rest of `dyad`; `backprop-by-hand`; the reference `nabla`, then its two modules;
+   `dyad-backends` with platform item 6; items 7, 8, 10, and 11 along the way.
+
+The spec paragraphs of 11.6 to 11.9 are the tables above until the reference libraries
+exist; each module's paragraphs are written before its first batch.
+
+### 11.11 Decisions
+
+- 2026-11-30, owner: names `dyad` and `nabla`; Python storage; devices as part of the
+  design, with more than one backend and WebGPU as a candidate; autodiff runs on a
+  provided `dyad`; PyTorch's API with no notes on NumPy; the optional lessons stay.
+- 2026-11-30, manager: area and module titles (the owner left these to the manager); the
+  split of autodiff into two modules and of backends into their own; `wgpu` for WebGPU
+  after the spike; lesson 50 of `dyad` takes the sliding-window material that was
+  proposed as optional, and the proposed lesson on negative strides is dropped because
+  PyTorch has none.
+- Not decided by evidence (learning-science notes, last section): whether building beats
+  guided study of a reference, and whether to derive before coding. The course derives
+  first and checks numerically at once.
 
 ## Sources
 
