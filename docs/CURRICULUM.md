@@ -1614,6 +1614,21 @@ reference library build settles the exact signatures; the shape of it:
 - A tensor's device is its storage's device. An operation on tensors of two devices is
   an error, as in PyTorch. `to(device)` copies through a flat list.
 
+**As built (2026-11-30, `libraries/dyad/dyad.py`).** A kernel operand is
+`View(buffer, offset, shape, strides)`; a buffer knows its own dtype, so kernels take
+none. Memory: `allocate(n, dtype)` (zero-filled), `upload(values, dtype)`,
+`download(buffer)`, `read(buffer, position)`, `write(buffer, position, value)`, and
+`supports(dtype)`. Kernels: `fill(dst, value)`, `copy(dst, src)` (casts to the dtype of
+`dst`), `unary(op, dst, src)`, `binary(op, dst, a, b)` (`dst` may be `a`),
+`where(dst, condition, a, b)`, `reduce(op, dst, src)` (`dst = op(dst, src)`; the front
+end sets the start value), `matmul(dst, a, b)`, `take(dst, src_buffer, positions)`,
+`put(dst_buffer, positions, src)`, `put_add(dst_buffer, positions, src)`. The `python`
+kernels walk one generator, `strided_positions(view)`, which is the odometer. Known to
+be hard for a WGSL backend, to settle in 11.9: positions and indices are int64 and WGSL
+has 32-bit integers; `put_add` with repeated positions races; an in-place `binary` binds
+one buffer as input and output; `read` and `download` are readbacks, and indexing with
+tensors reads two elements per index tensor for its bounds check.
+
 ### 11.5 Track `dyad` Dyad: A Tensor Library (order 310)
 
 Chain `dyad`, `fw` python, milestone M8. Groups: memory (10 to 50), shape (60, 70),
@@ -1761,6 +1776,38 @@ over `T` steps, logits, a stable `logsumexp`, the mean cross-entropy by `gather`
 library code is required; whatever the learner's library lacks shows here. Judged against
 the reference in float64 at 1e-12 and float32 at 1e-5, on the `python` device and the
 opaque device.
+
+**Corrections from the reference build (2026-11-30).** All checked by running PyTorch
+2.15; the library and its tests are the record.
+
+- One deliberate difference from PyTorch: `clone()`, `to(dtype)`, and elementwise results
+  are laid out contiguously. PyTorch keeps a permuted operand's axis order in the result
+  (`m.T.clone().stride() == (1, 3)`). Editorials say so; tests of those results compare
+  values, shape, and dtype, not strides.
+- `dyad-storage-and-strides` also holds the dtype constants and inference (given), and
+  owns `__getitem__` with integers; `dyad-index-views` extends it. Factories take
+  `device=` from the start through a given `_find_device`.
+- `dyad-inplace`: `fill_`, `zero_`, and `x[i] = scalar` on an expanded tensor are allowed;
+  `add_`, `copy_`, and the scatters refuse. Partial overlap between an input and the
+  output is refused only when both are dense; stepped views pass. Overlapping `unfold`
+  windows are not refused.
+- `dyad-dtypes`: a 0-d tensor does not widen within its category either (a 0-d float64
+  with a float32 tensor gives float32). Subtraction with a bool operand raises. int64
+  overflow raises in `dyad` where PyTorch wraps.
+- `dyad-index-views`: several `...` are accepted; a 0-d int64 tensor acts as an integer.
+- `dyad-reductions`: `all(dim=())` and `any(dim=())` reduce nothing, while `sum(())` and
+  `amax(())` reduce everything; `argmax` refuses bool and `max(dim)` accepts it.
+- `dyad-matmul`: operands must have one dtype, and bool is refused.
+- `dyad-index-tensors`: assignment through index tensors needs equal dtypes.
+- `dyad-view-reshape`: the port of `computeStride` in the technical notes lacks the
+  zero-element branch; the library has it.
+- Five helpers are used across lessons and keep their names in a learner's file:
+  `_contiguous_strides`, `_scalar_dtype`, `Tensor._make_view`, `strided_positions`,
+  `_check_no_internal_overlap`. `_common_device` (the same-device error) is given at
+  `dyad-elementwise` and extended in `dyad-devices`.
+- Measured on the `python` device (M1 Max): the milestone's forward pass and loss at
+  `T = 8`, `H = 16`, `V = 12`, `B = 4` takes 3.7 ms; an add of 1e5 elements 13.8 ms; a
+  64 by 64 `matmul` 6.1 ms.
 
 ### 11.6 Track `backprop-by-hand` Backpropagation by Hand (order 320)
 
