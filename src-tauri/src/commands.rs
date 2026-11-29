@@ -7,8 +7,8 @@
 use learnai_core::{
     Area, AssetEvent, AssetList, CatalogIssue, Core, EditorDocs, EditorEvent, EditorStatus,
     EnvStatus, Framework, InstallEvent, ProblemDetail, ProblemSummary, Review, ReviewAction,
-    RunEvent, RunMode, Settings, Skill, SolutionFile, SshHost, Stats, Submission, SubmissionDetail,
-    TargetCheckEvent, TargetInfo, Track,
+    RunEvent, RunMode, ScratchResult, Settings, Skill, SolutionFile, SshHost, Stats, Submission,
+    SubmissionDetail, TargetCheckEvent, TargetInfo, Track,
 };
 use tauri::State;
 use tauri::ipc::Channel;
@@ -47,6 +47,17 @@ where
 #[tauri::command]
 pub async fn list_tracks(state: State<'_, AppState>) -> CommandResult<Vec<Track>> {
     with_core(state, "list_tracks", |core| core.list_tracks()).await
+}
+
+#[tauri::command]
+pub async fn get_track_primer(
+    state: State<'_, AppState>,
+    id: String,
+) -> CommandResult<Option<String>> {
+    with_core(state, "get_track_primer", move |core| {
+        core.get_track_primer(&id)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -488,6 +499,19 @@ pub async fn editor_docs(
 ) -> CommandResult<EditorDocs> {
     with_core(state, "editor_docs", move |core| {
         core.editor_docs(&source, &expr, member.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn run_scratch(
+    state: State<'_, AppState>,
+    framework: Framework,
+    code: String,
+    solution_code: Option<String>,
+) -> CommandResult<ScratchResult> {
+    with_core(state, "run_scratch", move |core| {
+        core.run_scratch(framework, &code, solution_code.as_deref())
     })
     .await
 }

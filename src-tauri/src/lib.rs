@@ -84,6 +84,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::list_tracks,
+            commands::get_track_primer,
             commands::list_problems,
             commands::get_problem,
             commands::read_solution,
@@ -126,6 +127,7 @@ pub fn run() {
             commands::editor_stop,
             commands::editor_install,
             commands::editor_docs,
+            commands::run_scratch,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

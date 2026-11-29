@@ -24,6 +24,8 @@ export class TauriBackend implements Backend {
   readonly kind = "tauri" as const;
 
   listTracks = () => call<Awaited<ReturnType<Backend["listTracks"]>>>("list_tracks");
+  getTrackPrimer = (trackId: string) =>
+    call<Awaited<ReturnType<Backend["getTrackPrimer"]>>>("get_track_primer", { id: trackId });
   listProblems = () => call<Awaited<ReturnType<Backend["listProblems"]>>>("list_problems");
   getProblem = (id: string) => call<Awaited<ReturnType<Backend["getProblem"]>>>("get_problem", { id });
 
@@ -126,5 +128,11 @@ export class TauriBackend implements Backend {
       source,
       expr,
       member: member ?? null,
+    });
+  runScratch = (framework: Framework, code: string, solutionCode?: string) =>
+    call<Awaited<ReturnType<Backend["runScratch"]>>>("run_scratch", {
+      framework,
+      code,
+      solutionCode: solutionCode ?? null,
     });
 }

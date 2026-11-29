@@ -42,6 +42,7 @@ pub mod remote;
 pub mod review;
 pub mod root;
 pub mod run;
+mod scratch;
 pub mod sink;
 pub mod skills;
 pub mod solutions;

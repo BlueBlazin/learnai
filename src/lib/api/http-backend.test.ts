@@ -103,12 +103,37 @@ describe("HttpBackend first load", () => {
       scene: "trailhead",
       color: "#ed9b11",
       core: ["stable-softmax"],
+      hasPrimer: true,
     };
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => ok([track])),
     );
     await expect(new HttpBackend("http://bridge").listTracks()).resolves.toEqual([track]);
+  });
+
+  it("posts get_track_primer and run_scratch with the contract's argument names", async () => {
+    const scratch = { stdout: "hi\n", value: "3", error: null, durationMs: 5 };
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
+      ok(url.endsWith("/get_track_primer") ? "# Primer" : scratch),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const backend = new HttpBackend("http://bridge");
+
+    await expect(backend.getTrackPrimer("foundations")).resolves.toBe("# Primer");
+    await expect(backend.runScratch("torch", "1 + 2")).resolves.toEqual(scratch);
+    await expect(backend.runScratch("torch", "f(1)", "def f(x): return x")).resolves.toEqual(scratch);
+    const posts = fetchMock.mock.calls
+      .filter(([url]) => url.includes("/api/"))
+      .map(([url, init]) => [url, JSON.parse(String(init?.body))]);
+    expect(posts).toEqual([
+      ["http://bridge/api/get_track_primer", { id: "foundations" }],
+      ["http://bridge/api/run_scratch", { framework: "torch", code: "1 + 2" }],
+      [
+        "http://bridge/api/run_scratch",
+        { framework: "torch", code: "f(1)", solutionCode: "def f(x): return x" },
+      ],
+    ]);
   });
 
   it("posts get_problem_asset with the contract's argument names", async () => {

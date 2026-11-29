@@ -153,6 +153,8 @@ export class HttpBackend implements Backend {
   }
 
   listTracks = () => this.call<Awaited<ReturnType<Backend["listTracks"]>>>("list_tracks");
+  getTrackPrimer = (trackId: string) =>
+    this.call<Awaited<ReturnType<Backend["getTrackPrimer"]>>>("get_track_primer", { id: trackId });
   listProblems = () => this.call<Awaited<ReturnType<Backend["listProblems"]>>>("list_problems");
   getProblem = (id: string) => this.call<Awaited<ReturnType<Backend["getProblem"]>>>("get_problem", { id });
 
@@ -323,5 +325,10 @@ export class HttpBackend implements Backend {
     this.call<Awaited<ReturnType<Backend["editorDocs"]>>>(
       "editor_docs",
       member === undefined ? { source, expr } : { source, expr, member },
+    );
+  runScratch = (framework: Framework, code: string, solutionCode?: string) =>
+    this.call<Awaited<ReturnType<Backend["runScratch"]>>>(
+      "run_scratch",
+      solutionCode === undefined ? { framework, code } : { framework, code, solutionCode },
     );
 }

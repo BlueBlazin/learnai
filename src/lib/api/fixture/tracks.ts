@@ -10,6 +10,8 @@ export interface FixtureTrack {
   color: string;
   /** Ids of the module's core problems, in study order. */
   core: string[];
+  /** Optional primer Markdown, mirroring `problems/<track>/primer.md`. */
+  primer?: string;
   /** Titles of generated (non-authored) problems that fill the track out. */
   filler: string[];
 }
@@ -31,6 +33,8 @@ export const FIXTURE_TRACKS: FixtureTrack[] = [
       "gelu-exact-and-tanh-approximation",
       "swiglu-feed-forward",
     ],
+    primer:
+      "# Numerical Foundations\n\nEvery transformer layer rests on reductions and normalizations in finite precision. Shift by the maximum before exponentiating, accumulate variance carefully, and watch broadcasting shapes.\n",
     filler: [
       "RMS Normalization",
       "Layer Normalization from Scratch",

@@ -52,6 +52,7 @@ const track = (id: string, order: number, core: string[], over: Partial<Track> =
   problemCount: 0,
   solvedCount: 0,
   core,
+  hasPrimer: false,
   ...over,
 });
 

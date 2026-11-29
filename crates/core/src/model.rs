@@ -246,6 +246,9 @@ pub struct Track {
     /// "further".
     #[serde(default)]
     pub core: Vec<String>,
+    /// Whether the track ships a non-empty `primer.md` overview.
+    #[serde(default)]
+    pub has_primer: bool,
 }
 
 /// A subject: an ordered list of modules (tracks).
@@ -930,6 +933,20 @@ impl EditorDocs {
     }
 }
 
+/// The result of running a snippet in the tensor scratchpad (`run_scratch`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScratchResult {
+    /// Captured standard output (and standard error, if any).
+    pub stdout: String,
+    /// Formatted value of the final expression, if the snippet ended with one.
+    pub value: Option<String>,
+    /// Formatted exception or timeout message when execution failed.
+    pub error: Option<String>,
+    /// Wall-clock execution time in milliseconds.
+    pub duration_ms: u64,
+}
+
 /// An event in the stream produced by `env_install`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -1431,21 +1448,39 @@ mod tests {
             scene: None,
             color: None,
             core: vec![],
+            has_primer: false,
         };
-        // Without the optional fields, only `core` (always present) is added.
+        // Without the optional fields, only `core` and `hasPrimer` (always present) are added.
         assert_eq!(
             json!(track),
             json!({"id": "foundations", "title": "Foundations", "description": "One sentence.",
-                   "order": 1, "problemCount": 3, "solvedCount": 1, "core": []})
+                   "order": 1, "problemCount": 3, "solvedCount": 1, "core": [], "hasPrimer": false})
         );
         track.scene = Some("trailhead".into());
         track.color = Some("#ed9b11".into());
         track.core = vec!["stable-softmax".into()];
+        track.has_primer = true;
         assert_eq!(
             json!(track),
             json!({"id": "foundations", "title": "Foundations", "description": "One sentence.",
                    "order": 1, "problemCount": 3, "solvedCount": 1,
-                   "scene": "trailhead", "color": "#ed9b11", "core": ["stable-softmax"]})
+                   "scene": "trailhead", "color": "#ed9b11", "core": ["stable-softmax"],
+                   "hasPrimer": true})
+        );
+    }
+
+    #[test]
+    fn scratch_result_matches_the_contract() {
+        let result = ScratchResult {
+            stdout: "hi\n".into(),
+            value: Some("shape=(2, 3), dtype=torch.float32\ntensor(...)".into()),
+            error: None,
+            duration_ms: 14,
+        };
+        assert_eq!(
+            json!(result),
+            json!({"stdout": "hi\n", "value": "shape=(2, 3), dtype=torch.float32\ntensor(...)",
+                   "error": null, "durationMs": 14})
         );
     }
 

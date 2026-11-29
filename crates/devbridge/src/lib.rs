@@ -221,6 +221,15 @@ struct EditorDocsArgs {
     member: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunScratchArgs {
+    framework: Framework,
+    code: String,
+    #[serde(default)]
+    solution_code: Option<String>,
+}
+
 /// Parses the request body: a JSON object of camelCase arguments. An empty body counts
 /// as an empty object.
 fn parse_body(body: &[u8]) -> Result<Value, ApiError> {
@@ -257,6 +266,7 @@ fn dispatch(bridge: &Bridge, command: &str, body: &[u8]) -> Result<Value, ApiErr
     let body = parse_body(body)?;
     match command {
         "list_tracks" => reply(core.list_tracks()?),
+        "get_track_primer" => reply(core.get_track_primer(&args::<IdArgs>(body)?.id)?),
         "list_problems" => reply(core.list_problems()?),
         "get_problem" => reply(core.get_problem(&args::<IdArgs>(body)?.id)?),
         "read_solution" => {
@@ -411,6 +421,10 @@ fn dispatch(bridge: &Bridge, command: &str, body: &[u8]) -> Result<Value, ApiErr
         "editor_docs" => {
             let a: EditorDocsArgs = args(body)?;
             reply(core.editor_docs(&a.source, &a.expr, a.member.as_deref())?)
+        }
+        "run_scratch" => {
+            let a: RunScratchArgs = args(body)?;
+            reply(core.run_scratch(a.framework, &a.code, a.solution_code.as_deref())?)
         }
         other => Err(ApiError::new(
             StatusCode::NOT_FOUND,

@@ -970,4 +970,23 @@ describe("FixtureBackend skills", () => {
     expect(end.verdict).toBe("accepted");
     await expect(backend.skillsEarnedBy(end.submissionId)).resolves.toEqual([]);
   });
+
+  it("exposes track primers and runs scratchpad snippets", async () => {
+    const backend = new FixtureBackend({ speed: 0 });
+    const tracks = await backend.listTracks();
+    const foundations = tracks.find((t) => t.id === "foundations");
+    const tokenization = tracks.find((t) => t.id === "tokenization");
+    expect(foundations?.hasPrimer).toBe(true);
+    expect(tokenization?.hasPrimer).toBe(false);
+
+    const primer = await backend.getTrackPrimer("foundations");
+    expect(primer).toContain("Numerical Foundations");
+    await expect(backend.getTrackPrimer("tokenization")).resolves.toBeNull();
+    await expect(backend.getTrackPrimer("unknown-track")).rejects.toThrow("unknown track");
+
+    const scratch = await backend.runScratch("torch", "print('ok')\nx.shape");
+    expect(scratch.error).toBeNull();
+    expect(scratch.stdout).toBe("ok\n");
+    expect(scratch.value).toContain("x.shape");
+  });
 });

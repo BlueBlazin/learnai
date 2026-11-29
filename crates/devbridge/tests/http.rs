@@ -1426,3 +1426,66 @@ async fn editor_preference_and_install_over_http() {
     let started = bridge.call("editor_start", json!({})).await;
     assert!(started["sessionId"].is_string());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn track_primer_and_scratchpad_over_http() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bridge = Bridge::start().await;
+
+    // Missing primer returns null; unknown track returns 404.
+    assert_eq!(
+        bridge
+            .call("get_track_primer", json!({"id": "basics"}))
+            .await,
+        json!(null)
+    );
+    let (status, _) = bridge
+        .post("get_track_primer", json!({"id": "nope"}))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Adding primer.md exposes it and sets hasPrimer on list_tracks.
+    let primer_path = bridge.root.path().join("problems/basics/primer.md");
+    fs::write(&primer_path, "# Basics\n\nOverview.\n").expect("write primer");
+    let tracks = bridge.call("list_tracks", json!({})).await;
+    assert_eq!(tracks[0]["hasPrimer"], json!(true));
+    assert_eq!(tracks[1]["hasPrimer"], json!(false));
+    assert_eq!(
+        bridge
+            .call("get_track_primer", json!({"id": "basics"}))
+            .await,
+        json!("# Basics\n\nOverview.\n")
+    );
+
+    // Wire up a fake venv python so `run_scratch` exercises the full HTTP -> Core -> subprocess path.
+    let bin_dir = bridge.root.path().join("python/.venv/bin");
+    fs::create_dir_all(&bin_dir).expect("mkdir venv bin");
+    let fake_python = bin_dir.join("python");
+    fs::write(
+        &fake_python,
+        "#!/bin/sh\ncat >/dev/null\nprintf '{\"stdout\":\"ok\\\\n\",\"value\":\"3\",\"error\":null,\"durationMs\":2}\\n'\n",
+    )
+    .expect("write fake python");
+    fs::set_permissions(&fake_python, fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let scratch = bridge
+        .call(
+            "run_scratch",
+            json!({"framework": "torch", "code": "1 + 2", "solutionCode": "x = 1"}),
+        )
+        .await;
+    assert_eq!(
+        scratch,
+        json!({"stdout": "ok\n", "value": "3", "error": null, "durationMs": 2})
+    );
+
+    // Oversized snippet is rejected with 400 Bad Request.
+    let (status, _) = bridge
+        .post(
+            "run_scratch",
+            json!({"framework": "python", "code": "a".repeat(70_000)}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

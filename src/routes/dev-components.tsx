@@ -288,6 +288,7 @@ const MODULE_TRACKS: Track[] = scenes.map((scene, index) => ({
   scene: scene.slug,
   color: scene.accent,
   core: [1, 2, 3].map((problem) => `module-${index + 1}-${problem}`),
+  hasPrimer: false,
 }));
 const PLAIN_TRACK: Track = {
   id: "plain",
@@ -297,6 +298,7 @@ const PLAIN_TRACK: Track = {
   problemCount: 2,
   solvedCount: 0,
   core: [],
+  hasPrimer: false,
 };
 type SampleStatus = (module: number, problem: number) => ProblemSummary["status"];
 function sampleCurriculum(status: SampleStatus, modules = MODULE_TRACKS.map((track) => track.id)) {
@@ -453,6 +455,7 @@ const TRACKS: Track[] = [
     solvedCount: 11,
     color: "#ed9b11",
     core: [],
+    hasPrimer: false,
   },
   {
     id: "attention",
@@ -463,8 +466,18 @@ const TRACKS: Track[] = [
     solvedCount: 4,
     color: "#2a71cc",
     core: [],
+    hasPrimer: false,
   },
-  { id: "serving", title: "Serving", description: "", order: 3, problemCount: 14, solvedCount: 0, core: [] },
+  {
+    id: "serving",
+    title: "Serving",
+    description: "",
+    order: 3,
+    problemCount: 14,
+    solvedCount: 0,
+    core: [],
+    hasPrimer: false,
+  },
 ];
 
 const DETAIL: ProblemDetail = {

@@ -18,6 +18,10 @@ pub enum CoreError {
     #[error("unknown problem `{0}`")]
     ProblemNotFound(String),
 
+    /// The requested track does not exist (or is malformed and was skipped).
+    #[error("unknown track `{0}`")]
+    TrackNotFound(String),
+
     /// The problem does not support the requested framework.
     #[error("problem `{problem}` does not support the `{framework}` framework")]
     FrameworkNotSupported {
@@ -129,6 +133,7 @@ impl CoreError {
         matches!(
             self,
             CoreError::ProblemNotFound(_)
+                | CoreError::TrackNotFound(_)
                 | CoreError::SubmissionNotFound(_)
                 | CoreError::UnknownTarget(_)
                 | CoreError::MissingFile(_)

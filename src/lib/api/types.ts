@@ -38,6 +38,8 @@ export interface Track {
   color?: string;
   /** Ids of the module's core problems, in teaching order. Its other problems are "further". */
   core: string[];
+  /** Whether the module ships a non-empty `primer.md` overview. */
+  hasPrimer: boolean;
 }
 
 /** A subject: an ordered list of modules (`areas/<id>.toml`). */
@@ -272,6 +274,14 @@ export interface EditorDocs {
   truncated: boolean;
   /** Why `found` is false. */
   reason: string | null;
+}
+
+/** Result of running a snippet in the tensor scratchpad (`run_scratch`). */
+export interface ScratchResult {
+  stdout: string;
+  value: string | null;
+  error: string | null;
+  durationMs: number;
 }
 
 export interface Submission {

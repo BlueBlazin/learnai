@@ -15,6 +15,7 @@ import type {
   ReviewAction,
   RunEvent,
   RunMode,
+  ScratchResult,
   Settings,
   Skill,
   SolutionFile,
@@ -46,6 +47,8 @@ export interface Backend {
   readonly kind: "tauri" | "http" | "fixture";
 
   listTracks(): Promise<Track[]>;
+  /** The module's primer Markdown, or null when the track has no `primer.md`. */
+  getTrackPrimer(trackId: string): Promise<string | null>;
   listProblems(): Promise<ProblemSummary[]>;
   getProblem(id: string): Promise<ProblemDetail>;
 
@@ -160,6 +163,9 @@ export interface Backend {
    * file spells it; with `member`, the lookup is for that attribute of `expr`.
    */
   editorDocs(source: string, expr: string, member?: string): Promise<EditorDocs>;
+
+  /** Runs a short snippet in the tensor scratchpad, optionally with the current solution preloaded. */
+  runScratch(framework: Framework, code: string, solutionCode?: string): Promise<ScratchResult>;
 }
 
 export const LOCAL_TARGET = "local";

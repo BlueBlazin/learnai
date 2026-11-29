@@ -303,3 +303,36 @@ fn reloading_a_large_catalog_is_cheap() {
     // Generous bound: a warm reload is a directory walk plus stats, a few milliseconds.
     assert!(per_reload.as_millis() < 250, "reload took {per_reload:?}");
 }
+
+#[test]
+fn track_primer_reflects_disk_changes_without_touching_track_toml() {
+    let root = TestRoot::new();
+    let core = root.core("happy");
+    let primer_path = root.path().join("problems").join("basics").join("primer.md");
+
+    let tracks = core.list_tracks().expect("list tracks");
+    assert!(!tracks[0].has_primer);
+    assert_eq!(core.get_track_primer("basics").expect("primer"), None);
+    assert!(matches!(
+        core.get_track_primer("no-such-track"),
+        Err(CoreError::TrackNotFound(_))
+    ));
+
+    // A blank file counts as absent.
+    fs::write(&primer_path, "   \n\t\n").expect("write blank primer");
+    assert!(!core.list_tracks().expect("list")[0].has_primer);
+    assert_eq!(core.get_track_primer("basics").expect("primer"), None);
+
+    // Adding content updates `has_primer` on the next scan without modifying `track.toml`.
+    fs::write(&primer_path, "# Basics Primer\n\nStart here.\n").expect("write primer");
+    assert!(core.list_tracks().expect("list")[0].has_primer);
+    assert_eq!(
+        core.get_track_primer("basics").expect("primer").as_deref(),
+        Some("# Basics Primer\n\nStart here.\n")
+    );
+
+    // Removing the file flips `has_primer` back to false.
+    fs::remove_file(&primer_path).expect("remove primer");
+    assert!(!core.list_tracks().expect("list")[0].has_primer);
+    assert_eq!(core.get_track_primer("basics").expect("primer"), None);
+}

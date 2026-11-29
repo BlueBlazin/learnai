@@ -14,13 +14,15 @@ use crate::lsp::{self, EditorOptions, LanguageServer};
 use crate::model::{
     Area, AssetEvent, AssetList, Difficulty, EditorDocs, EditorEvent, EditorStatus,
     EditorStopReason, EnvStatus, Extra, Framework, InstallEvent, ProblemDetail, ProblemStatus,
-    ProblemSummary, Review, ReviewAction, RunEvent, RunMode, Settings, Skill, SolutionFile,
-    SshHost, Stats, Submission, SubmissionDetail, TargetCheckEvent, TargetInfo, Track, Verdict,
+    ProblemSummary, Review, ReviewAction, RunEvent, RunMode, ScratchResult, Settings, Skill,
+    SolutionFile, SshHost, Stats, Submission, SubmissionDetail, TargetCheckEvent, TargetInfo,
+    Track, Verdict,
 };
 use crate::models::{ModelAssets, RemoteFetch};
 use crate::progress::{current_streak, derive_status};
 use crate::review::{self, Clock, SystemClock};
 use crate::run::{RunLimits, RunPlan, RunRegistry};
+use crate::scratch;
 use crate::sink::EventSink;
 use crate::skills::{earned_times, load_skills};
 use crate::solutions::Workspace;
@@ -80,6 +82,7 @@ struct Inner {
     clock: Arc<dyn Clock>,
     editor: LanguageServer,
     docs: DocsHelper,
+    scratch: CommandSpec,
 }
 
 /// The application core. Cheap to clone; all clones share state.
@@ -112,6 +115,12 @@ impl Core {
             cwd: Some(root.join("python")),
             ..CommandSpec::default()
         });
+        let scratch = CommandSpec {
+            program: venv_program(&venv, "python").into(),
+            args: vec!["-I".into(), "-m".into(), "learnai.scratch".into()],
+            cwd: Some(root.join("python")),
+            ..CommandSpec::default()
+        };
         let editor = LanguageServer::new(workspace.dir(), venv, &options.editor);
         let docs = DocsHelper::new(
             docs,
@@ -133,6 +142,7 @@ impl Core {
                 workspace,
                 editor,
                 docs,
+                scratch,
                 models: ModelAssets::new(&root, env.clone()),
                 env,
                 store,
@@ -278,9 +288,33 @@ impl Core {
                     scene: track.scene.clone(),
                     color: track.color.clone(),
                     core: track.core.clone(),
+                    has_primer: track.has_primer,
                 }
             })
             .collect())
+    }
+
+    /// `get_track_primer`: the module's primer Markdown, or `None` when the track has no
+    /// non-empty `primer.md`. Fails when `track_id` is not a known track.
+    pub fn get_track_primer(&self, track_id: &str) -> Result<Option<String>> {
+        self.catalog().track(track_id)?.primer()
+    }
+
+    /// `run_scratch`: evaluates a short snippet in the tensor scratchpad, optionally
+    /// preloading `solution_code` into its namespace.
+    pub fn run_scratch(
+        &self,
+        framework: Framework,
+        code: &str,
+        solution_code: Option<&str>,
+    ) -> Result<ScratchResult> {
+        scratch::run(
+            &self.inner.scratch,
+            scratch::TIMEOUT,
+            framework,
+            code,
+            solution_code,
+        )
     }
 
     /// `list_areas`: every valid area, sorted by file name.

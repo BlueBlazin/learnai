@@ -19,6 +19,7 @@ import type {
   Review,
   ReviewAction,
   RunEvent,
+  ScratchResult,
   Settings,
   Skill,
   SolutionFile,
@@ -405,9 +406,17 @@ export class FixtureBackend implements Backend {
           scene: track.scene,
           color: track.color,
           core: track.core,
+          hasPrimer: Boolean(track.primer && track.primer.trim().length > 0),
         };
       }),
     );
+
+  getTrackPrimer = (trackId: string): Promise<string | null> =>
+    this.respond(() => {
+      const track = this.catalog.tracks.find((candidate) => candidate.id === trackId);
+      if (!track) throw new Error(`unknown track \`${trackId}\``);
+      return track.primer?.trim() ? track.primer : null;
+    });
 
   listProblems = (): Promise<ProblemSummary[]> =>
     this.respond(() => this.catalog.problems.map((problem) => this.summary(problem)));
@@ -536,6 +545,27 @@ export class FixtureBackend implements Backend {
 
   editorDocs = (source: string, expr: string, member?: string): Promise<EditorDocs> =>
     this.respond(() => this.editor.docs(source, expr, member));
+
+  runScratch = (framework: Framework, code: string, _solutionCode?: string): Promise<ScratchResult> =>
+    this.respond(() => {
+      const trimmed = code.trim();
+      if (!trimmed) {
+        return { stdout: "", value: null, error: null, durationMs: 1 };
+      }
+      const prints: string[] = [];
+      for (const line of trimmed.split("\n")) {
+        const match = /^\s*print\((.*)\)\s*$/.exec(line);
+        if (match?.[1]) prints.push(match[1].replace(/^['"]|['"]$/g, ""));
+      }
+      const lastLine = trimmed.split("\n").at(-1)?.trim() ?? "";
+      const isPrint = /^\s*print\(/.test(lastLine);
+      return {
+        stdout: prints.length > 0 ? `${prints.join("\n")}\n` : "",
+        value: isPrint ? null : `[fixture:${framework}] ${lastLine}`,
+        error: null,
+        durationMs: 4,
+      };
+    });
 
   // Runs --------------------------------------------------------------------
 

@@ -31,6 +31,7 @@ focusManager.setEventListener((handleFocus) => {
 
 export const keys = {
   tracks: ["tracks"] as const,
+  trackPrimer: (trackId: string) => ["trackPrimer", trackId] as const,
   problems: ["problems"] as const,
   problem: (id: string) => ["problem", id] as const,
   solution: (id: string, framework: Framework) => ["solution", id, framework] as const,
@@ -69,6 +70,15 @@ export function invalidateProgress(client: QueryClient, problemId: string): Prom
 
 export function useTracks() {
   return useQuery({ queryKey: keys.tracks, queryFn: () => backend.listTracks() });
+}
+
+export function useTrackPrimer(trackId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: keys.trackPrimer(trackId ?? ""),
+    queryFn: () => backend.getTrackPrimer(trackId as string),
+    enabled: enabled && Boolean(trackId),
+    staleTime: 5 * 60_000,
+  });
 }
 
 export function useProblems() {

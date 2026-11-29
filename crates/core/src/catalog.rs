@@ -38,6 +38,17 @@ pub struct TrackMeta {
     /// Ids of this track's core problems, in teaching order. Every id is a valid
     /// problem of this track and appears once.
     pub core: Vec<String>,
+    /// Absolute track directory.
+    pub dir: PathBuf,
+    /// Whether the track ships a non-empty `primer.md`.
+    pub has_primer: bool,
+}
+
+impl TrackMeta {
+    /// Reads the track's primer Markdown, or `None` when `primer.md` is absent or blank.
+    pub fn primer(&self) -> Result<Option<String>> {
+        Ok(read_optional(&self.dir.join("primer.md"))?.filter(|text| !text.trim().is_empty()))
+    }
 }
 
 /// Static metadata of a valid problem.
@@ -174,6 +185,14 @@ impl Catalog {
         &self.tracks
     }
 
+    /// Looks up a track by id.
+    pub fn track(&self, id: &str) -> Result<&TrackMeta> {
+        self.tracks
+            .iter()
+            .find(|track| track.id == id)
+            .ok_or_else(|| CoreError::TrackNotFound(id.to_owned()))
+    }
+
     /// Valid problems sorted by track order, then `order`, then id.
     pub fn problems(&self) -> &[Arc<ProblemMeta>] {
         &self.problems
@@ -300,7 +319,7 @@ impl CatalogLoader {
             let parsed = cached(&mut self.tracks, &toml_path, |text| {
                 parse_track(text, &track_dir)
             });
-            let track = match parsed {
+            let mut track = match parsed {
                 Ok(ParsedTrack { meta, warnings }) => {
                     for message in warnings {
                         catalog.issues.push(CatalogIssue {
@@ -318,6 +337,8 @@ impl CatalogLoader {
                     continue;
                 }
             };
+            // Not cached: authors add, edit, or delete `primer.md` without touching `track.toml`.
+            track.has_primer = has_primer(&track_dir);
             track_order.insert(track.id.clone(), track.order);
             let track_index = catalog.tracks.len();
             catalog.tracks.push(track);
@@ -517,9 +538,18 @@ fn parse_track(text: &str, dir: &Path) -> std::result::Result<ParsedTrack, Strin
             scene,
             color,
             core: raw.core,
+            dir: dir.to_path_buf(),
+            has_primer: has_primer(dir),
         },
         warnings,
     })
+}
+
+/// Whether `dir` contains a non-empty, non-blank `primer.md`.
+fn has_primer(dir: &Path) -> bool {
+    let path = dir.join("primer.md");
+    fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+        && fs::read_to_string(&path).is_ok_and(|text| !text.trim().is_empty())
 }
 
 /// `#` followed by exactly six hex digits, in either case, returned in lowercase.
