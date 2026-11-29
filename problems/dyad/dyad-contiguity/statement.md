@@ -41,7 +41,7 @@ Keep one index per axis, all zero, and one running position that starts at the o
 
 Between moves the position always equals `offset + sum(index[d] * strides[d])`. Each move changes one index by 1 and the position by one stride, so the address formula is maintained without being evaluated.
 
-![The odometer walks a view `v` with offset 1, shape `(2, 3)`, and strides `(2, 4)`, and the copy kernel writes each visited cell into the next cell of a new storage.](assets/odometer.svg)
+![The odometer walks a view `v` with offset 1, shape `(2, 3)`, and strides `(2, 4)`, and the copy kernel fills a new storage in that order.](assets/odometer.svg)
 
 Three kinds of record are worth holding against this description. A stride of 0 needs no special case: the wheel turns and the position stays. An axis of size 1 needs none either: it resets every time it is advanced. A shape with a 0 in it has no elements at all, and the walk above would visit the offset before looking at any size, so that case is tested first.
 

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 176">
   <title>One step along a diagonal is one step along each of two axes</title>
-  <desc>Twelve storage cells of a 3 by 4 tensor with cells 0, 5, and 10 marked. Each step along the diagonal moves 4 cells for the row and 1 cell for the column.</desc>
+  <desc>Twelve storage cells of a 3 by 4 tensor with cells 0, 5, and 10 marked. Each diagonal step moves 4 cells for the row and 1 for the column.</desc>
   <!-- Geometry: 12 cells, width 34, gap 2, x = 25 + 36 i. Cell p holds the number p. -->
   <text x="25" y="22" font-size="13" style="font-family: var(--figure-mono)">x.diagonal()</text>
   <text x="455" y="22" font-size="13" text-anchor="end" style="fill: var(--figure-muted)">storage of x</text>
