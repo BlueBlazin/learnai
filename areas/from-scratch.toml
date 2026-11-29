@@ -1,0 +1,7 @@
+id = "from-scratch"
+title = "From Scratch"
+description = "Build the machinery yourself: a tensor library that works the way PyTorch does, a recurrent network trained with gradients derived by hand, an autodiff engine that runs on your tensors, and backends that move the same library to other devices."
+order = 10
+modules = [
+    "dyad",
+]

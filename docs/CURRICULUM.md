@@ -1594,7 +1594,10 @@ done before the batch that needs it.
     `reshape-strides`), the odometer loop, a backward pass through a graph with the ready
     queue, an unrolled RNN with its two gradient paths.
 11. **Scenes and skills.** Five banners and a set of skills for the Accomplishments
-    page, made last.
+    page, made last. Until then a module is listed in `areas/from-scratch.toml` with a
+    color and no scene, and is named in `AWAITING_SCENE` in `crates/core/tests/areas.rs`
+    (added 2026-11-30, when the owner could not find the module outside an area). A
+    module joins the area file when its track exists.
 
 ### 11.4 The device contract
 

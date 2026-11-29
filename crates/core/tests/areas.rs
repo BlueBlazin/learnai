@@ -361,6 +361,9 @@ fn track_field_issues_survive_the_parse_cache() {
     assert_eq!(loader.load().issues().len(), first);
 }
 
+/// Modules of the From Scratch area that are listed before their scenes exist.
+const AWAITING_SCENE: &[&str] = &["dyad"];
+
 #[test]
 fn the_shipped_content_loads_without_issues_and_every_area_module_is_dressed() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -389,7 +392,13 @@ fn the_shipped_content_loads_without_issues_and_every_area_module_is_dressed() {
                 .iter()
                 .find(|track| &track.id == module)
                 .expect("an area lists only known tracks");
-            assert!(track.scene.is_some(), "{} has no scene", track.id);
+            // A module on this list is in an area before its scene is drawn. Take it
+            // off the list when its scene is added.
+            if AWAITING_SCENE.contains(&track.id.as_str()) {
+                assert!(track.scene.is_none(), "{} has a scene now", track.id);
+            } else {
+                assert!(track.scene.is_some(), "{} has no scene", track.id);
+            }
             assert!(track.color.is_some(), "{} has no color", track.id);
         }
     }
