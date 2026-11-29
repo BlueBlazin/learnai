@@ -1554,6 +1554,16 @@ These replace or add to the rules of section 1.
   a figure of the parts; each statement says where the lesson sits.
 - **Randomness is still an argument.** Initial weights and data are given to the
   solution or drawn from a seeded generator the statement names.
+- **A size budget per lesson** (owner, 2026-11-30, on opening lesson 10 of `dyad`: "It
+  seems to be very long. Should all those things be in one problem/lesson?"). That
+  lesson had a 2,278-word statement (the catalog's median is about 1,200 words and its
+  90th percentile about 1,600), a 464-line file to read, and 22 functions to write. The
+  library had been cut by mechanism with no limit on what one lesson asks a learner to
+  read. The limits: one new mechanism per lesson; a statement of at most about 1,500
+  words; at most about 10 functions to write, of which at most about 6 need thought; the
+  first lesson of a module is its smallest, because the learner also meets the file and
+  the format there; given code is introduced in the lesson that first uses it. A lesson
+  over the limits is cut in two, never trimmed by leaving tested behavior unstated.
 
 ### 11.3 Platform additions needed
 
