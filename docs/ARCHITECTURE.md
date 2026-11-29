@@ -23,6 +23,7 @@ learnai/
   Cargo.toml               Cargo workspace (src-tauri, crates/*)
   python/                  uv project: the `learnai` package (judge, kit, CLI)
   problems/<track>/<id>/   the problem catalog
+  libraries/<chain>/       the reference library of each chain and its manifest (section 3.3)
   skills/<id>.toml         the skills of the Accomplishments screen (section 3.3)
   workspace/               the user's solutions (gitignored)
   .learnai/              local state: SQLite database, caches (gitignored)
@@ -62,7 +63,7 @@ time. A build made for the installer (compiled with `LEARNAI_DIST` set, by
 
 **Installed folder.** `install.sh` and `install.ps1` fill `~/.learnai` from a release
 file (`installer/package.sh` documents its layout): the content root's `areas/`,
-`problems/`, `skills/`, and `python/`, plus `bin/uv`. When a root has `bin/uv`, core runs that uv
+`problems/`, `skills/`, `libraries/`, and `python/`, plus `bin/uv`. When a root has `bin/uv`, core runs that uv
 and no other, with variables that keep everything it downloads inside the root
 (`private_envs` in `crates/core/src/uv.rs`): uv's cache and Pythons under `uv/`, and the
 Hugging Face and PyTorch caches under `.learnai/cache/`. The app itself is in `app/`
@@ -150,6 +151,11 @@ time_limit_s = 10                # default per-case limit
 (an AST check), for names that cannot be guarded at call time, for example
 `["bfloat16"]`.
 
+`chain` (optional): the id of the chain this problem is a lesson of, for example
+`chain = "dyad"`. `libraries` (optional): ids of chains whose complete library the
+solution may import, for example `libraries = ["dyad"]`. Both are described under
+"Chains" below.
+
 `[[assets]]` (optional, repeatable): model files the problem needs.
 
 ```toml
@@ -193,6 +199,56 @@ file (`src/components/figures/registry.ts`). It is numbered and captioned like a
 figure; a name the app does not have shows a notice. A front-end test checks that every
 name used under `problems/` is in the registry. Neither `learnai validate` nor the core
 reads image references in statements.
+
+**Chains.** A chain is a set of lessons whose solution is one library file that grows
+lesson by lesson. It lives in the content root:
+
+```
+libraries/<chain>/chain.toml     the manifest: id, module, and one [[lesson]] table per lesson, in order
+libraries/<chain>/<module>.py    the complete reference library
+```
+
+```toml
+id = "dyad"                      # equals the directory name
+module = "dyad"                  # the name the library is imported under
+
+[[lesson]]
+id = "dyad-index-views"          # a problem id
+order = 20                       # grows from lesson to lesson; the order of the chain
+title = "Indexing Makes Views"   # must equal the problem's title
+pieces = ["Tensor.__index__", "Tensor.__setitem__"]         # what the learner writes
+extends = ["Tensor.__getitem__", "Tensor._make_view"]       # earlier definitions it changes
+given = []                       # what the starter hands over complete
+```
+
+A name is a module-level function, class, or assignment (`zeros`), or a member of a
+class (`Tensor.permute`). A bare class name owns the class statement and every member
+that no other entry names. Every definition of the library is in exactly one lesson's
+`pieces` or `given`. A chain may run through several tracks; its order is the order of
+`chain.toml`.
+
+A lesson is an ordinary problem directory with `chain = "<chain>"` and
+`frameworks = ["python"]`. Two of its files are generated from the library by
+`learnai chain build` and committed, so that everything else reads plain files:
+
+- `reference/python.py` is the library without the `pieces` and `given` of later
+  lessons (and without the imports that only they use).
+- `starter/python.py` is that file with the functions of this lesson's `pieces` and
+  `extends` reduced to stubs: signature and docstring kept, body
+  `raise NotImplementedError`. A piece that is an assignment is left out.
+
+`learnai validate` fails a lesson whose two files differ from what the library gives.
+
+A mutant of a chain lesson is an *overlay*: line 1 is `# BUG: ...` and the file holds
+only the definitions it changes (functions, assignments, and classes holding just the
+changed members). `learnai validate` and `learnai submit --mutant` put them over the
+lesson's reference by name and judge the result.
+
+`libraries = ["<chain>"]` on any problem makes that chain's complete library
+importable under its module name before the tests and the solution are imported. A
+forbidden call (below) made from inside a provided library's file is not counted
+against the solution. While a chain lesson is judged, the solution module is also
+registered under the chain's module name.
 
 **Track display keys and core.** A track is a module of an area. Besides `id`, `title`,
 `description`, and `order`, `track.toml` may carry three optional keys:
@@ -289,10 +345,13 @@ a higher row.
 uv run --project <root>/python [--extra jax] [--extra mlx] -- \
   python -m learnai.harness \
     --problem <abs problem dir> --solution <abs solution file> \
-    --framework torch|jax|mlx|python --mode run|submit [--case <case id>]
+    --framework torch|jax|mlx|python --mode run|submit [--case <case id>] [--no-regression]
 ```
 
 - `run` executes public cases only; `submit` executes all cases.
+- For a chain lesson, `submit` without `--case` also judges the earlier lessons of the
+  chain (section 3.6, "Regression rows"). `--no-regression` leaves that out; it is for
+  authors and for `learnai validate`, not for the app.
 - `--case` takes an id listed in `start.cases`.
 - Exit code 0 whenever the harness itself worked (even if cases failed); non-zero only
   for harness or usage failure.
@@ -374,12 +433,92 @@ Skipped cases and the two "not judged" endings:
 - `start.env` also carries `platform`.
 - With no saved solution file, `learnai run` judges the starter and says so.
 
+**Regression rows (chain lessons).** In `submit` mode without `--case`, a chain lesson's
+run also judges every earlier lesson of the chain that has a problem directory, against
+the same solution. Each earlier lesson is one more entry of `start.cases`, after the
+lesson's own cases, and gets one `case_start` and one `case_end`:
+
+```jsonc
+{"event":"start", ..., "chain":"dyad", "cases":[
+   {"id":"permute_shape","name":"...","public":true},
+   {"id":"regression:dyad-storage-and-strides","name":"earlier lesson: Storage, Shape, and Strides",
+    "public":false,"regression":"dyad-storage-and-strides"}]}
+{"event":"case_start","id":"regression:dyad-storage-and-strides"}
+{"event":"case_end","id":"regression:dyad-storage-and-strides","status":"fail","duration_ms":41.2,
+   "message":"reads through strides: value at index (1, 0) after tolist(): expected 4, got 2; ...",
+   "detail":"...","stdout":"","metrics":[],
+   "regression":{"lesson":"dyad-storage-and-strides","total":9,"passed":3,
+                 "failed_case":{"id":"strided_read","name":"reads through strides"}}}
+```
+
+- A row's id is `regression:<lesson id>`, its `public` is false, and it carries
+  `"regression": "<lesson id>"` in `start.cases`. `start.chain` is the chain's id; it is
+  present for every run of a chain lesson, in both modes.
+- The earlier lesson is judged with its own problem: its tests, oracle, `entry` names,
+  `forbidden` lists, and time limits. Its cases run in order and stop at the first
+  that does not pass. The row's `status` is that case's status (`fail`, `error`, or
+  `timeout`), its `message` is `<case name>: <the case's message>`, and `detail` and
+  `stdout` are that case's. A row that passed has `status: "pass"`.
+- `case_end.regression` has `lesson`, `total` (the earlier lesson's cases that this
+  machine can run), `passed`, and, for a row that did not pass, `failed_case` with the
+  `id` and `name` of the case. It is absent when the supervisor had to write the
+  `case_end` itself (the process was killed at the hard time limit, or crashed).
+- Rows are counted like cases: `end.passed` and `end.total` include them, and the final
+  `status` is computed from all statuses with the usual precedence, so a failed row
+  makes the run not accepted. A consumer that knows nothing of rows shows them as
+  hidden cases and is correct. To show them as a group, collect the entries of
+  `start.cases` that have `regression`.
+- A case of an earlier lesson that this machine cannot run (hardware, a missing asset)
+  is left out of its row; rows are never `skipped` for that. Rows are `skipped`
+  (`skip.kind = "aborted"`) only when the solution failed to import or the process
+  stopped early.
+- There are no rows in `run` mode, with `--case`, with `--no-regression`, for the first
+  lesson of a chain, or when none of the lesson's own cases can run. An earlier lesson
+  without a problem directory has no row; the harness says so in a log line on stderr.
+
 ### 3.7 CLI
 
 `uv run --project python learnai <command>`: `list`, `run <id> [-f framework]`,
-`submit <id> [-f framework]`, `validate [<id> | --all] [--require-assets]`,
-`new <track>/<id>`, `assets list [--json]`,
-`assets fetch <name>... | --all [--json] [--no-verify]`, `doctor [--json]`.
+`submit <id> [-f framework] [--no-regression]`, `validate [<id> | --all] [--require-assets]`,
+`new <track>/<id> [--chain <chain>]`, `assets list [--json]`,
+`assets fetch <name>... | --all [--json] [--no-verify]`, `doctor [--json]`,
+`chain show|build|seed|adopt|blank` (below).
+
+`learnai chain` works on the chains under `libraries/` (section 3.3). Every action takes
+`--json` and then prints exactly one JSON document on stdout; none asks a question.
+Exit code 0: done. 1: the work could not be done (a file that does not parse, an error
+in `chain.toml`, files out of date under `--check`). 2: a usage error (an unknown chain
+or lesson, an unreadable file). A failure prints
+`{"ok": false, "command": "<action>", "error": "<one line>"}`; the same line goes to
+stderr. A file argument of `-` reads standard input.
+
+| command | does | JSON result (besides `ok` and `command`) |
+|---|---|---|
+| `chain show <chain>` | describes a chain | `chain`, `module`, `library` and `manifest` (absolute paths), `lessons[]` with `id`, `order`, `title`, `problem_dir` (absolute, or null), `previous` (lesson id or null), `pieces`, `extends`, `given`; `errors[]` (what is wrong with `chain.toml`; `ok` is false and the exit code 1 when there are any) |
+| `chain build [<chain>...] [--check] [--out <dir>]` | writes `reference/python.py` and `starter/python.py` of every lesson that has a problem directory; `--check` writes nothing and fails when a file would change; `--out` writes every lesson to `<dir>/<lesson id>/` instead | `check`, `chains[]` with `chain`, `ok`, `files[]` (`lesson`, `kind` = `reference` or `starter`, `path`, `status` = `written`, `unchanged`, `stale`, or `missing`), `without_directory[]` (lesson ids), `errors[]` |
+| `chain seed <lesson> [--base <file>]` | the file a learner starts the lesson from: the base (their accepted file of the previous lesson) with this lesson's stubs and given definitions merged in by name; with no base, the lesson's starter | `chain`, `lesson`, `text`, `base` (whether one was given), `parsed`, `added[]` (names), `notes[]` |
+| `chain adopt <lesson> <file>` | the file with the definitions in the lesson's `pieces` and `extends` replaced by the reference's (inserted when missing); `given` names are inserted when missing | `chain`, `lesson`, `text`, `replaced[]`, `inserted[]`, `notes[]` |
+| `chain blank <lesson> <file>` | the file with the bodies of the lesson's pieces replaced by `raise NotImplementedError` (the learner's signatures and docstrings stay; a missing piece is inserted as its stub) | `chain`, `lesson`, `text`, `blanked[]`, `inserted[]`, `skipped[]`, `notes[]` |
+
+`<lesson>` is the lesson's problem id. The three merge commands never write a file: the
+result is `text`. They need the library and `chain.toml` only, not the lesson's problem
+directory. Merging is by name: a method stub goes at the end of its class when the file
+has the class, a function or assignment goes at the end of the file, a name the file
+already defines is left alone (`seed`) or replaced in place (`adopt`), and imports that
+the added definitions need are added. If the file has no such class, the lesson's whole
+class is added at the end and a note says so. `seed` with a base that does not parse
+still succeeds: the stubs are appended as text after a comment line, `parsed` is false,
+and a note says so. `adopt` and `blank` fail (exit 1) on a file that does not parse.
+
+The scratchpad, `python -m learnai.scratch`, reads one JSON request on stdin,
+`{"framework", "code", "solutionCode"?, "problemDir"?}`, and writes one JSON response,
+`{"stdout", "value", "error", "durationMs"}`. With `problemDir` (the absolute problem
+directory), the problem's `libraries` are importable under their module names, and for
+a chain lesson `solutionCode` is run as the chain's module, so `import dyad as dd` in
+the snippet is the learner's own file; its names are also in the snippet's namespace,
+as for every other problem. If that file does not run, the snippet still runs, and
+importing the module raises an `ImportError` that says why. A request without
+`problemDir` behaves as before.
 
 `learnai doctor --json` prints one JSON document describing the environment it runs in:
 `schema`, `learnai`, `python`, `executable`, `platform{system,machine,release}`,
@@ -404,7 +543,12 @@ Core passes `LEARNAI_ROOT=<root>` to `learnai assets` commands.
 is accepted; the starter is not accepted. Every mutant is rejected. Metadata is complete
 and consistent. A problem that fails validation must not be merged. `validate` reports
 each problem as `ok`, `FAIL`, or `SKIP` (nothing could run on this machine; does not
-fail the command) and warns about every case it could not run.
+fail the command) and warns about every case it could not run. For a chain lesson it
+also checks the generated files against the library, the manifest, that the starter
+holds only stubs for the lesson, the reference including regression, and each overlay
+mutant against the lesson's own cases. `validate --all` first lists every chain under
+`libraries/` (`ok   libraries/<chain>`); a chain whose manifest does not match its
+library fails the command. Chains are not counted in the summary line.
 
 Authoring details (the test API, the framework adapter, the kit) are specified in
 `docs/PROBLEM_AUTHORING.md`, owned by the Python judge.

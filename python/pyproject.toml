@@ -57,3 +57,6 @@ extend-exclude = ["tests/fixtures/solutions/syntax_error.py"]
 "**/starter/*.py" = ["F401"]
 # Fixture solutions misbehave on purpose.
 "tests/fixtures/solutions/*.py" = ["S110", "BLE001"]
+# An overlay mutant of a chain lesson holds only the definitions it changes, so it uses
+# names that the lesson's reference defines.
+"tests/fixtures/chains/problems/*/*/mutants/*.py" = ["F821"]

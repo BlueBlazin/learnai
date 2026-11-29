@@ -71,6 +71,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="run only the case with this id, as the start event lists it",
     )
+    parser.add_argument(
+        "--no-regression",
+        action="store_true",
+        help="chain lessons: in submit mode, do not also judge the earlier lessons",
+    )
     return parser
 
 

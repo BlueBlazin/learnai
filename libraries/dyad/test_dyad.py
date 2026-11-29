@@ -399,21 +399,11 @@ class TestL01StorageAndStrides:
             assert d.size() == tuple(t.size()) and d.numel() == t.numel()
             for k in range(len(shape)):
                 assert d.stride(k) == t.stride(k) and d.size(k - len(shape)) == t.size(k)
-            for _ in range(5):
-                index = tuple(rng.randint(-n, n - 1) for n in shape)
-                assert d[index].item() == t[index].item()
-            if shape:
-                bad = list(index)
-                axis = rng.randrange(len(shape))
-                bad[axis] = rng.choice([shape[axis], -shape[axis] - 1])
-                assert both(lambda: d[tuple(bad)], lambda: t[tuple(bad)]) is None
-                extra = (*index, 0)
-                assert both(lambda: d[extra], lambda: t[extra]) is None
 
     def test_item_len_bool(self, device):
         d, t = pair(random.Random(2), (3, 5), device=device)
         assert len(d) == len(t) == 3
-        for call in (lambda x: x.item(), lambda x: len(x[0, 0]), lambda x: bool(x)):
+        for call in (lambda x: x.item(), lambda x: bool(x)):
             assert both(lambda: call(d), lambda: call(t)) is None
         one = dd.tensor([[2.5]], device=device)
         assert one.item() == 2.5 and bool(one) is True
@@ -429,6 +419,33 @@ class TestL01StorageAndStrides:
 
 class TestL02IndexViews:
     lesson = "dyad-index-views"
+
+    def test_integer_indices_read_through_the_formula(self, device):
+        """Integer indexing on tensors built directly with unusual strides and offsets."""
+        rng = random.Random(1)
+        for _ in range(150):
+            shape = rng.sample([1, 2, 3, 4], rng.randint(0, 3))
+            strides = [rng.randint(0, 5) for _ in shape]
+            offset = rng.randint(0, 5)
+            size = offset + sum((n - 1) * s for n, s in zip(shape, strides)) + rng.randint(1, 3)
+            flat = values(rng, size, dd.float32)
+            storage = dd.Storage(dd._find_device(device), dd.float32, values=flat)
+            d = dd.Tensor(storage, shape, strides, offset)
+            t = torch.tensor(flat).as_strided(shape, strides, offset)
+            for _ in range(5):
+                index = tuple(rng.randint(-n, n - 1) for n in shape)
+                assert d[index].item() == t[index].item()
+            if shape:
+                bad = list(index)
+                axis = rng.randrange(len(shape))
+                bad[axis] = rng.choice([shape[axis], -shape[axis] - 1])
+                assert both(lambda: d[tuple(bad)], lambda: t[tuple(bad)]) is None
+                extra = (*index, 0)
+                assert both(lambda: d[extra], lambda: t[extra]) is None
+
+    def test_len_of_a_0d_view_is_refused(self, device):
+        d, t = pair(random.Random(2), (3, 5), device=device)
+        assert both(lambda: len(d[0, 0]), lambda: len(t[0, 0])) is None
 
     def test_random_index_chains(self, device):
         chains(20, OPS_INDEX, device, count=200)

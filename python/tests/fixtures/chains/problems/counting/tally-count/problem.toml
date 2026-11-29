@@ -1,0 +1,14 @@
+id = "tally-count"
+title = "Count"
+track = "counting"
+order = 10
+difficulty = "easy"
+level = 1
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["fixture"]
+prerequisites = []
+requires = "cpu"
+entry = ["Tally", "tally"]
+time_limit_s = 2
+chain = "tally"

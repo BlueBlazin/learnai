@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from learnai import chain as chains
 from learnai.problem import DIFFICULTIES, FRAMEWORKS, LEVELS, TENSOR_FRAMEWORKS
 from learnai.validate import ID_PATTERN, PLACEHOLDER
 
@@ -149,6 +150,151 @@ _EDITORIAL = """## The idea
 """
 
 
+_CHAIN_TESTS = '''"""Tests for {id}, a lesson of the chain `{chain}`."""
+
+from learnai.judge import case, check
+
+# {todo}: replace with real cases. At least one public and one hidden case; every
+# mutant must fail at least one of them. `ctx.solution` is the learner's whole library
+# file, so call what this lesson adds through it. A submit also runs the cases of the
+# earlier lessons of the chain; these cases cover this lesson only.
+
+
+@case("{todo}: a small worked example", public=True)
+def worked_example(ctx):
+    {module} = ctx.solution
+    check.equal(callable({module}.{name}), True, label="{name}")
+
+
+@case("{todo}: what the mutants get wrong")
+def hidden_example(ctx):
+    {module} = ctx.solution
+    check.equal(callable({module}.{name}), True, label="{name}")
+'''
+
+_CHAIN_STATEMENT = """{todo}: where this lesson sits in `{module}` and what it adds.
+
+## Specification
+
+{todo}: the full rule for each definition of this lesson ({names}), with a worked
+example in numbers.
+
+## Constraints
+
+- {todo}: what is not allowed.
+"""
+
+_CHAIN_EDITORIAL = """## The idea
+
+{todo}: explain the reference's version of this lesson's definitions.
+
+## Common mistakes
+
+- {todo}: each mutant should correspond to one of these.
+
+## In the wild
+
+{todo}: the same design decision in PyTorch, with the source file and function named.
+"""
+
+
+def _create_chain_lesson(
+    root: Path, track: str, problem_id: str, chain_id: str, title: str | None,
+    difficulty: str, level: int,
+) -> Path:  # fmt: skip
+    """A lesson directory of a chain: metadata and prose to rewrite, files cut from the library."""
+    try:
+        chain = chains.load_chain(root, chain_id)
+        if not chain.has(problem_id):
+            raise ScaffoldError(
+                f"libraries/{chain_id}/chain.toml has no lesson {problem_id!r}; add a "
+                "`[[lesson]]` table with its pieces first"
+            )
+        lesson = chain.lesson(problem_id)
+        plan = chains.Plan(chain)
+        starter = chains.Outline(plan.starter_text(lesson))
+    except chains.ChainError as exc:
+        raise ScaffoldError(str(exc)) from exc
+    stubbed = plan.stubbed(lesson)
+    if not stubbed:
+        raise ScaffoldError(f"lesson {problem_id!r} has no function in `pieces` or `extends`")
+    # Entry names: what the lesson adds at the top level, and the classes it adds to.
+    entry = list(
+        dict.fromkeys(
+            name.split(".")[0]
+            for name in [u.name for u in plan.units_of(lesson, "pieces")] + stubbed
+            if not name.split(".")[0].startswith("_")
+        )
+    ) or [stubbed[0].split(".")[0]]
+
+    track_dir = root / "problems" / track
+    directory = track_dir / problem_id
+    siblings = list(track_dir.glob("*/problem.toml")) if track_dir.is_dir() else []
+    (directory / "mutants").mkdir(parents=True, exist_ok=True)
+    if not (track_dir / "track.toml").exists():
+        n_tracks = len(list((root / "problems").glob("*/track.toml")))
+        (track_dir / "track.toml").write_text(
+            f'id = "{track}"\n'
+            f'title = "{track.replace("-", " ").title()}"\n'
+            f'description = "{PLACEHOLDER}: one or two sentences about this track."\n'
+            f"order = {10 * (n_tracks + 1)}\n",
+            encoding="utf-8",
+        )
+
+    def write(relative: str, text: str) -> None:
+        (directory / relative).write_text(text, encoding="utf-8")
+
+    listed = ", ".join(f'"{name}"' for name in entry)
+    previous = f'"{chain.lessons[lesson.index - 1].id}"' if lesson.index else ""
+    write(
+        "problem.toml",
+        f'id = "{problem_id}"\n'
+        f"title = {_toml_string(title or lesson.title or problem_id.replace('-', ' ').title())}\n"
+        f'track = "{track}"\n'
+        f"order = {10 * (len(siblings) + 1)}\n"
+        f'difficulty = "{difficulty}"\n'
+        f"level = {level}\n"
+        'frameworks = ["python"]\n'
+        'judges = ["numeric"]\n'
+        f'tags = ["{PLACEHOLDER}"]\n'
+        f"prerequisites = [{previous}]\n"
+        'requires = "cpu"\n'
+        f"entry = [{listed}]\n"
+        "time_limit_s = 10\n"
+        f'chain = "{chain.id}"\n',
+    )
+    fields = {
+        "id": problem_id,
+        "chain": chain.id,
+        "module": chain.module,
+        "name": entry[0],
+        "names": ", ".join(f"`{name}`" for name in stubbed),
+        "todo": PLACEHOLDER,
+    }
+    write("tests.py", _CHAIN_TESTS.format(**fields))
+    write("statement.md", _CHAIN_STATEMENT.format(**fields))
+    write("hints.md", _HINTS.format(todo=PLACEHOLDER))
+    write("editorial.md", _CHAIN_EDITORIAL.format(**fields))
+    # An overlay mutant holds only what it changes: here, the stub of the first piece.
+    unit = starter.units[stubbed[0]][0]
+    body = starter.unit_lines(unit)
+    if unit.owner_class is not None:
+        header = starter.classes[unit.owner_class]
+        head = starter.lines[header.node.lineno - 1 : starter.header_end(header.node)]
+        body = [*head, *("    " + line if line else line for line in body)]
+    write(
+        "mutants/todo_bug.py",
+        f"# BUG: {PLACEHOLDER}: one line on the bug. Keep only the definitions the bug "
+        "changes; they are put over the reference by name.\n" + "\n".join(body) + "\n",
+    )
+    chains.build(root, chain, only=problem_id)
+    return directory
+
+
+def _toml_string(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def create(
     root: Path,
     target: str,
@@ -157,12 +303,26 @@ def create(
     frameworks: list[str] | None = None,
     difficulty: str = "easy",
     level: int = 1,
+    chain: str | None = None,
 ) -> Path:
-    """Create ``problems/<track>/<id>/`` (and track.toml if the track is new)."""
+    """Create ``problems/<track>/<id>/`` (and track.toml if the track is new).
+
+    ``chain``: scaffold a lesson of that chain. Its reference and starter are cut from
+    the chain's library, so ``chain.toml`` must already list the lesson.
+    """
     parts = target.strip("/").split("/")
     if len(parts) != 2 or not all(ID_PATTERN.match(part) for part in parts):
         raise ScaffoldError("expected <track>/<id>, both lowercase words joined by hyphens")
     track, problem_id = parts
+    if chain is not None:
+        if difficulty not in DIFFICULTIES:
+            raise ScaffoldError(f"difficulty must be one of {', '.join(DIFFICULTIES)}")
+        if level not in LEVELS:
+            raise ScaffoldError("level must be 1, 2, or 3")
+        existing = [p for p in (root / "problems").glob(f"*/{problem_id}") if p.is_dir()]
+        if existing:
+            raise ScaffoldError(f"problem id {problem_id!r} already exists at {existing[0]}")
+        return _create_chain_lesson(root, track, problem_id, chain, title, difficulty, level)
     frameworks = frameworks or list(TENSOR_FRAMEWORKS)
     for name in frameworks:
         if name not in FRAMEWORKS:

@@ -28,7 +28,9 @@ Miniatures of the milestone 3 features live under
 memory limit and a throughput metric, section 13), `gpu/cuda-scale` (CPU cases plus a
 case that needs CUDA, section 14), and `real/asset-vocab` (a model asset, a fixture
 file, and cases that need no download, section 15). CUDA problems, which are judged on
-the CPU with a kit of stand-ins, are section 18.
+the CPU with a kit of stand-ins, are section 18. Lessons that build one library file
+across many problems (chains) are section 21; their miniature is the chain `tally`
+under `python/tests/fixtures/chains/`.
 
 All commands below run from the repository root. Always pass both extras; a bare
 `uv sync` removes the optional frameworks.
@@ -56,7 +58,8 @@ uv run --project python --extra jax --extra mlx ruff check problems/decoding/top
 `learnai new <track>/<id>` takes `--frameworks torch,jax,mlx` (the default),
 `--frameworks python`, or `--frameworks mlx` (an MLX-only problem, section 13), plus
 `--title`, `--difficulty`, and `--level`. It writes a complete toy
-problem in the house layout and creates `track.toml` if the track is new. `learnai validate`
+problem in the house layout and creates `track.toml` if the track is new. With
+`--chain <chain>` it writes a lesson of a chain instead (section 21). `learnai validate`
 refuses any problem that still contains `TODO(author)`.
 
 `learnai run` executes public cases, `learnai submit` all cases. Both take `-f <framework>` and one
@@ -190,8 +193,8 @@ description = "One or two sentences shown on the track page."
 order = 10
 ```
 
-`problem.toml` (every key is required, except `forbidden`, `forbidden_source`, and
-`[[assets]]`):
+`problem.toml` (every key is required, except `forbidden`, `forbidden_source`,
+`[[assets]]`, and the two keys of section 21, `chain` and `libraries`):
 
 ```toml
 id = "stable-softmax"
@@ -3421,6 +3424,9 @@ What makes a good mutant:
 Aim for 4 to 7 mutants per problem. When a real learner submission is wrongly accepted
 later, it becomes a mutant, together with the case that rejects it.
 
+A mutant of a chain lesson is not a whole solution: it holds only the definitions it
+changes (section 21, "Overlay mutants").
+
 ## 12. Lint
 
 `ruff check problems/<track>/<id>` must be clean; `problems/ruff.toml` holds the
@@ -5288,3 +5294,347 @@ passed[, <k> skipped]  Stage <label>`. `--events` output is the protocol, unchan
 but for the `stage` key. `learnai validate` fails a problem in which some cases have a
 stage and others do not (`tests.py: N of M cases have no stage (<ids>); give every
 @case a stage= or none`).
+
+## 21. Chain lessons
+
+A chain is a module whose lessons build one library file. The learner's solution to a
+lesson is the whole file so far: their accepted file of the previous lesson plus what
+this lesson adds. The area "From Scratch" is made of chains (`dyad`, a tensor library;
+`nabla`, an autodiff engine). This section is the format, the commands, how a lesson is
+judged, and the rules an author follows. The miniature to read is the chain `tally`:
+`python/tests/fixtures/chains/libraries/tally/` and the three lessons under
+`python/tests/fixtures/chains/problems/counting/`.
+
+### The files
+
+```
+libraries/<chain>/chain.toml       the manifest: which lesson owns each definition
+libraries/<chain>/<module>.py      the complete reference library, written first
+libraries/<chain>/test_<module>.py the library's own tests (pytest), if it has them
+problems/<track>/<lesson id>/      one ordinary problem directory per lesson
+  problem.toml                     with chain = "<chain>" and frameworks = ["python"]
+  reference/python.py              GENERATED: the library without later lessons
+  starter/python.py                GENERATED: that, with this lesson's functions as stubs
+  tests.py, statement.md, hints.md, editorial.md, mutants/     written by hand
+```
+
+The library is the single source. Write and test it whole before any lesson exists,
+then cut the lessons from it. Never edit a generated file: change the library or the
+manifest and run `learnai chain build`.
+
+### `chain.toml`
+
+```toml
+id = "tally"            # the directory name; `chain = "tally"` in each lesson's problem.toml
+module = "tally"        # the import name; the library file is tally.py
+
+[[lesson]]
+id = "tally-count"      # the lesson's problem id
+order = 10              # grows from lesson to lesson: this is the order of the chain
+title = "Count"         # must equal the title in the lesson's problem.toml
+pieces = ["Tally", "Tally.count", "tally"]
+extends = []
+given = ["LIMIT"]
+
+[[lesson]]
+id = "tally-total"
+order = 20
+title = "Total"
+pieces = ["Tally.total"]
+extends = ["tally"]
+given = []
+```
+
+- **Names** are written as they are defined. `tally` is a module-level function, class,
+  or assignment; `Tally.total` is a method, a property, or an assignment in a class
+  body. A bare class name owns the class statement (its header, docstring, and class
+  attributes) and every member that no other entry names: above, `Tally.__init__`
+  belongs to `tally-count` because nothing else names it.
+- **`pieces`**: what the learner writes in this lesson.
+- **`given`**: what the starter hands over complete (the data layout, constants, a
+  formatter that is not the point of the lesson).
+- **`extends`**: functions owned by an earlier lesson that this lesson changes. The
+  library holds one version of each function, the final one, and it must also be
+  correct before the change is needed. Mark the lines of the later lesson with a
+  comment (`# tally-total`), as the libraries do.
+- Every definition of the library is in exactly one lesson's `pieces` or `given`.
+  Statements that define no name (the module docstring, imports, a registration such as
+  `_devices["python"] = PythonDevice()`) are in every lesson, so they may use only what
+  the first lesson has.
+- The order of a chain is the order of the tables, whatever tracks the lessons are in.
+
+The cut must leave a working library at every lesson: the library without the `pieces`
+and `given` of later lessons imports, and the cases of that lesson and of every earlier
+one pass on it. A function may call into a later lesson only on a path that an earlier
+lesson's cases never take (the branch for tensor indices in `Tensor.__getitem__`).
+`learnai validate` checks this, lesson by lesson, through the regression rows.
+
+### What is generated
+
+- **`reference/python.py`**: the library with the definitions of later lessons removed,
+  the comment lines directly above a removed definition with it, a section banner (a
+  comment block set off by blank lines) when everything under it is removed, and the
+  imports that nothing left uses. The last lesson's reference is the library itself.
+- **`starter/python.py`**: the reference with each function of this lesson's `pieces`
+  and `extends` reduced to a stub: decorators, signature, and docstring kept, the body
+  replaced by `raise NotImplementedError`. A piece that is an assignment cannot be a
+  stub, so the starter leaves it out; say in the statement that the learner defines
+  it, or list it under `given`. `given` definitions are complete. Imports are again
+  only those the file itself uses, so a starter does not hint at an implementation by
+  importing `itertools`.
+
+The starter is what a learner gets when they have no file of their own for the previous
+lesson, and it is where a learner reads what this lesson asks for: the docstring of
+each piece is the only text in the file that says what to write. Write docstrings that
+state the contract (arguments, result, errors) and not the method.
+
+Leave a blank line between a section banner and the definition under it. A comment
+directly above a definition, with no blank line between, belongs to that definition
+and moves with it.
+
+### Commands
+
+```sh
+learnai chain show tally                     # the lessons and where they are
+learnai chain build tally                    # write reference and starter of every lesson
+learnai chain build --check                  # write nothing; exit 1 when a file would change
+learnai chain build tally --out /tmp/cut     # every lesson to /tmp/cut/<lesson>/, to read
+learnai new counting/tally-mean --chain tally   # scaffold a lesson and build it
+learnai chain seed tally-total --base mine.py   # what the app gives a learner to start from
+learnai chain adopt tally-total mine.py         # mine.py with this lesson's pieces replaced
+learnai chain blank tally-total mine.py         # mine.py with this lesson's pieces as stubs
+learnai submit tally-total --reference          # own cases, then the earlier lessons
+learnai submit tally-total --reference --no-regression
+learnai submit tally-total --mutant total_skips_first
+```
+
+`learnai new <track>/<id> --chain <chain>` needs the lesson's `[[lesson]]` table in
+`chain.toml` first. It writes `problem.toml` (with `chain`, the title from the manifest,
+the previous lesson as prerequisite, and `entry` set to the top-level names the lesson
+adds and the classes it adds to), `statement.md`, `hints.md`, `editorial.md`, `tests.py`,
+and one overlay mutant, all with `TODO(author)` markers, and runs the build for the
+lesson.
+
+`seed`, `adopt`, and `blank` are what the app calls; an author runs them to see what a
+learner will get. All three print the resulting file and take `--json` (the schemas are
+in `docs/ARCHITECTURE.md` section 3.7). They merge by name:
+
+- `seed` adds this lesson's stubs and given definitions to the learner's file of the
+  previous lesson. A method goes at the end of its class, a function or assignment at
+  the end of the file. A name the file already defines is left alone, also a function
+  this lesson extends: the learner changes their own version.
+- `adopt` replaces the learner's definitions of this lesson's `pieces` and `extends`
+  with the reference's, in place, and inserts those the file lacks. Everything else in
+  the file stays, including the learner's helpers.
+- `blank` replaces the bodies of the learner's definitions of this lesson's pieces with
+  `raise NotImplementedError`, keeping their signatures and docstrings (for a spaced
+  review). It does not touch what the lesson extends.
+
+Because a reference piece must be able to replace a learner's piece, a piece may rely
+only on the public interface of earlier pieces, on the data layout the course fixes,
+and on `given` names. If a private helper of one lesson is used by a later one, say so
+in the header comment of `chain.toml` and in the statement of the lesson that defines
+it: the learner's file must keep that name and its meaning.
+
+### Tests of a lesson
+
+`ctx.solution` is the learner's whole library module. `entry` lists the top-level names
+the lesson needs (`["Tally", "tally"]`), not methods. Write cases for this lesson
+only; the earlier lessons' cases run by themselves (next heading). Do not repeat them,
+and do not depend on a later lesson. The usual rules hold: at least one public and one
+hidden case, every mutant fails at least one case, and the starter must be rejected.
+A stub raises `NotImplementedError`, so a starter is rejected with `runtime_error` as
+long as some case reaches a stub.
+
+`forbidden` and `forbidden_source` work as in section 4.1 and are how "no NumPy and no
+PyTorch in a `dyad` solution" is enforced: `forbidden_source = ["numpy", "torch"]`
+fails every case, and every regression row, of a file in which either identifier
+appears. The reference is judged as a solution, so `learnai validate` fails a library
+that uses them.
+
+### Regression
+
+On `learnai submit` (and Submit in the app), after the lesson's own cases, every earlier
+lesson of the chain that has a problem directory is judged against the same file, each
+with its own `tests.py`, oracle, `entry` names, forbidden lists, and time limits. The
+result is one row per earlier lesson:
+
+```
+tally-mean / python / submit
+  PASS  three                   the mean of three values
+  PASS  nothing                 the mean of nothing
+  Earlier lessons of the chain
+  PASS  regression:tally-count  earlier lesson: Count
+  FAIL  regression:tally-total  earlier lesson: Total
+      tally takes one list: count: got 1, expected 2
+```
+
+A row passes when every case of that lesson passes. Otherwise it stops at the first
+case that does not pass and shows that case's name, message, and detail. A failed row
+makes the run not accepted. Regression does not run on `learnai run`, with `--case`, or
+with `--no-regression`. An earlier lesson that has no problem directory yet is left
+out, and `learnai validate` warns about it.
+
+Consequences for an author:
+
+- The names, messages, and details of your cases are also shown to learners of every
+  later lesson. Write case names that make sense on their own.
+- Keep each lesson's cases fast. A submit of lesson 16 runs the cases of 15 others.
+- Changing the library can break an earlier lesson. Validate the whole chain after
+  any change to the library: `learnai validate <every lesson id>` or `--all`.
+
+### Overlay mutants
+
+A mutant of a chain lesson holds only the definitions it changes. Line 1 is still
+`# BUG: <what is wrong>`:
+
+```python
+# BUG: total leaves out the first value.
+import math
+
+
+class Tally:
+    def total(self):
+        return math.fsum(self.values[1:])
+```
+
+`learnai validate` and `learnai submit --mutant <name>` put each definition over the
+lesson's reference by name and judge the resulting file: a function, or an assignment,
+replaces the one of the same name; a class in the mutant gives its members to the
+reference's class of that name (the rest of the class stays); a name the reference
+lacks is inserted (a helper the bug needs); the mutant's imports are added. A statement
+that defines nothing (a `print`, a call) is an error.
+
+Validation judges a mutant without regression: the cases of *this* lesson must reject
+it. A mutant that only an earlier lesson's cases would catch is a hole in this
+lesson's cases. Change a definition of this lesson, or one it extends.
+
+An overlay uses names that only the reference defines, which `ruff` reports as
+undefined (F821). Put `# ruff: noqa: F821` on the line after `# BUG:` when a mutant
+needs it.
+
+### Provided libraries
+
+A problem that is written *on top of* a chain's library, and is not a lesson of that
+chain, names the chain in `problem.toml`:
+
+```toml
+libraries = ["dyad"]
+```
+
+The complete reference library is then importable under its module name (`import dyad
+as dd`) in the solution, the reference, the mutants, and `tests.py`. It is the
+library's reference, never the learner's own file, so the problem does not depend on
+the learner having finished the chain. A call that the library makes from inside its
+own file is not counted against the solution by the `forbidden` guard: a problem can
+forbid `math.fsum` to the solution and still let it call a library function that uses
+it. The scratchpad in the app provides the same module. A lesson may be in one chain
+and import another (`chain = "nabla"`, `libraries = ["dyad"]`); it cannot list its own
+chain.
+
+### The kit for `dyad` lessons: `dyadcheck`
+
+`from learnai.kit import dyadcheck as dc` compares the learner's library with PyTorch.
+Every function takes the library as its first argument: `dd = ctx.solution`.
+
+| function | what it does |
+|---|---|
+| `dc.nest(flat, shape)` | nested lists of `shape` from a flat list |
+| `dc.values(rng, n, dtype)` | `n` random elements (`rng` is a `random.Random`; use `random.Random(ctx.seed)`) |
+| `dc.pair(dd, data, dtype="float32", device=None)` | `dd.tensor(data)` and `torch.tensor(data)` |
+| `dc.random_pair(dd, rng, shape, dtype, device)` | a contiguous random tensor in both |
+| `dc.strided_pair(dd, rng, shape, dtype, device)` | the same as permuted, stepped views with an offset (needs slicing and `permute`) |
+| `dc.raw_pair(dd, flat, shape, strides, offset, dtype, device)` | a tensor laid directly over flat storage: `dd.Tensor(dd.Storage(...), ...)` and `torch.tensor(flat).as_strided(...)`; works from the first lesson |
+| `dc.check(d, t, what, exact=False, rule=None, dd=None)` | shape, dtype, values (floats within the dtype's tolerance) |
+| `dc.check_view(d, t, what, root=(d0, t0), rule=None, dd=None)` | shape, dtype, strides, offset, contiguity, exact values; with `root`, shared storage and `_base` |
+| `dc.check_fresh(d, what)` | `d` owns a storage of exactly its elements |
+| `dc.both(dyad_call, torch_call, what)` | runs both; returns `(d, t)`, or `None` when both raise the same kind of error (`IndexError`, `ValueError`, `TypeError`, `RuntimeError`); fails when only one raises |
+| `dc.check_raises(dyad_call, torch_call, what)` | both must raise the same kind |
+| `dc.opaque_device(dd)` | a device whose buffers refuse indexing, `len`, and iteration: front-end code that touches a buffer fails on it |
+| `dc.counting_device(dd)` | a device that counts every contract call in `.calls`; `.reset()`, `.kernel_calls()` |
+| `dc.check_calls(device, expected, what)` | the kernel calls, and single-element reads and writes, since the last reset |
+| `dc.devices(dd)` | the module `libraries/dyad/testing_devices.py`, built on the learner's `Device` |
+
+`what` is the operation as the learner would write it, and `rule` is the sentence of
+the statement that the result must obey. Both go into the message, with the state in
+the detail:
+
+```python
+@case("permute reorders shape and strides", public=True)
+def permute(ctx):
+    dd = ctx.solution
+    d, t = dc.pair(dd, dc.nest(list(range(24)), (2, 3, 4)), "int64")
+    dc.check_view(
+        d.permute(1, 0, 2), t.permute(1, 0, 2), "permute(1, 0, 2)", root=(d, t),
+        rule="permute reorders strides the same way it reorders shape",
+    )
+```
+
+```
+strides after permute(1, 0, 2): expected (4, 12, 1), got (12, 4, 1); permute reorders strides the same way it reorders shape
+permute(1, 0, 2)
+  dyad   shape (3, 2, 4), strides (12, 4, 1), offset 0, not contiguous
+  torch  shape (3, 2, 4), strides (4, 12, 1), offset 0, not contiguous
+```
+
+`check_view` compares the layout before the values, because a wrong stride or offset
+also gives wrong values and the layout is the mistake to name. A `NotImplementedError`
+from the library is never taken as "both raise": a stub fails the case as an error.
+Pass a device object as `device=` (`dc.opaque_device(dd)`); the library accepts a
+`Device` wherever it accepts a device name, from the first lesson on.
+
+### Rules for chain lessons (from `docs/CURRICULUM.md` section 11.2)
+
+- **One library file per chain** holds the complete reference; references and starters
+  are cut from it and committed.
+- **A piece relies only on the public interface of earlier pieces** and on the data
+  layout fixed by the course, so that a reference piece can replace a learner's piece
+  (`adopt`). The exceptions are listed in `chain.toml`.
+- **PyTorch is the model.** Names, signatures, results, error conditions, and
+  conventions follow PyTorch. Check every behavior a lesson states by running PyTorch.
+  Statements do not describe how NumPy differs.
+- **Pure Python in `dyad`.** No NumPy and no PyTorch in a solution; state it and enforce
+  it with `forbidden_source`.
+- **Devices from the first loop.** Every loop over storage is a kernel of a device. The
+  front end never touches a buffer; test it on `dc.opaque_device`.
+- **Oracles.** Compare with PyTorch on values and on metadata (shape, strides, offset,
+  contiguity, whether storage is shared).
+- **Shapes that expose the mistake.** No two axes of a test tensor have the same size
+  unless the case is about that, and a size of 1 appears on every axis somewhere.
+- **Failure messages name the rule** the result breaks and show the state: pass `what`
+  and `rule` to the `dyadcheck` helpers.
+- **Starters give signatures, the data layout, and docstrings**, with empty bodies and
+  no subgoal comments. That is what the generated starter is; keep comments that plan
+  the implementation out of docstrings.
+- **Each new mechanism gets a full specification and a worked example with numbers** in
+  the statement; within a group of lessons the worked examples fade. One `[!CHECK]` per
+  new idea, aimed at the likely mistake.
+- **Each editorial ends "In the wild"**: the learner's design beside PyTorch's on one
+  point, with the source file and function named.
+- **The last lesson of a group is a milestone** that produces a real result from the
+  learner's own code. Its hints point back to earlier lessons and give no solution.
+- **Randomness is an argument**, as everywhere: a seeded generator the statement names.
+
+### What `learnai validate` checks on a chain lesson
+
+Besides everything in section 1:
+
+- `frameworks` is `["python"]`; `chain` names a chain that lists this problem id; the
+  title equals the manifest's.
+- The manifest matches the library: every name in `pieces`, `given`, and `extends` is a
+  definition of the library, every definition has exactly one owner, and `extends`
+  names functions of earlier lessons.
+- `reference/python.py` and `starter/python.py` are exactly what `learnai chain build`
+  gives.
+- The starter holds only stubs for this lesson's functions (it gives nothing of the
+  lesson away), and the lesson has at least one function to write.
+- The reference is accepted on a full submit, regression included. The starter imports
+  and is rejected by this lesson's own cases.
+- Every overlay mutant applies to the reference and is rejected by this lesson's own
+  cases.
+- A warning lists earlier lessons that have no problem directory, which regression
+  therefore does not cover.
+
+`learnai validate --all` also checks every chain under `libraries/` by itself (the
+manifest against the library, and that every lesson's two files can be cut), whether
+or not its lessons exist yet.

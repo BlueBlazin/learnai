@@ -18,11 +18,13 @@ import threading
 import time
 import traceback
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 from learnai import assets, hardware, protocol
+from learnai import chain as chains
 from learnai.capture import FdCapture
 from learnai.problem import Problem, ProblemError, load_problem
 from learnai.tracebacks import (
@@ -154,6 +156,28 @@ def import_file(name: str, path: Path) -> ModuleType:
     return module
 
 
+#: Prefix of the case id that stands for an earlier lesson of a chain.
+REGRESSION_PREFIX = "regression:"
+
+
+@dataclass
+class EarlierLesson:
+    """One regression row: an earlier lesson of the chain, judged with its own problem."""
+
+    lesson: str
+    title: str
+    problem: Problem
+    cases: list
+
+    @property
+    def id(self) -> str:
+        return REGRESSION_PREFIX + self.lesson
+
+    @property
+    def name(self) -> str:
+        return f"earlier lesson: {self.title or self.lesson}"
+
+
 class Worker:
     def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
@@ -161,6 +185,10 @@ class Worker:
         self.started_at = time.perf_counter()
         self.ended = False
         self.guard: Any = None  # forbidden-call guard, when the problem has a list
+        #: The (forbidden, forbidden_source) lists that ``guard`` enforces.
+        self.guard_lists: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())
+        #: Files of the provided libraries (``libraries`` in problem.toml).
+        self.library_files: list[str] = []
         #: Real case id -> (skip object, message) for cases this machine cannot run.
         self.skips: dict[str, tuple[dict[str, str], str]] = {}
         self.hardware_met = True
@@ -269,6 +297,10 @@ class Worker:
         except frameworks.FrameworkUnavailable as exc:
             raise HarnessFailure(str(exc)) from exc
 
+        root = assets.root_of(problem.path)
+        lesson = self.chain_lesson(problem, root)
+        self.provide_libraries(problem, root)
+
         all_cases = load_cases(problem.tests_path)
         cases = [
             c
@@ -282,9 +314,15 @@ class Worker:
                     f"no case with id {args.case!r} in {args.mode} mode for {problem.id!r}"
                 )
 
-        models = assets.models_dir(assets.root_of(problem.path))
+        models = assets.models_dir(root)
         self.plan_skips(problem, cases, models)
         runnable = [c for c in cases if c.id not in self.skips]
+        # Regression: on a full submit of a chain lesson, the earlier lessons of the
+        # chain are judged too, one row each, after the lesson's own cases.
+        rows: list[EarlierLesson] = []
+        full_submit = args.mode == "submit" and args.case is None and not args.no_regression
+        if lesson is not None and full_submit and runnable:
+            rows = self.earlier_lessons(lesson[0], lesson[1], root, models)
 
         env = {
             "python": platform.python_version(),
@@ -300,10 +338,11 @@ class Worker:
                 "problem": problem.id,
                 "framework": args.framework,
                 "mode": args.mode,
-                "cases": [self.case_info(c) for c in cases],
+                "cases": [self.case_info(c) for c in cases] + [self.row_info(r) for r in rows],
                 "env": env,
                 "requires": problem.requires,
                 "requires_met": self.hardware_met,
+                **({"chain": lesson[0].id} if lesson is not None else {}),
             }
         )
 
@@ -319,7 +358,13 @@ class Worker:
 
             # In place before the solution is imported, so that `from torch import
             # softmax` binds the guard, not the function.
-            self.guard = Guard(problem.forbidden, solution_path, problem.forbidden_source)
+            self.guard = Guard(
+                problem.forbidden,
+                solution_path,
+                problem.forbidden_source,
+                trusted_files=self.library_files,
+            )
+            self.guard_lists = (problem.forbidden, problem.forbidden_source)
             self.guard.install()
             found = self.guard.scan_source()
             if found is not None:
@@ -334,6 +379,10 @@ class Worker:
                         continue
                     self.emit({"event": "case_start", "id": case.id})
                     self.emit(self.case_end(case.id, "fail", 0.0, found.message, detail, "", []))
+                    statuses.append("fail")
+                for row in rows:
+                    self.emit({"event": "case_start", "id": row.id})
+                    self.emit(self.case_end(row.id, "fail", 0.0, found.message, detail, "", []))
                     statuses.append("fail")
                 self.finish(problem, cases, statuses, [])
                 return 0
@@ -354,8 +403,20 @@ class Worker:
                         skip={"kind": "aborted"},
                     )
                 )  # fmt: skip
-            self.end("import_error", statuses, len(cases), [], message=message, detail=detail)
+            for row in rows:
+                statuses.append("skipped")
+                self.emit(
+                    self.case_end(
+                        row.id, "skipped", 0.0, "not run: " + message, None, "", [],
+                        skip={"kind": "aborted"},
+                    )
+                )  # fmt: skip
+            total = len(cases) + len(rows)
+            self.end("import_error", statuses, total, [], message=message, detail=detail)
             return 0
+        if lesson is not None:
+            # The learner's file is the library: importable under the chain's name too.
+            sys.modules[lesson[0].module] = solution
 
         store = ModuleStore(problem, solution, fw, oracle_fw, models_dir=models)
         statuses = []
@@ -369,8 +430,150 @@ class Worker:
             statuses.append(result["status"])
             case_metrics.append(result["metrics"])
             self.emit(result)
+        for row in rows:
+            result = self.run_earlier(row, solution, fw, oracle_fw, models, solution_path)
+            statuses.append(result["status"])
+            self.emit(result)
         self.finish(problem, cases, statuses, protocol.summarize_metrics(case_metrics))
         return 0
+
+    # -- chains: provided libraries and regression -----------------------------------
+
+    def chain_lesson(self, problem: Problem, root: Path) -> tuple[Any, Any] | None:
+        """The chain and lesson of a chain lesson; None for every other problem."""
+        if problem.chain is None:
+            return None
+        try:
+            chain = chains.load_chain(root, problem.chain)
+            return chain, chain.lesson(problem.id)
+        except chains.ChainError as exc:
+            raise HarnessFailure(f"problem.toml: chain = {problem.chain!r}: {exc}") from exc
+
+    def provide_libraries(self, problem: Problem, root: Path) -> None:
+        """Make each chain named in ``libraries`` importable under its module name.
+
+        The complete reference library is imported now, before the tests and the
+        solution are, so `import dyad` in either finds it.
+        """
+        for name in problem.libraries:
+            if name == problem.chain:
+                raise HarnessFailure(
+                    f"problem.toml: `libraries` names {name!r}, the chain this lesson builds"
+                )
+            try:
+                chain = chains.load_chain(root, name)
+                path = chain.library_path.resolve()
+                import_file(chain.module, path)
+            except chains.ChainError as exc:
+                raise HarnessFailure(f"problem.toml: libraries: {exc}") from exc
+            except Exception as exc:  # a broken library is not the learner's doing
+                raise HarnessFailure(
+                    f"the provided library {name!r} failed to import: {exception_line(exc)}"
+                ) from exc
+            self.library_files.append(str(path))
+
+    def earlier_lessons(self, chain: Any, lesson: Any, root: Path, models: Path) -> list:
+        """A row for each earlier lesson of the chain that has a problem directory."""
+        from learnai.judge.registry import load_cases
+
+        directories = chains.lesson_dirs(root, chain)
+        rows = []
+        for earlier in chain.lessons[: lesson.index]:
+            if earlier.id not in directories:
+                self.capture.write_diagnostic(
+                    f"learnai.harness: regression: lesson {earlier.id!r} of chain "
+                    f"{chain.id!r} has no problem directory; not run\n"
+                )
+                continue
+            try:
+                problem = load_problem(directories[earlier.id])
+                cases = load_cases(problem.tests_path)
+            except Exception as exc:  # an earlier lesson that does not load
+                raise HarnessFailure(
+                    f"regression: cannot load lesson {earlier.id!r}: {exception_line(exc)}"
+                ) from exc
+            # A case this machine cannot run (hardware, a missing asset) is left out:
+            # what the current lesson requires decides whether the run can be accepted.
+            states = {spec.name: assets.state_of(spec, models) for spec in problem.assets}
+            runnable = [
+                c
+                for c in cases
+                if c.applies_to(self.args.framework)
+                and hardware.available(c.requires)
+                and all(
+                    name in states and states[name].present
+                    for name in (c.assets if c.assets is not None else tuple(states))
+                )
+            ]
+            rows.append(EarlierLesson(earlier.id, earlier.title or problem.title, problem, runnable))
+        return rows
+
+    def row_info(self, row: EarlierLesson) -> dict[str, Any]:
+        return {"id": row.id, "name": row.name, "public": False, "regression": row.lesson}
+
+    def use_guard(self, problem: Problem, solution_path: Path) -> Any:
+        """Switch the forbidden-call guard to ``problem``'s lists. Returns what the
+        source scan finds when the lists are new, else None."""
+        lists = (problem.forbidden, problem.forbidden_source)
+        if lists == self.guard_lists:
+            return None
+        from learnai.judge.forbidden import Guard
+
+        if self.guard is not None:
+            self.guard.uninstall()
+        self.guard, self.guard_lists = None, lists
+        if not any(lists):
+            return None
+        self.guard = Guard(lists[0], solution_path, lists[1], trusted_files=self.library_files)
+        found = self.guard.scan_source()
+        if found is None:
+            self.guard.install()
+        return found
+
+    def run_earlier(
+        self,
+        row: EarlierLesson,
+        solution: ModuleType,
+        fw: Any,
+        oracle_fw: Any,
+        models: Path,
+        solution_path: Path,
+    ) -> dict[str, Any]:
+        """Judge one earlier lesson against the same solution; one ``case_end`` for all of it.
+
+        The lesson is judged with its own problem: its oracle, entry names, forbidden
+        lists, and time limits. It stops at its first case that does not pass.
+        """
+        from learnai.judge.context import ModuleStore
+
+        self.emit({"event": "case_start", "id": row.id})
+        started = time.perf_counter()
+        info: dict[str, Any] = {"lesson": row.lesson, "total": len(row.cases), "passed": 0}
+        status, message, detail, stdout = "pass", None, None, ""
+        missing = [name for name in row.problem.entry if not hasattr(solution, name)]
+        found = self.use_guard(row.problem, solution_path)
+        if found is not None:
+            status, message, detail = "fail", found.message, self.guard.rule_text()
+            self.guard, self.guard_lists = None, ((), ())
+        elif missing:
+            names = ", ".join(f"`{name}`" for name in missing)
+            status = "fail"
+            message = f"the solution no longer defines {names}, which this lesson needs"
+        else:
+            store = ModuleStore(row.problem, solution, fw, oracle_fw, models_dir=models)
+            for case in row.cases:
+                result = self.run_case(row.problem, case, store, solution_path, report_as=row.id)
+                if result["status"] == "pass":
+                    info["passed"] += 1
+                    continue
+                status, detail, stdout = result["status"], result["detail"], result["stdout"]
+                message = f"{case.name}: {result['message']}"
+                info["failed_case"] = {"id": case.id, "name": case.name}
+                break
+        duration_ms = (time.perf_counter() - started) * 1000
+        event = self.case_end(row.id, status, duration_ms, message, detail, stdout, [])
+        event["regression"] = info
+        return event
 
     # -- cases this machine cannot run ---------------------------------------------
 
@@ -471,7 +674,8 @@ class Worker:
                     "machine does not have, so the run does not count as accepted"
                 )
             extra["missing_hardware"] = problem.requires
-        self.end(verdict, statuses, len(cases), metrics, **extra)
+        # One status per listed case: the lesson's own and the regression rows.
+        self.end(verdict, statuses, len(statuses), metrics, **extra)
 
     def import_solution(
         self, problem: Problem, path: Path
@@ -552,7 +756,16 @@ class Worker:
             event["skip"] = skip  # why a skipped case did not run (protocol.SKIP_KINDS)
         return event
 
-    def run_case(self, problem: Problem, case: Any, store: Any, solution_path: Path) -> dict:
+    def run_case(
+        self,
+        problem: Problem,
+        case: Any,
+        store: Any,
+        solution_path: Path,
+        report_as: str | None = None,
+    ) -> dict:
+        """Run one case. ``report_as``: the id of the regression row the case is part
+        of; the supervisor is told that id, and no ``case_start`` is written."""
         from learnai.judge.context import Context
         from learnai.judge.errors import CheckFailure
 
@@ -564,9 +777,10 @@ class Worker:
             self.guard.install()  # picks up frameworks the solution imported since
             self.guard.take()
 
-        self.emit({"event": "case_start", "id": case.id})
+        if report_as is None:
+            self.emit({"event": "case_start", "id": case.id})
         self.capture.begin()
-        self.activity(phase="case", id=case.id, limit_s=limit)
+        self.activity(phase="case", id=report_as or case.id, limit_s=limit)
         started = time.perf_counter()
         try:
             try:
@@ -621,6 +835,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--framework", required=True)
     parser.add_argument("--mode", required=True, choices=["run", "submit"])
     parser.add_argument("--case", default=None)
+    parser.add_argument("--no-regression", action="store_true")
     parser.add_argument("--capture-file", required=True)
     args = parser.parse_args(argv)
 

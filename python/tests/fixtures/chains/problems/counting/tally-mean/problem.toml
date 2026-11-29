@@ -1,0 +1,15 @@
+id = "tally-mean"
+title = "Mean"
+track = "counting"
+order = 30
+difficulty = "easy"
+level = 1
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["fixture"]
+prerequisites = []
+requires = "cpu"
+entry = ["Tally", "tally", "mean"]
+time_limit_s = 2
+chain = "tally"
+forbidden_source = ["statistics"]

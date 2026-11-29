@@ -1657,15 +1657,16 @@ computing (80 to 140), devices (150), milestone (160).
 number), the memory half of the `python` device (allocate, upload, download, read one,
 write one, over `array.array`), `Tensor(storage, shape, strides, offset)`, and
 `dd.tensor(nested)` (shape from the nesting, row-major order, dtype inferred, contiguous
-strides). Then `shape`, `stride()`, `storage_offset()`, `numel()`, reading `t[i, j, k]`
-with integers (negative indices wrap, out of range raises), `item()`, and `tolist()`.
-Goal: the address formula `offset + sum(i_k * strides[k])`. Cases build tensors directly
-with unusual strides and offsets, so the formula is the only thing that reads right.
+strides). Then `shape`, `stride()`, `storage_offset()`, `numel()`, `item()`, and
+`tolist()`. Goal: the address formula `offset + sum(i_k * strides[k])`. Cases build
+tensors directly with unusual strides and offsets, so the formula is the only thing that
+reads right. Reading `t[i, j, k]` belongs to the next lesson, so that this lesson's
+reference does not hold that lesson's answer.
 Mutants: strides ignored (reads row-major from the offset); offset ignored; strides in
 bytes; `tolist` that assumes contiguity; ragged nesting accepted.
 
-**`dyad-index-views`**: `__getitem__` with integers, slices with positive steps, `None`,
-and `...`, returning a view: a new offset, shape, and strides over the same storage, with
+**`dyad-index-views`**: `__getitem__` with integers (negative indices wrap, out of range
+raises), slices with positive steps, `None`, and `...`, returning a view: a new offset, shape, and strides over the same storage, with
 `_base` set to the tensor that owns the storage's first view (PyTorch keeps the root, not
 the parent). Writing one element through a view changes the base. Goal: basic indexing is
 arithmetic on three small tuples. Property: for random index chains the view equals
@@ -1784,9 +1785,8 @@ opaque device.
   are laid out contiguously. PyTorch keeps a permuted operand's axis order in the result
   (`m.T.clone().stride() == (1, 3)`). Editorials say so; tests of those results compare
   values, shape, and dtype, not strides.
-- `dyad-storage-and-strides` also holds the dtype constants and inference (given), and
-  owns `__getitem__` with integers; `dyad-index-views` extends it. Factories take
-  `device=` from the start through a given `_find_device`.
+- `dyad-storage-and-strides` also holds the dtype constants and inference (given).
+  Factories take `device=` from the start through a given `_find_device`.
 - `dyad-inplace`: `fill_`, `zero_`, and `x[i] = scalar` on an expanded tensor are allowed;
   `add_`, `copy_`, and the scatters refuse. Partial overlap between an input and the
   output is refused only when both are dense; stepped views pass. Overlapping `unfold`

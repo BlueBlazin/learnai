@@ -1,5 +1,8 @@
 # The lesson manifest of chain `dyad`: which lesson owns each definition of dyad.py.
 #
+#   id      the chain's id: the name of this directory, and `chain` in a lesson's problem.toml.
+#   module  the name the library is imported under; the library file is <module>.py.
+#
 # Names are written as they are defined: `zeros` is a module-level function or
 # constant, `Tensor.permute` is a method or property. A bare class name (`Tensor`,
 # `PythonDevice`, `Storage`, `Device`, `DType`) owns the class statement and every
@@ -25,9 +28,12 @@
 #
 #   _contiguous_strides         dyad-storage-and-strides, used by dyad-view-reshape
 #   _scalar_dtype               dyad-storage-and-strides, used by dyad-contiguity, dyad-dtypes
-#   Tensor._make_view           dyad-storage-and-strides, used by every lesson that makes views
+#   Tensor._make_view           dyad-index-views, used by every lesson that makes views
 #   strided_positions           dyad-contiguity, used by the kernels of every later lesson
 #   _check_no_internal_overlap  dyad-inplace, used by dyad-index-tensors
+
+id = "dyad"
+module = "dyad"
 
 [[lesson]]
 id = "dyad-storage-and-strides"
@@ -39,7 +45,7 @@ pieces = [
     "_scalar_dtype", "Tensor", "Tensor.__init__", "Tensor.dtype", "Tensor.ndim",
     "Tensor._version", "Tensor.dim", "Tensor.size", "Tensor.stride", "Tensor.storage_offset",
     "Tensor.numel", "Tensor.__len__", "Tensor.item", "Tensor.__bool__", "Tensor.tolist",
-    "Tensor._make_view", "Tensor.__getitem__", "_flatten_nested", "tensor",
+    "_flatten_nested", "tensor",
 ]
 extends = []
 given = [
@@ -53,11 +59,9 @@ id = "dyad-index-views"
 order = 20
 title = "Indexing Makes Views"
 pieces = [
-    "Tensor.__index__", "Tensor.__setitem__",
+    "Tensor._make_view", "Tensor.__getitem__", "Tensor.__index__", "Tensor.__setitem__",
 ]
-extends = [
-    "Tensor.__getitem__", "Tensor._make_view",
-]
+extends = []
 given = []
 
 [[lesson]]

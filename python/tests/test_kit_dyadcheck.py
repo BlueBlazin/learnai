@@ -1,0 +1,219 @@
+"""learnai.kit.dyadcheck: a tensor library compared with PyTorch, with messages that
+name the rule. The library under test is libraries/dyad/dyad.py, and copies of it with
+one planted bug each."""
+
+from __future__ import annotations
+
+import random
+import types
+
+import pytest
+import torch
+from conftest import REPO_ROOT
+
+from learnai.judge.errors import CheckFailure
+from learnai.kit import dyadcheck as dc
+
+SOURCE = (REPO_ROOT / "libraries" / "dyad" / "dyad.py").read_text(encoding="utf-8")
+
+
+def library(old: str | None = None, new: str = "") -> types.ModuleType:
+    """The reference library, or a copy with ``old`` replaced by ``new``."""
+    source = SOURCE
+    if old is not None:
+        assert source.count(old) == 1, old
+        source = source.replace(old, new)
+    module = types.ModuleType("dyad_under_test")
+    exec(compile(source, "dyad_under_test.py", "exec"), module.__dict__)  # noqa: S102
+    return module
+
+
+@pytest.fixture(scope="module")
+def dd() -> types.ModuleType:
+    return library()
+
+
+def failure(call) -> CheckFailure:
+    with pytest.raises(CheckFailure) as caught:
+        call()
+    return caught.value
+
+
+def test_pair_builds_the_same_tensor_twice(dd):
+    d, t = dc.pair(dd, dc.nest(list(range(6)), (2, 3)), "int64")
+    assert d.tolist() == t.tolist() == [[0, 1, 2], [3, 4, 5]]
+    assert d.dtype is dd.int64 and t.dtype == torch.int64
+    dc.check(d, t, "tensor(...)", dd=dd)
+    dc.check_view(d, t, "tensor(...)")
+    dc.check_fresh(d, "tensor(...)")
+
+
+def test_random_and_strided_pairs_match_torch(dd):
+    rng = random.Random(3)
+    for dtype in dc.DTYPES:
+        d, t = dc.random_pair(dd, rng, (2, 1, 3), dtype)
+        dc.check_view(d, t, f"a random {dtype} tensor")
+        d, t = dc.strided_pair(dd, rng, (2, 1, 3), dtype)
+        dc.check_view(d, t, f"a strided {dtype} tensor")
+        assert d.storage_offset() > 0 and not d.is_contiguous()
+    d, t = dc.strided_pair(dd, rng, ())
+    assert d.shape == ()
+
+
+def test_raw_pair_lays_a_tensor_over_flat_storage(dd):
+    d, t = dc.raw_pair(dd, list(range(12)), (2, 2), (4, -0 + 3), offset=1, dtype="int64")
+    assert d.tolist() == t.tolist() == [[1, 4], [5, 8]]
+    dc.check_view(d, t, "Tensor(storage, (2, 2), (4, 3), 1)")
+
+
+def test_a_strides_failure_names_the_rule_and_shows_the_state():
+    # permute that reorders the shape and leaves the strides alone.
+    broken = library(
+        "return self._make_view(\n            [self.shape[d] for d in dims], [self._strides[d] for d in dims], self._offset",
+        "return self._make_view(\n            [self.shape[d] for d in dims], self._strides, self._offset",
+    )
+    d, t = dc.pair(broken, dc.nest([0.0] * 24, (2, 3, 4)))
+    error = failure(
+        lambda: dc.check_view(
+            d.permute(1, 0, 2), t.permute(1, 0, 2), "permute(1, 0, 2)", root=(d, t),
+            rule="permute reorders strides the same way it reorders shape",
+        )
+    )  # fmt: skip
+    assert error.message == (
+        "strides after permute(1, 0, 2): expected (4, 12, 1), got (12, 4, 1); "
+        "permute reorders strides the same way it reorders shape"
+    )
+    assert "dyad   shape (3, 2, 4), strides (12, 4, 1), offset 0" in error.detail
+    assert "torch  shape (3, 2, 4), strides (4, 12, 1), offset 0, not contiguous" in error.detail
+
+
+def test_shape_dtype_and_value_failures(dd):
+    d, t = dc.pair(dd, [[1.0, 2.0], [3.0, 4.0]])
+    error = failure(lambda: dc.check(d, t.reshape(4), "reshape(4)"))
+    assert error.message.startswith("shape after reshape(4): expected (4,), got (2, 2); ")
+    error = failure(lambda: dc.check(d, t.double(), "double()"))
+    assert error.message.startswith("dtype after double(): expected float64, got float32; ")
+    error = failure(lambda: dc.check(d, t + torch.tensor([[0.0, 0.0], [0.5, 0.0]]), "x + 0"))
+    assert error.message.startswith("values at index (1, 0) after x + 0: expected 3.5, got 3.0; ")
+    assert "expected\n  [[1.0, 2.0], [3.5, 4.0]]\ngot\n  [[1.0, 2.0], [3.0, 4.0]]" in error.detail
+    error = failure(lambda: dc.check([[1.0]], t, "tolist()", dd=dd))
+    assert error.message.startswith(
+        "type of the result after tolist(): expected a Tensor, got list"
+    )
+    # A bool where torch has an int is a different value, as in the library's own tests.
+    b, _ = dc.pair(dd, [True, False], "bool")
+    assert "dtype after" in failure(lambda: dc.check(b, torch.tensor([1, 0]), "x")).message
+
+
+def test_float_values_are_compared_within_the_dtypes_tolerance(dd):
+    d, t = dc.pair(dd, [1.0, 2.0], "float32")
+    dc.check(d, t * (1 + 1e-7), "x")
+    assert (
+        "values at index (0,)"
+        in failure(lambda: dc.check(d, t * (1 + 1e-7), "x", exact=True)).message
+    )
+    assert "values at index (0,)" in failure(lambda: dc.check(d, t * (1 + 1e-4), "x")).message
+    nan = float("nan")
+    d, t = dc.pair(dd, [nan, float("inf")])
+    dc.check(d, t, "x")
+
+
+def test_offset_storage_and_base_failures(dd):
+    d, t = dc.pair(dd, dc.nest(list(range(12)), (3, 4)), "int64")
+    dc.check_view(d[1:], t[1:], "x[1:]", root=(d, t))
+    wrong = dd.Tensor(d._storage, (2, 4), (4, 1), 0)
+    error = failure(lambda: dc.check_view(wrong, t[:2].clone()[0:2], "x[:2]", root=(d, t)))
+    assert error.message.startswith(
+        "shared storage after x[:2]: expected a new storage, got a view"
+    )
+    copy = d[1:].clone()
+    error = failure(lambda: dc.check_view(copy, t[1:], "x[1:]", root=(d, t)))
+    assert error.message.startswith("offset after x[1:]: expected 4, got 0; ")
+    view = dd.Tensor(d._storage, (2, 4), (4, 1), 4)  # shares storage, `_base` not set
+    error = failure(lambda: dc.check_view(view, t[1:], "x[1:]", root=(d, t)))
+    assert error.message.startswith(
+        "`_base` after x[1:]: expected the tensor that owns the storage, got None"
+    )
+    error = failure(lambda: dc.check_view(d.contiguous(), t.t().contiguous().t(), "y", root=(d, t)))
+    assert error.message.startswith("strides after y: expected (1, 3), got (4, 1); ")
+    # A layout that reads outside the storage is a failure of the check, not a crash.
+    outside = dd.Tensor(d._storage, (3, 4), (4, 1), 4)
+    error = failure(lambda: dc.check(outside, t, "x"))
+    assert error.message.startswith("values after x: reading them raised IndexError")
+    error = failure(lambda: dc.check_fresh(d[1:], "clone()"))
+    assert (
+        "expected a new tensor that owns its storage" in error.message
+        and "`_base` set" in error.message
+    )
+
+
+def test_both_returns_results_or_none_when_both_raise(dd):
+    d, t = dc.pair(dd, [[1.0, 2.0]])
+    got = dc.both(lambda: d.permute(1, 0), lambda: t.permute(1, 0), "permute(1, 0)")
+    assert got is not None and got[0].shape == (2, 1)
+    assert dc.both(lambda: d.permute(0, 0), lambda: t.permute(0, 0), "permute(0, 0)") is None
+    dc.check_raises(lambda: d.permute(0, 0), lambda: t.permute(0, 0), "permute(0, 0)")
+    with pytest.raises(AssertionError, match="PyTorch does not raise here"):
+        dc.check_raises(lambda: d.permute(1, 0), lambda: t.permute(1, 0), "permute(1, 0)")
+
+
+def test_both_fails_when_only_one_raises_or_the_kinds_differ(dd):
+    d, t = dc.pair(dd, [[1.0, 2.0]])
+    error = failure(lambda: dc.both(lambda: d, lambda: t.permute(0, 0), "permute(0, 0)"))
+    assert error.message.startswith("permute(0, 0): expected RuntimeError, got a result; ")
+    assert "PyTorch raises RuntimeError" in error.detail
+
+    def raises(kind):
+        raise kind("no")
+
+    error = failure(lambda: dc.both(lambda: raises(IndexError), lambda: t.permute(0, 0), "p"))
+    assert error.message.startswith("p: expected RuntimeError, got IndexError; ")
+    error = failure(lambda: dc.both(lambda: raises(ValueError), lambda: t, "p"))
+    assert error.message.startswith("p: expected a result, got ValueError; ")
+    # A stub is never the right error, although NotImplementedError is a RuntimeError.
+    with pytest.raises(NotImplementedError):
+        dc.both(lambda: raises(NotImplementedError), lambda: t.permute(0, 0), "p")
+
+
+def test_the_testing_devices_are_built_on_the_library_under_test(dd):
+    module = dc.devices(dd)
+    assert dc.devices(dd) is module
+    assert issubclass(module.OpaqueDevice, dd.Device)
+    other = library()
+    assert dc.devices(other) is not module
+    assert issubclass(dc.devices(other).OpaqueDevice, other.Device)
+    assert not issubclass(dc.devices(other).OpaqueDevice, dd.Device)
+    assert "read" in module.MEMORY and "matmul" in module.KERNELS
+
+
+def test_the_opaque_device_refuses_a_front_end_that_touches_a_buffer(dd):
+    opaque = dc.opaque_device(dd)
+    d, t = dc.pair(dd, [[1.0, 2.0], [3.0, 4.0]], device=opaque)
+    dc.check_view(d.permute(1, 0), t.permute(1, 0), "permute(1, 0)", root=(d, t))
+    dc.check(d + d, t + t, "x + x")
+    with pytest.raises(TypeError, match="Only a device may look inside a buffer"):
+        d._storage.buffer[0]
+    # A library whose item() indexes the buffer itself works on python and fails here.
+    broken = library(
+        "return self._storage.device.read(self._storage.buffer, self._offset)",
+        "return self._storage.buffer[self._offset]",
+    )
+    assert broken.tensor(2.0).item() == 2.0
+    with pytest.raises(TypeError, match="Only a device may look inside a buffer"):
+        broken.tensor(2.0, device=dc.opaque_device(broken)).item()
+
+
+def test_the_counting_device_counts_kernel_calls(dd):
+    counting = dc.counting_device(dd)
+    d, _ = dc.pair(dd, [[1.0, 2.0], [3.0, 4.0]], device=counting)
+    counting.reset()
+    d.permute(1, 0)
+    dc.check_calls(counting, {}, "permute(1, 0)")
+    d + d
+    dc.check_calls(counting, {"binary": 1}, "x + x")
+    counting.reset()
+    d.tolist()
+    error = failure(lambda: dc.check_calls(counting, {}, "tolist()", rule="one download"))
+    assert (
+        error.message == "device calls during tolist(): expected {}, got {'read': 4}; one download"
+    )

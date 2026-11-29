@@ -1,0 +1,15 @@
+id = "uses-tally"
+title = "Spread"
+track = "counting"
+order = 40
+difficulty = "easy"
+level = 1
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["fixture"]
+prerequisites = []
+requires = "cpu"
+entry = ["spread"]
+time_limit_s = 2
+libraries = ["tally"]
+forbidden = ["math.fsum"]

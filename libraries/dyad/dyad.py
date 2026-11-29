@@ -619,19 +619,13 @@ class Tensor:
 
         return walk(0, self._offset)
 
+    # ---- dyad-index-views ----
+
     def _make_view(self, shape, strides, offset):
         """A tensor over the same storage. Its ``_base`` is the root of ``self``."""
         view = Tensor(self._storage, shape, strides, offset)
-        view._base = self if self._base is None else self._base  # dyad-index-views
+        view._base = self if self._base is None else self._base
         return view
-
-    # ---- dyad-index-views ----
-
-    def __index__(self):
-        """A 0-d int64 tensor can stand in for a Python int, for example as an index."""
-        if self.ndim != 0 or self.dtype is not int64:
-            raise TypeError("only a 0-d int64 tensor can be used as an integer")
-        return self.item()
 
     def __getitem__(self, index):
         """Basic indexing with integers, slices, ``None``, and ``...``. Returns a view."""
@@ -682,6 +676,12 @@ class Tensor:
         shape.extend(self.shape[d:])
         strides.extend(self._strides[d:])
         return self._make_view(shape, strides, offset)
+
+    def __index__(self):
+        """A 0-d int64 tensor can stand in for a Python int, for example as an index."""
+        if self.ndim != 0 or self.dtype is not int64:
+            raise TypeError("only a 0-d int64 tensor can be used as an integer")
+        return self.item()
 
     def __setitem__(self, index, value):
         """Write through the view that ``index`` selects."""

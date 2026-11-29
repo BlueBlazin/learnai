@@ -5,14 +5,19 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 from learnai import __version__, assets, protocol, render, runner, scaffold
+from learnai import chain as chains
 from learnai import validate as gate
 from learnai.problem import Problem, ProblemError, discover, find_problem, find_root, problem_dirs
 
 
-def _solution_for(args: argparse.Namespace, root: Path, problem: Problem, framework: str) -> Path:
+def _solution_for(
+    args: argparse.Namespace, root: Path, problem: Problem, framework: str, scratch: Path
+) -> Path:
+    """The file to judge. ``scratch`` is a directory that lives as long as the run."""
     if args.solution:
         return Path(args.solution)
     if args.reference:
@@ -24,6 +29,12 @@ def _solution_for(args: argparse.Namespace, root: Path, problem: Problem, framew
         if not path.is_file():
             names = ", ".join(p.stem for p in problem.mutant_paths()) or "none"
             raise ProblemError(f"no mutant {args.mutant!r} (available: {names})")
+        if problem.chain is not None:
+            # A mutant of a chain lesson holds only what it changes.
+            try:
+                return chains.mutant_solution(problem, path, scratch)
+            except chains.ChainError as exc:
+                raise ProblemError(str(exc)) from exc
         return path
     workspace = root / "workspace" / problem.id / f"{framework}.py"
     if workspace.is_file():
@@ -37,6 +48,11 @@ def _solution_for(args: argparse.Namespace, root: Path, problem: Problem, framew
 
 
 def cmd_run(args: argparse.Namespace, mode: str) -> int:
+    with tempfile.TemporaryDirectory(prefix="learnai-mutant-") as scratch:
+        return _run(args, mode, Path(scratch))
+
+
+def _run(args: argparse.Namespace, mode: str, scratch: Path) -> int:
     root = find_root()
     try:
         problem = find_problem(root, args.problem)
@@ -47,14 +63,21 @@ def cmd_run(args: argparse.Namespace, mode: str) -> int:
             )
         if args.mutant and framework != problem.oracle_framework:
             raise ProblemError(f"mutants are written in {problem.oracle_framework}")
-        solution = _solution_for(args, root, problem, framework)
+        solution = _solution_for(args, root, problem, framework, scratch)
         if not solution.is_file():
             raise ProblemError(f"solution file not found: {solution}")
     except ProblemError as exc:
         print(f"learnai: {exc}", file=sys.stderr)
         return 2
 
-    command = runner.harness_command(problem.path, solution, framework, mode, args.case)
+    command = runner.harness_command(
+        problem.path,
+        solution,
+        framework,
+        mode,
+        args.case,
+        regression=not getattr(args, "no_regression", False),
+    )
     if args.events:
 
         def show(event: dict) -> None:
@@ -107,18 +130,21 @@ def cmd_validate(args: argparse.Namespace) -> int:
     except ProblemError as exc:
         print(f"learnai: {exc}", file=sys.stderr)
         return 2
-    if not directories:
+    if not directories and not (args.all and chains.chain_ids(root)):
         print(f"learnai validate: no problems under {root / 'problems'}", file=sys.stderr)
         return 2
 
     reports = gate.validate(root, directories, jobs=args.jobs, require_assets=args.require_assets)
+    # With --all, every chain under libraries/ is checked too. Chains are listed first
+    # and are not counted as problems.
+    chain_reports = gate.validate_chains(root) if args.all else []
     paint = render.Renderer().paint
     tags = {
         "ok": paint("ok  ", "pass"),
         "fail": paint("FAIL", "fail"),
         "skipped": paint("SKIP", "incomplete"),
     }
-    for report in reports:
+    for report in [*chain_reports, *reports]:
         print(f"{tags[report.status]} {report.path.parent.name}/{report.problem_id}")
         if args.verbose or not report.ok:
             for check in report.checks:
@@ -144,8 +170,11 @@ def cmd_validate(args: argparse.Namespace) -> int:
             f"; {partial} passed with cases that could NOT be validated on this machine "
             "(see the warnings above)"
         )
+    broken = sum(1 for report in chain_reports if not report.ok)
+    if broken:
+        summary += f"; {broken} of {len(chain_reports)} chains under libraries/ failed"
     print(summary)
-    return 1 if failed else 0
+    return 1 if failed or broken else 0
 
 
 def _problem_dir(root: Path, name: str) -> Path:
@@ -170,6 +199,7 @@ def cmd_new(args: argparse.Namespace) -> int:
             frameworks=[f.strip() for f in args.frameworks.split(",") if f.strip()],
             difficulty=args.difficulty,
             level=args.level,
+            chain=args.chain,
         )
     except scaffold.ScaffoldError as exc:
         print(f"learnai new: {exc}", file=sys.stderr)
@@ -272,6 +302,137 @@ def _assets_fetch(root: Path, args: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
+# -- chains ----------------------------------------------------------------------------
+
+
+def _read_arg(path: str) -> str:
+    """The text of a file argument; ``-`` is standard input."""
+    if path == "-":
+        return sys.stdin.read()
+    return Path(path).read_text(encoding="utf-8")
+
+
+def cmd_chain(args: argparse.Namespace) -> int:
+    """``learnai chain``: exit 0 on success, 1 when the work could not be done (a file
+    that does not parse, a manifest error, files out of date under ``--check``), 2 for
+    a usage error (an unknown chain or lesson, an unreadable file). With ``--json``,
+    stdout is one JSON document in every case."""
+    root = find_root()
+    action = args.action
+
+    def fail(code: int, message: str) -> int:
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": False, "command": action, "error": message}))
+        print(f"learnai chain: {message}", file=sys.stderr)
+        return code
+
+    if action is None:
+        return fail(2, "give one of: show, build, seed, adopt, blank")
+    if action == "show":
+        try:
+            document = chains.describe(root, chains.load_chain(root, args.chain))
+        except chains.ChainError as exc:
+            return fail(2, str(exc))
+        if args.json:
+            print(json.dumps(document, indent=2))
+        else:
+            print(f"chain {document['chain']}: import name {document['module']}, "
+                  f"{document['library']}")  # fmt: skip
+            for lesson in document["lessons"]:
+                where = lesson["problem_dir"] or "no problem directory"
+                print(f"  {lesson['order']:>4}  {lesson['id']}  ({where})")
+            for error in document["errors"]:
+                print(f"  error: {error}")
+        return 0 if document["ok"] else 1
+    if action == "build":
+        return _chain_build(root, args, fail)
+
+    try:
+        chain, lesson = chains.find_lesson(root, args.lesson)
+        base = _read_arg(args.base) if action == "seed" and args.base else None
+        text = _read_arg(args.file) if action != "seed" else ""
+    except chains.ChainError as exc:
+        return fail(2, str(exc))
+    except (OSError, UnicodeDecodeError) as exc:
+        return fail(2, f"cannot read the file: {exc}")
+    try:
+        plan = chains.Plan(chain)
+        if action == "seed":
+            result = chains.seed(plan, lesson, base)
+        elif action == "adopt":
+            result = chains.adopt(plan, lesson, text)
+        else:
+            result = chains.blank(plan, lesson, text)
+    except chains.ChainError as exc:
+        return fail(1, str(exc))
+    if args.json:
+        print(json.dumps(result.as_json()))
+    else:
+        sys.stdout.write(result.text)
+        for note in result.notes:
+            print(f"note: {note}", file=sys.stderr)
+    return 0
+
+
+def _chain_build(root: Path, args: argparse.Namespace, fail) -> int:
+    names = args.chains or chains.chain_ids(root)
+    if not names:
+        return fail(2, f"no chain under {chains.libraries_dir(root)}")
+    out = Path(args.out).resolve() if args.out else None
+    documents = []
+    for name in names:
+        document: dict = {"chain": name, "ok": True, "files": [], "without_directory": []}
+        documents.append(document)
+        try:
+            chain = chains.load_chain(root, name)
+        except chains.ChainError as exc:
+            if args.chains:
+                return fail(2, str(exc))
+            document.update(ok=False, errors=[str(exc)])
+            continue
+        try:
+            files, absent = chains.build(root, chain, check=args.check, out=out)
+        except chains.ChainError as exc:
+            document.update(ok=False, errors=[str(exc)])
+            continue
+        document["errors"] = []
+        document["without_directory"] = absent
+        for built in files:
+            document["files"].append(
+                {
+                    "lesson": built.path.parent.parent.name,
+                    "kind": built.path.parent.name,
+                    "path": str(built.path),
+                    "status": built.status,
+                }
+            )
+            if built.status in ("stale", "missing"):
+                document["ok"] = False
+    ok = all(document["ok"] for document in documents)
+    if args.json:
+        print(json.dumps({"ok": ok, "command": "build", "check": args.check, "chains": documents}))
+    else:
+        for document in documents:
+            for error in document.get("errors", []):
+                print(f"{document['chain']}: error: {error}")
+            for item in document["files"]:
+                if item["status"] != "unchanged" or args.verbose:
+                    print(f"{item['status']:<9} {item['path']}")
+            changed = sum(1 for item in document["files"] if item["status"] != "unchanged")
+            verb = "out of date" if args.check else "written"
+            print(
+                f"{document['chain']}: {len(document['files'])} files, {changed} {verb}"
+                + (
+                    f"; no problem directory yet for: {', '.join(document['without_directory'])}"
+                    if document["without_directory"]
+                    else ""
+                )
+            )
+        if args.check and not ok:
+            print("run `learnai chain build` and commit the result", file=sys.stderr)
+    return 0 if ok else 1
+
+
 #: Distributions `learnai doctor` reports, by group. Versions are read from the installed
 #: metadata, so nothing is imported to find them.
 DOCTOR_FRAMEWORKS = ("torch", "jax", "mlx")
@@ -370,6 +531,12 @@ def build_parser() -> argparse.ArgumentParser:
         which.add_argument("--mutant", metavar="NAME", help="judge mutants/NAME.py")
         cmd.add_argument("--case", help="run only this case id")
         cmd.add_argument("--events", action="store_true", help="print raw protocol events")
+        if name == "submit":
+            cmd.add_argument(
+                "--no-regression",
+                action="store_true",
+                help="chain lessons: do not also judge the earlier lessons of the chain",
+            )
 
     cmd = sub.add_parser("validate", help="the quality gate for problems")
     cmd.add_argument("problems", nargs="*", metavar="id", help="problem ids")
@@ -407,6 +574,41 @@ def build_parser() -> argparse.ArgumentParser:
     cmd.add_argument(
         "--level", type=int, default=1, choices=[1, 2, 3], help="level within the difficulty"
     )
+    cmd.add_argument(
+        "--chain", default=None, help="scaffold a lesson of this chain (libraries/<chain>)"
+    )
+
+    cmd = sub.add_parser("chain", help="lessons cut from one library file (libraries/<chain>)")
+    actions = cmd.add_subparsers(dest="action", metavar="<action>")
+    action = actions.add_parser("show", help="a chain's lessons and where they are")
+    action.add_argument("chain")
+    action.add_argument("--json", action="store_true", help="print one JSON document")
+    action = actions.add_parser(
+        "build", help="write each lesson's reference/python.py and starter/python.py"
+    )
+    action.add_argument("chains", nargs="*", metavar="chain", help="default: every chain")
+    action.add_argument(
+        "--check", action="store_true", help="write nothing; fail when a file would change"
+    )
+    action.add_argument(
+        "--out", metavar="DIR", help="write every lesson to DIR/<lesson>/ instead of problems/"
+    )
+    action.add_argument("-v", "--verbose", action="store_true", help="also list unchanged files")
+    action.add_argument("--json", action="store_true", help="print one JSON document")
+    action = actions.add_parser("seed", help="the file a learner starts a lesson from")
+    action.add_argument("lesson", help="lesson (problem) id")
+    action.add_argument(
+        "--base", metavar="FILE", help="the learner's file of the previous lesson (- for stdin)"
+    )
+    action.add_argument("--json", action="store_true", help="print one JSON document")
+    for name, text in (
+        ("adopt", "replace the lesson's pieces in a file with the reference's"),
+        ("blank", "reduce the lesson's pieces in a file to stubs"),
+    ):
+        action = actions.add_parser(name, help=text)
+        action.add_argument("lesson", help="lesson (problem) id")
+        action.add_argument("file", help="the learner's file (- for stdin)")
+        action.add_argument("--json", action="store_true", help="print one JSON document")
     return parser
 
 
@@ -433,6 +635,8 @@ def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         return cmd_doctor(args)
     if args.command == "new":
         return cmd_new(args)
+    if args.command == "chain":
+        return cmd_chain(args)
     parser.print_help()
     return 0
 

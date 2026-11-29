@@ -19,6 +19,8 @@ def harness_command(
     framework: str,
     mode: str,
     case: str | None = None,
+    *,
+    regression: bool = True,
 ) -> list[str]:
     """The harness command for the interpreter that is already running (no uv needed)."""
     command = [
@@ -30,6 +32,8 @@ def harness_command(
     ]  # fmt: skip
     if case is not None:
         command += ["--case", case]
+    if not regression:
+        command.append("--no-regression")
     return command
 
 

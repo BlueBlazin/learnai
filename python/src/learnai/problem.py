@@ -48,6 +48,10 @@ class Problem:
     assets: tuple[AssetSpec, ...] = ()
     #: What is wrong with the ``assets`` declaration, for ``learnai validate``.
     asset_errors: tuple[str, ...] = ()
+    #: Optional. The chain this problem is a lesson of (see learnai/chain.py).
+    chain: str | None = None
+    #: Optional. Chains whose complete library the solution may import.
+    libraries: tuple[str, ...] = ()
 
     @property
     def oracle_framework(self) -> str:
@@ -132,6 +136,8 @@ def load_problem(path: str | os.PathLike[str]) -> Problem:
         forbidden_source=_strings(raw.get("forbidden_source")),
         assets=tuple(assets),
         asset_errors=tuple(asset_errors),
+        chain=raw["chain"] if isinstance(raw.get("chain"), str) and raw["chain"] else None,
+        libraries=_strings(raw.get("libraries")),
     )
 
 

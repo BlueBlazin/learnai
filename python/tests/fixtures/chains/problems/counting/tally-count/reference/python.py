@@ -1,0 +1,29 @@
+"""tally: a tiny library of counted numbers, the fixture chain of the judge's tests."""
+
+# ---- tally-count (given) ----
+
+LIMIT = 1000
+
+
+class Tally:
+    """A list of numbers."""
+
+    # ---- tally-count ----
+
+    def __init__(self, values=()):
+        """Keep a copy of ``values``."""
+        self.values = list(values)
+
+    def count(self):
+        """How many values there are."""
+        return len(self.values)
+
+
+# ---- tally-count ----
+
+
+def tally(*values):
+    """A ``Tally`` of the arguments, or of one list."""
+    if len(values) == 1 and isinstance(values[0], (list, tuple)):  # tally-total
+        values = values[0]
+    return Tally(values)

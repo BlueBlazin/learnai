@@ -25,6 +25,9 @@ What a name can be:
 
 Because the stack is inspected, a forbidden function reached *through* another library
 function still counts (``torch.nn.Softmax()(x)`` calls ``torch.nn.functional.softmax``).
+The one exception is a provided library (``libraries`` in problem.toml, a chain's
+complete reference): a call made from inside its file is the library's, not the
+solution's, whoever called the library.
 
 A kit operation (``learnai.kit.ops.eb_accept``) is a dispatcher over one implementation
 per framework (``learnai.kit.ops._torch.eb_accept``, ``_jax``, ``_mlx``, ``_numpy``).
@@ -159,8 +162,13 @@ class Guard:
         names: Iterable[str],
         solution_file: str | os.PathLike[str],
         source_names: Iterable[str] = (),
+        *,
+        trusted_files: Iterable[str | os.PathLike[str]] = (),
     ) -> None:
         self.names = tuple(dict.fromkeys(names))
+        #: Files of provided libraries (``libraries`` in problem.toml). What such a
+        #: library calls is its own business, also when the solution called the library.
+        self.trusted_files = frozenset(str(path) for path in trusted_files)
         #: Identifiers that must not appear in the solution's source (``forbidden_source``).
         self.source_names = tuple(dict.fromkeys(source_names))
         self.solution_file = str(solution_file)
@@ -338,6 +346,8 @@ class Guard:
         frame = sys._getframe(2)  # the caller of the guard
         while frame is not None:
             code = frame.f_code
+            if code.co_filename in self.trusted_files:
+                return
             if code.co_filename == self.solution_file:
                 violation = Violation(
                     name, os.path.basename(self.solution_file), frame.f_lineno, code.co_name

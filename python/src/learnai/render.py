@@ -44,6 +44,9 @@ class Renderer:
         self.stage_shown: str | None = None
         #: Stage label -> [passed, total, skipped], in order of first appearance.
         self.stage_counts: dict[str, list[int]] = {}
+        #: Ids of the regression rows of a chain lesson (one per earlier lesson).
+        self.regression: set[str] = set()
+        self.regression_shown = False
 
     def paint(self, text: str, style: str) -> str:
         code = _COLORS.get(style)
@@ -67,6 +70,8 @@ class Renderer:
             self.stage_of = {c["id"]: str(c["stage"]) for c in cases if c.get("stage")}
             self.stage_shown = None
             self.stage_counts = {}
+            self.regression = {c["id"] for c in cases if c.get("regression")}
+            self.regression_shown = False
             for stage in self.stage_of.values():
                 self.stage_counts.setdefault(stage, [0, 0, 0])[1] += 1
             env = event.get("env", {})
@@ -91,6 +96,9 @@ class Renderer:
             counts = self.stage_counts[stage]
             counts[0] += status == "pass"
             counts[2] += status == "skipped"
+        if case_id in self.regression and not self.regression_shown:
+            self.line(f"  {self.paint('Earlier lessons of the chain', 'bold')}")
+            self.regression_shown = True
         tag = self.paint(f"{STATUS_TEXT.get(status, status.upper()):5}", status)
         timing = "" if status == "skipped" else f"{event.get('duration_ms', 0):.1f} ms"
         name = self.names.get(case_id, "")

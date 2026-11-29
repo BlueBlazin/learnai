@@ -20,6 +20,7 @@ import platform
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -27,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from learnai import assets, hardware, runner
+from learnai import chain as chains
 from learnai.problem import (
     DIFFICULTIES,
     FRAMEWORKS,
@@ -111,7 +113,117 @@ def _nonempty(path: Path) -> bool:
         return False
 
 
-def check_metadata(directory: Path, catalog_ids: dict[str, list[Path]]) -> tuple[Report, Any]:
+def check_chain(root: Path, problem: Problem, report: Report) -> None:
+    """Static checks of a chain lesson and of the `libraries` a problem names."""
+    err = report.errors.append
+    for name in problem.libraries:
+        if name == problem.chain:
+            err(f"problem.toml: `libraries` names {name!r}, the chain this lesson builds")
+            continue
+        try:
+            plan = chains.Plan(chains.load_chain(root, name))
+        except chains.ChainError as exc:
+            err(f"problem.toml: libraries: {exc}")
+            continue
+        for error in plan.errors:
+            err(f"libraries/{name}/chain.toml: {error}")
+    if problem.chain is None:
+        return
+    if problem.frameworks != (chains.FRAMEWORK,):
+        err('problem.toml: a chain lesson has `frameworks = ["python"]`')
+        return
+    try:
+        chain = chains.load_chain(root, problem.chain)
+        lesson = chain.lesson(problem.id)
+        plan = chains.Plan(chain)
+    except chains.ChainError as exc:
+        err(f"problem.toml: chain = {problem.chain!r}: {exc}")
+        return
+    where = f"libraries/{chain.id}/chain.toml"
+    for error in plan.errors:
+        err(f"{where}: {error}")
+    if plan.errors:
+        return
+    if lesson.title and lesson.title != problem.title:
+        err(f"problem.toml: title {problem.title!r} differs from {lesson.title!r} in {where}")
+    generated = {
+        "reference": plan.reference_text(lesson),
+        "starter": plan.starter_text(lesson),
+    }
+    for kind, text in generated.items():
+        path = problem.path / kind / f"{chains.FRAMEWORK}.py"
+        try:
+            current = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue  # reported as missing by the file checks
+        if current != text:
+            err(
+                f"{kind}/{chains.FRAMEWORK}.py differs from what the library gives; run "
+                f"`learnai chain build {chain.id}` and commit the result"
+            )
+    leaks = chains.starter_leaks(plan, lesson, generated["starter"])
+    if leaks:
+        err(f"starter/{chains.FRAMEWORK}.py gives away: {', '.join(leaks)}")
+    else:
+        stubs = len(plan.stubbed(lesson))
+        report.checks.append(
+            f"chain {chain.id}: reference and starter match the library; {stubs} stubs"
+        )
+    if not plan.stubbed(lesson):
+        err(f"{where}: lesson {lesson.id} has no function in `pieces` or `extends`")
+    for mutant in problem.mutant_paths():
+        try:
+            chains.overlay(
+                generated["reference"],
+                mutant.read_text(encoding="utf-8"),
+                f"mutants/{mutant.name}",
+            )
+        except (chains.ChainError, OSError, UnicodeDecodeError) as exc:
+            err(str(exc))
+    directories = chains.lesson_dirs(root, chain)
+    absent = [e.id for e in chain.lessons[: lesson.index] if e.id not in directories]
+    if absent:
+        report.warnings.append(
+            "regression does NOT cover the earlier lessons that have no problem "
+            f"directory yet: {', '.join(absent)}"
+        )
+
+
+def validate_chains(root: Path) -> list[Report]:
+    """One report per chain under ``libraries/``: the manifest against the library, and
+    that every lesson's reference and starter can be cut and parse."""
+    import ast
+
+    reports = []
+    for name in chains.chain_ids(root):
+        report = Report(name, chains.libraries_dir(root) / name)
+        reports.append(report)
+        try:
+            chain = chains.load_chain(root, name)
+            plan = chains.Plan(chain)
+        except chains.ChainError as exc:
+            report.errors.append(str(exc))
+            continue
+        report.errors.extend(f"chain.toml: {error}" for error in plan.errors)
+        if plan.errors:
+            continue
+        for lesson in chain.lessons:
+            for kind, cut in (("reference", plan.reference_text), ("starter", plan.starter_text)):
+                try:
+                    ast.parse(cut(lesson))
+                except (SyntaxError, chains.ChainError) as exc:
+                    report.errors.append(f"{lesson.id}: the {kind} cannot be cut: {exc}")
+        without = [x.id for x in chain.lessons if x.id not in chains.lesson_dirs(root, chain)]
+        report.checks.append(f"{len(chain.lessons)} lessons cut from {chain.module}.py")
+        if without:
+            report.warnings.append(f"no problem directory yet for: {', '.join(without)}")
+        report.ran = True
+    return reports
+
+
+def check_metadata(
+    directory: Path, catalog_ids: dict[str, list[Path]], root: Path | None = None
+) -> tuple[Report, Any]:
     """Static checks. Returns the report and the Problem (None if it cannot be loaded)."""
     report = Report(directory.name, directory)
     err = report.errors.append
@@ -128,7 +240,11 @@ def check_metadata(directory: Path, catalog_ids: dict[str, list[Path]]) -> tuple
         elif not isinstance(raw[key], kind) or isinstance(raw[key], bool):
             err(f"problem.toml: `{key}` has the wrong type")
     lists = ("frameworks", "judges", "tags", "prerequisites", "entry", "forbidden")
-    for key in (*lists, "forbidden_source"):
+    if "chain" in raw and (not isinstance(raw["chain"], str) or not raw["chain"]):
+        err("problem.toml: `chain` must be the id of a chain under libraries/")
+    if "libraries" in raw and not isinstance(raw["libraries"], list):
+        err("problem.toml: `libraries` must be a list of chain ids")
+    for key in (*lists, "forbidden_source", "libraries"):
         value = raw.get(key)
         if isinstance(value, list) and not all(isinstance(item, str) for item in value):
             err(f"problem.toml: `{key}` must be a list of strings")
@@ -283,6 +399,8 @@ def check_metadata(directory: Path, catalog_ids: dict[str, list[Path]]) -> tuple
                     err(f"{path.relative_to(directory)}: still contains {PLACEHOLDER}")
             except OSError, UnicodeDecodeError:
                 err(f"{path.relative_to(directory)}: cannot be read as UTF-8")
+    if problem.chain is not None or problem.libraries:
+        check_chain(root or directory.parents[2], problem, report)
     return report, problem
 
 
@@ -291,6 +409,9 @@ class _Job:
     kind: str  # reference | starter | mutant
     framework: str
     path: Path
+    #: Chain lessons: whether the submit also judges the earlier lessons. Only the
+    #: reference's does: a starter or mutant must be rejected by the lesson's own cases.
+    regression: bool = True
 
     @property
     def label(self) -> str:
@@ -353,13 +474,20 @@ def _platform_note(path: Path) -> str | None:
     return None
 
 
-def _jobs(problem: Problem) -> list[_Job]:
+def _jobs(problem: Problem, scratch: Path) -> list[_Job]:
+    """The harness runs of a problem. ``scratch``: where the overlay mutants of a chain
+    lesson are written out as whole files."""
     jobs = []
     for framework in problem.frameworks:
         jobs.append(_Job("reference", framework, problem.reference_path(framework)))
-        jobs.append(_Job("starter", framework, problem.starter_path(framework)))
+        jobs.append(_Job("starter", framework, problem.starter_path(framework), False))
     for mutant in problem.mutant_paths():
-        jobs.append(_Job("mutant", problem.oracle_framework, mutant))
+        if problem.chain is not None:
+            try:
+                mutant = chains.mutant_solution(problem, mutant, scratch / problem.id)
+            except chains.ChainError:
+                continue  # reported by check_chain
+        jobs.append(_Job("mutant", problem.oracle_framework, mutant, False))
     return jobs
 
 
@@ -424,8 +552,11 @@ def _judge(
     verdict = result.verdict
     end = result.end or {}
     explanation = f": {end['message']}" if end.get("message") else ""
+    #: A chain lesson's submit lists a row per earlier lesson after its own cases.
+    listed = (result.start or {}).get("cases", [])
+    rows = [c for c in listed if c.get("regression")]
     if job.kind == "reference":
-        _check_stages(report, (result.start or {}).get("cases", []))
+        _check_stages(report, [c for c in listed if not c.get("regression")])
     incomplete = verdict in INCOMPLETE_VERDICTS
     passed, skipped = int(end.get("passed", 0)), int(end.get("skipped", 0))
     #: Every case ran and passed; the run is not `accepted` only because the machine
@@ -469,22 +600,26 @@ def _judge(
             )
             return
         report.ran = True
-        cases = (result.start or {}).get("cases", [])
+        cases = [c for c in listed if not c.get("regression")]
         public = sum(1 for c in cases if c.get("public"))
         if public == 0:
             report.errors.append(f"tests.py: no public case ({job.framework})")
         if public == len(cases):
             report.errors.append(f"tests.py: no hidden case ({job.framework})")
         seconds = float(end.get("duration_ms", 0)) / 1000
-        in_cases = sum(float(c.get("duration_ms", 0)) for c in result.cases) / 1000
+        in_cases = sum(
+            float(c.get("duration_ms", 0)) for c in result.cases if "regression" not in c
+        ) / 1000  # fmt: skip
         if in_cases > SLOW_CASES_S:
             report.warnings.append(
                 f"{job.label}: the cases took {in_cases:.1f} s; a full submit should "
                 "finish in a few seconds"
             )
-        outcome = f"passed {passed} of {len(cases)} cases" if incomplete else "accepted"
+        outcome = f"passed {passed} of {len(listed)} cases" if incomplete else "accepted"
+        earlier = f" and {len(rows)} earlier lesson{'s' if len(rows) > 1 else ''}" if rows else ""
         report.checks.append(
-            f"{job.label} {outcome}, {len(cases)} cases, {seconds:.2f} s ({in_cases:.2f} s in cases)"
+            f"{job.label} {outcome}, {len(cases)} cases{earlier}, {seconds:.2f} s "
+            f"({in_cases:.2f} s in cases)"
         )
     elif job.kind == "starter":
         if verdict == "accepted":
@@ -586,6 +721,22 @@ def validate(
 ) -> list[Report]:
     """Validate the given problem directories against the catalog under ``root``.
 
+    See ``_validate``; this adds the temporary directory that the overlay mutants of
+    chain lessons are written to as whole files.
+    """
+    with tempfile.TemporaryDirectory(prefix="learnai-validate-") as scratch:
+        return _validate(root, directories, jobs, require_assets, Path(scratch))
+
+
+def _validate(
+    root: Path,
+    directories: list[Path],
+    jobs: int | None,
+    require_assets: bool,
+    scratch: Path,
+) -> list[Report]:
+    """Validate the given problem directories against the catalog under ``root``.
+
     Harness runs execute ``jobs`` at a time, except those of timing-sensitive problems
     (``TIMING_SENSITIVE_JUDGES``), which run one after another once the parallel batch
     has finished, so that nothing else competes with a measurement.
@@ -612,7 +763,7 @@ def validate(
     serial: list[tuple[Report, Problem, _Job]] = []
     guarded: list[tuple[Report, Problem]] = []
     for directory in directories:
-        report, problem = check_metadata(directory, catalog_ids)
+        report, problem = check_metadata(directory, catalog_ids, root)
         reports.append(report)
         if problem is not None and not problem.asset_errors:
             # Two problems naming one asset must agree on what it is.
@@ -624,7 +775,7 @@ def validate(
         if problem.forbidden:
             guarded.append((report, problem))
         queue = serial if is_timing_sensitive(problem) else parallel
-        for job in _jobs(problem):
+        for job in _jobs(problem, scratch):
             reason = unavailable_here(job.framework)
             if reason is not None:
                 if job.kind == "reference":
@@ -637,7 +788,9 @@ def validate(
 
     def execute(item: tuple[Report, Problem, _Job]) -> runner.RunResult:
         _, problem, job = item
-        command = runner.harness_command(problem.path, job.path, job.framework, "submit")
+        command = runner.harness_command(
+            problem.path, job.path, job.framework, "submit", regression=job.regression
+        )
         return runner.run(command)
 
     workers = max(1, jobs or min(4, os.cpu_count() or 1))

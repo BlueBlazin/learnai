@@ -34,6 +34,9 @@ Kit objects are small and meant to be read. Anything with instrumentation expose
     numbers      logit_kl
     MLX          MLXTinyLM, EvalSpy, TraceCounter, mlx_memory, pending_ops, watch_load,
                  LazyClock
+    dyad         dyadcheck (a learner's tensor library against PyTorch on values and
+                 layout, and the opaque and counting devices; a module, not a name:
+                 ``from learnai.kit import dyadcheck``)
     CUDA on CPU  SyncSpy, DeviceSpy, FakeDevice, RealDevice, OOMModel, FakeCudaGraph,
                  CompileCounter, TransferSpy, tritonshim
 

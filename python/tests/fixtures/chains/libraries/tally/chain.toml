@@ -1,0 +1,27 @@
+# The fixture chain of the judge's own tests: three tiny lessons over tally.py.
+id = "tally"
+module = "tally"
+
+[[lesson]]
+id = "tally-count"
+order = 10
+title = "Count"
+pieces = ["Tally", "Tally.count", "tally"]
+extends = []
+given = ["LIMIT"]
+
+[[lesson]]
+id = "tally-total"
+order = 20
+title = "Total"
+pieces = ["Tally.total"]
+extends = ["tally"]
+given = []
+
+[[lesson]]
+id = "tally-mean"
+order = 30
+title = "Mean"
+pieces = ["Tally.mean", "mean"]
+extends = []
+given = ["EMPTY_MEAN"]
