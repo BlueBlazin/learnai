@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 204">
+  <title>The address formula on one tensor</title>
+  <desc>Twelve storage cells in a row. A tensor with offset 1, shape (2, 3), and strides (6, 2) covers cells 1, 3, 5, 7, 9, and 11.</desc>
+  <!-- Geometry: 12 cells, width 34, gap 2, x = 25 + 36 i (centers 42 + 36 i). Cell p holds the number p. -->
+
+  <!-- The storage -->
+  <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+    <rect x="25" y="48" width="34" height="26" rx="4"/>
+    <rect x="97" y="48" width="34" height="26" rx="4"/>
+    <rect x="169" y="48" width="34" height="26" rx="4"/>
+    <rect x="241" y="48" width="34" height="26" rx="4"/>
+    <rect x="313" y="48" width="34" height="26" rx="4"/>
+    <rect x="385" y="48" width="34" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="61" y="48" width="34" height="26" rx="4"/>
+    <rect x="133" y="48" width="34" height="26" rx="4"/>
+    <rect x="205" y="48" width="34" height="26" rx="4"/>
+    <rect x="277" y="48" width="34" height="26" rx="4"/>
+    <rect x="349" y="48" width="34" height="26" rx="4"/>
+    <rect x="421" y="48" width="34" height="26" rx="4"/>
+  </g>
+  <g fill="none" stroke-width="2.5" style="stroke: var(--figure-accent)">
+    <rect x="421" y="48" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="42" y="65.5" style="fill: var(--figure-muted)">0</text>
+    <text x="78" y="65.5">1</text>
+    <text x="114" y="65.5" style="fill: var(--figure-muted)">2</text>
+    <text x="150" y="65.5">3</text>
+    <text x="186" y="65.5" style="fill: var(--figure-muted)">4</text>
+    <text x="222" y="65.5">5</text>
+    <text x="258" y="65.5" style="fill: var(--figure-muted)">6</text>
+    <text x="294" y="65.5">7</text>
+    <text x="330" y="65.5" style="fill: var(--figure-muted)">8</text>
+    <text x="366" y="65.5">9</text>
+    <text x="402" y="65.5" style="fill: var(--figure-muted)">10</text>
+    <text x="438" y="65.5">11</text>
+  </g>
+
+  <!-- One step along axis 1: 2 cells -->
+  <g fill="none" stroke-width="1.5" style="stroke: var(--figure-accent)">
+    <path d="M81 45 Q114 22 145 42"/>
+    <path d="M153 45 Q186 22 217 42"/>
+    <path d="M297 45 Q330 22 361 42"/>
+    <path d="M369 45 Q402 22 433 42"/>
+  </g>
+  <g style="fill: var(--figure-accent)">
+    <polygon points="148,46 140.6,42.6 145.4,38"/>
+    <polygon points="220,46 212.6,42.6 217.4,38"/>
+    <polygon points="364,46 356.6,42.6 361.4,38"/>
+    <polygon points="436,46 428.6,42.6 433.4,38"/>
+  </g>
+  <text x="150" y="14" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">strides[1] = 2</text>
+
+  <!-- The offset: one cell is skipped -->
+  <path d="M25 79 v5 h34 v-5" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="42" y="100" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">offset 1</text>
+
+  <!-- One step along axis 0: 6 cells -->
+  <path d="M82 77 Q186 110 288 81" fill="none" stroke-width="1.5" stroke-dasharray="5 3" style="stroke: var(--figure-straw)"/>
+  <polygon points="292,76 284,79 288.6,84.4" style="fill: var(--figure-straw)"/>
+  <text x="186" y="110" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-straw)">strides[0] = 6</text>
+
+  <!-- The tensor: its record, its elements, and one address -->
+  <g font-size="13" style="font-family: var(--figure-mono)">
+    <text x="25" y="150" style="fill: var(--figure-muted)">offset</text>
+    <text x="88" y="150">1</text>
+    <text x="25" y="168" style="fill: var(--figure-muted)">shape</text>
+    <text x="88" y="168">(2, 3)</text>
+    <text x="25" y="186" style="fill: var(--figure-muted)">strides</text>
+    <text x="88" y="186">(6, 2)</text>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="186" y="138" width="34" height="26" rx="4"/>
+    <rect x="222" y="138" width="34" height="26" rx="4"/>
+    <rect x="258" y="138" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="203" y="155.5">1</text>
+    <text x="239" y="155.5">3</text>
+    <text x="275" y="155.5">5</text>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="186" y="166" width="34" height="26" rx="4"/>
+    <rect x="222" y="166" width="34" height="26" rx="4"/>
+    <rect x="258" y="166" width="34" height="26" rx="4"/>
+  </g>
+  <g fill="none" stroke-width="2.5" style="stroke: var(--figure-accent)">
+    <rect x="258" y="166" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="203" y="183.5">7</text>
+    <text x="239" y="183.5">9</text>
+    <text x="275" y="183.5">11</text>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="203" y="131">0</text>
+    <text x="239" y="131">1</text>
+    <text x="275" y="131">2</text>
+    <text x="174" y="155.5">0</text>
+    <text x="174" y="183.5">1</text>
+  </g>
+  <g font-size="13" style="font-family: var(--figure-mono)">
+    <text x="322" y="150">t[1, 2]</text>
+    <text x="322" y="168">1 + 1·6 + 2·2</text>
+    <text x="322" y="186" style="fill: var(--figure-accent)">= cell 11</text>
+  </g>
+</svg>

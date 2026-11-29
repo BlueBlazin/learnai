@@ -1,0 +1,16 @@
+id = "dyad-permute-squeeze"
+title = "Permute, Squeeze, Unsqueeze"
+track = "dyad"
+order = 30
+difficulty = "easy"
+level = 3
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["permute", "transpose", "views", "strides", "from-scratch"]
+prerequisites = ["dyad-index-views"]
+requires = "cpu"
+entry = ["Tensor"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

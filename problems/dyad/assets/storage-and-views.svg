@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 196">
+  <title>A storage and two tensors over it</title>
+  <desc>Twelve storage cells. The tensor x covers all of them as three rows of four. The view x[1:, ::2] is a second record that covers cells 4, 6, 8, and 10.</desc>
+  <!-- Geometry: 12 cells, width 34, gap 2, x = 25 + 36 i. Cell p holds the number p. -->
+  <text x="25" y="14" font-size="13" style="fill: var(--figure-muted)">storage</text>
+  <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+    <rect x="25" y="24" width="34" height="26" rx="4"/>
+    <rect x="61" y="24" width="34" height="26" rx="4"/>
+    <rect x="97" y="24" width="34" height="26" rx="4"/>
+    <rect x="133" y="24" width="34" height="26" rx="4"/>
+    <rect x="205" y="24" width="34" height="26" rx="4"/>
+    <rect x="277" y="24" width="34" height="26" rx="4"/>
+    <rect x="349" y="24" width="34" height="26" rx="4"/>
+    <rect x="421" y="24" width="34" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="169" y="24" width="34" height="26" rx="4"/>
+    <rect x="241" y="24" width="34" height="26" rx="4"/>
+    <rect x="313" y="24" width="34" height="26" rx="4"/>
+    <rect x="385" y="24" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="42" y="41.5">0</text>
+    <text x="78" y="41.5">1</text>
+    <text x="114" y="41.5">2</text>
+    <text x="150" y="41.5">3</text>
+    <text x="186" y="41.5">4</text>
+    <text x="222" y="41.5">5</text>
+    <text x="258" y="41.5">6</text>
+    <text x="294" y="41.5">7</text>
+    <text x="330" y="41.5">8</text>
+    <text x="366" y="41.5">9</text>
+    <text x="402" y="41.5">10</text>
+    <text x="438" y="41.5">11</text>
+  </g>
+  <!-- Both records point at the one storage -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <path d="M96 96 V58"/>
+    <path d="M330 96 V76 H240 V58"/>
+  </g>
+  <polygon points="96,52 92.7,58.5 99.3,58.5"/>
+  <polygon points="240,52 236.7,58.5 243.3,58.5"/>
+  <text x="25" y="112" font-size="13" style="font-family: var(--figure-mono)">x</text>
+  <g font-size="13" style="font-family: var(--figure-mono)">
+    <text x="25" y="134" style="fill: var(--figure-muted)">offset</text>
+    <text x="88" y="134">0</text>
+    <text x="25" y="152" style="fill: var(--figure-muted)">shape</text>
+    <text x="88" y="152">(3, 4)</text>
+    <text x="25" y="170" style="fill: var(--figure-muted)">strides</text>
+    <text x="88" y="170">(4, 1)</text>
+  </g>
+  <text x="262" y="112" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-accent)">x[1:, ::2]</text>
+  <g font-size="13" style="font-family: var(--figure-mono)">
+    <text x="262" y="134" style="fill: var(--figure-muted)">offset</text>
+    <text x="325" y="134">4</text>
+    <text x="262" y="152" style="fill: var(--figure-muted)">shape</text>
+    <text x="325" y="152">(2, 2)</text>
+    <text x="262" y="170" style="fill: var(--figure-muted)">strides</text>
+    <text x="325" y="170">(4, 2)</text>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="388" y="126" width="34" height="26" rx="4"/>
+    <rect x="424" y="126" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="405" y="143.5">4</text>
+    <text x="441" y="143.5">6</text>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="388" y="154" width="34" height="26" rx="4"/>
+    <rect x="424" y="154" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="405" y="171.5">8</text>
+    <text x="441" y="171.5">10</text>
+  </g>
+</svg>

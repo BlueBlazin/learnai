@@ -1,0 +1,16 @@
+id = "dyad-storage-and-strides"
+title = "Storage, Shape, and Strides"
+track = "dyad"
+order = 10
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["strides", "storage", "memory-layout", "from-scratch"]
+prerequisites = []
+requires = "cpu"
+entry = ["PythonDevice", "Storage", "Tensor", "tensor"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

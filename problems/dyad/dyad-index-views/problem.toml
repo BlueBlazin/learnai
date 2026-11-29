@@ -1,0 +1,16 @@
+id = "dyad-index-views"
+title = "Indexing Makes Views"
+track = "dyad"
+order = 20
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["indexing", "views", "strides", "slicing", "from-scratch"]
+prerequisites = ["dyad-storage-and-strides"]
+requires = "cpu"
+entry = ["Tensor"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

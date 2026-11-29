@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 204">
+  <title>One storage read through two records</title>
+  <desc>The record of x reads six storage cells as two rows of three. The record of x.permute(1, 0) reads the same cells as three rows of two.</desc>
+  <!-- Geometry: 6 storage cells, width 34, gap 2, x = 133 + 36 i. Cell p holds the number p. -->
+  <text x="121" y="33.5" font-size="13" text-anchor="end" style="fill: var(--figure-muted)">storage</text>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="133" y="16" width="34" height="26" rx="4"/>
+    <rect x="169" y="16" width="34" height="26" rx="4"/>
+    <rect x="205" y="16" width="34" height="26" rx="4"/>
+    <rect x="241" y="16" width="34" height="26" rx="4"/>
+    <rect x="277" y="16" width="34" height="26" rx="4"/>
+    <rect x="313" y="16" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="150" y="33.5">0</text>
+    <text x="186" y="33.5">1</text>
+    <text x="222" y="33.5">2</text>
+    <text x="258" y="33.5">3</text>
+    <text x="294" y="33.5">4</text>
+    <text x="330" y="33.5">5</text>
+  </g>
+  <!-- Both tensors point at the one storage -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <path d="M112 84 V64 H205 V50"/>
+    <path d="M368 84 V64 H277 V50"/>
+  </g>
+  <polygon points="205,44 201.7,50.5 208.3,50.5"/>
+  <polygon points="277,44 273.7,50.5 280.3,50.5"/>
+  <!-- x -->
+  <text x="20" y="100" font-size="13" style="font-family: var(--figure-mono)">x</text>
+  <g font-size="13" style="font-family: var(--figure-mono)">
+    <text x="20" y="132" style="fill: var(--figure-muted)">offset</text>
+    <text x="83" y="132">0</text>
+    <text x="20" y="150" style="fill: var(--figure-muted)">shape</text>
+    <text x="83" y="150">(2, 3)</text>
+    <text x="20" y="168" style="fill: var(--figure-muted)">strides</text>
+    <text x="83" y="168">(3, 1)</text>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="140" y="114" width="34" height="26" rx="4"/>
+    <rect x="176" y="114" width="34" height="26" rx="4"/>
+    <rect x="212" y="114" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="157" y="131.5">0</text>
+    <text x="193" y="131.5">1</text>
+    <text x="229" y="131.5">2</text>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="140" y="142" width="34" height="26" rx="4"/>
+    <rect x="176" y="142" width="34" height="26" rx="4"/>
+    <rect x="212" y="142" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="157" y="159.5">3</text>
+    <text x="193" y="159.5">4</text>
+    <text x="229" y="159.5">5</text>
+  </g>
+  <!-- x.permute(1, 0) -->
+  <text x="268" y="100" font-size="13" style="font-family: var(--figure-mono)">x.permute(1, 0)</text>
+  <g font-size="13" style="font-family: var(--figure-mono)">
+    <text x="268" y="132" style="fill: var(--figure-muted)">offset</text>
+    <text x="331" y="132">0</text>
+    <text x="268" y="150" style="fill: var(--figure-muted)">shape</text>
+    <text x="331" y="150">(3, 2)</text>
+    <text x="268" y="168" style="fill: var(--figure-muted)">strides</text>
+    <text x="331" y="168">(1, 3)</text>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="390" y="114" width="34" height="26" rx="4"/>
+    <rect x="426" y="114" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="407" y="131.5">0</text>
+    <text x="443" y="131.5">3</text>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="390" y="142" width="34" height="26" rx="4"/>
+    <rect x="426" y="142" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="407" y="159.5">1</text>
+    <text x="443" y="159.5">4</text>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="390" y="170" width="34" height="26" rx="4"/>
+    <rect x="426" y="170" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="407" y="187.5">2</text>
+    <text x="443" y="187.5">5</text>
+  </g>
+</svg>
