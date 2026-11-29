@@ -36,13 +36,14 @@ function splitTitle(text: string): Segment[] {
  */
 export function ProblemTitle({ text }: { text: string }) {
   if (!text.includes("`")) return text;
+  // Single inline wrapper keeps text and code on one baseline inside flex links (`AppLink`).
   return (
-    <>
+    <span className="inline">
       {splitTitle(text).map((segment) =>
         segment.code ? (
           <code
             key={segment.key}
-            className="font-mono text-[0.86em] tracking-[-0.01em] [font-variant-ligatures:none]"
+            className="align-baseline font-mono text-[0.94em] tracking-[-0.01em] [font-variant-ligatures:none]"
           >
             {segment.value}
           </code>
@@ -50,6 +51,6 @@ export function ProblemTitle({ text }: { text: string }) {
           <Fragment key={segment.key}>{segment.value}</Fragment>
         ),
       )}
-    </>
+    </span>
   );
 }
