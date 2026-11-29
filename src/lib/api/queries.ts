@@ -44,6 +44,7 @@ export const keys = {
   areas: ["areas"] as const,
   skills: ["skills"] as const,
   asset: (id: string, path: string) => ["asset", id, path] as const,
+  trackAsset: (id: string, path: string) => ["trackAsset", id, path] as const,
   assets: ["assets"] as const,
   targets: ["targets"] as const,
   sshHosts: ["sshHosts"] as const,
@@ -160,6 +161,17 @@ export function useProblemAsset(problemId: string | null, path: string) {
     queryKey: keys.asset(problemId ?? "", path),
     queryFn: () => backend.getProblemAsset(problemId as string, path),
     enabled: problemId !== null,
+    // Long enough that tab switches never refetch; short enough that an author sees an edit.
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** A primer figure as a `data:` URL. `trackId` null: the prose has no track to resolve against. */
+export function useTrackAsset(trackId: string | null, path: string) {
+  return useQuery({
+    queryKey: keys.trackAsset(trackId ?? "", path),
+    queryFn: () => backend.getTrackAsset(trackId as string, path),
+    enabled: trackId !== null,
     // Long enough that tab switches never refetch; short enough that an author sees an edit.
     staleTime: 5 * 60_000,
   });

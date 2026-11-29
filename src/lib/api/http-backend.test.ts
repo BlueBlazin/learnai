@@ -154,6 +154,24 @@ describe("HttpBackend first load", () => {
     ]);
   });
 
+  it("posts get_track_asset with the contract's argument names", async () => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
+      ok(url.endsWith("/get_track_asset") ? "data:image/svg+xml;base64,PHN2Zy8+" : []),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const backend = new HttpBackend("http://bridge");
+
+    await expect(backend.getTrackAsset("foundations", "overview.svg")).resolves.toBe(
+      "data:image/svg+xml;base64,PHN2Zy8+",
+    );
+    const posts = fetchMock.mock.calls
+      .filter(([url]) => url.includes("/api/"))
+      .map(([url, init]) => [url, JSON.parse(String(init?.body))]);
+    expect(posts).toEqual([
+      ["http://bridge/api/get_track_asset", { id: "foundations", path: "overview.svg" }],
+    ]);
+  });
+
   it("posts the model asset commands with the contract's argument names", async () => {
     const listing = { modelsDir: "/m", assets: [] };
     const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>

@@ -196,6 +196,12 @@ impl Core {
         crate::assets::read_asset(&self.catalog().problem(id)?.dir, path)
     }
 
+    /// `get_track_asset`: a primer figure as a `data:` URL. `path` is relative to
+    /// the track's `assets/` directory and may not escape it; only `.svg` and `.png`.
+    pub fn get_track_asset(&self, id: &str, path: &str) -> Result<String> {
+        crate::assets::read_asset(&self.catalog().track(id)?.dir, path)
+    }
+
     fn summarize(
         &self,
         problem: &ProblemMeta,

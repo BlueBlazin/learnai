@@ -95,6 +95,11 @@ export interface Backend {
    * `assets/` directory and may not escape it; only `.svg` and `.png` are served.
    */
   getProblemAsset(id: string, path: string): Promise<string>;
+  /**
+   * A primer figure as a `data:` URL. `path` is relative to the track's
+   * `assets/` directory and may not escape it; only `.svg` and `.png` are served.
+   */
+  getTrackAsset(id: string, path: string): Promise<string>;
 
   /** Every model asset the catalog declares, with its state on disk. */
   listAssets(): Promise<AssetList>;

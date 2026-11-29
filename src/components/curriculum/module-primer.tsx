@@ -1,46 +1,29 @@
-import { useState } from "react";
-import { DisclosureChevron } from "@/components/app/disclosure-chevron";
-import { ErrorState, LoadingLines } from "@/components/app/states";
-import { Prose } from "@/components/prose/prose";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { useTrackPrimer } from "@/lib/api/queries";
+import { ArrowRight, BookOpen } from "lucide-react";
+import { AppLink } from "@/components/app/app-link";
+import { routes } from "@/lib/routes";
 
 /**
- * A module's one-page mental model and structural rules (`primer.md`), kept
- * behind a quiet hairline disclosure above the core problem list and fetched
- * only when opened.
+ * Quiet hairline link row on a module's page leading to its standalone primer
+ * reading screen (`/curriculum/$area/$module/primer`).
  */
-export function ModulePrimer({ trackId }: { trackId: string }) {
-  const [open, setOpen] = useState(false);
-  const primer = useTrackPrimer(trackId, open);
-
+export function ModulePrimer({ areaId, trackId }: { areaId: string; trackId: string }) {
   return (
-    <section className="border-t border-rule pt-3 pb-8">
-      <Collapsible open={open} onOpenChange={setOpen}>
-        <CollapsibleTrigger className="group/disclosure flex w-full cursor-pointer items-baseline justify-between gap-4 text-left outline-none">
-          <span className="inline-flex items-center gap-2 text-sm font-semibold text-foreground transition-colors group-hover/disclosure:text-primary group-focus-visible/disclosure:text-primary">
-            <DisclosureChevron className="group-hover/disclosure:text-foreground" />
+    <div className="border-t border-rule py-2">
+      <div className="group relative flex items-center justify-between gap-4 px-2 py-2 transition-colors hover:bg-accent/60">
+        <span className="inline-flex min-w-0 items-center gap-2.5 text-sm font-semibold">
+          <BookOpen
+            className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground"
+            aria-hidden
+          />
+          <AppLink to={routes.modulePrimer(areaId, trackId)} tone="quiet" stretched>
             Module primer
-          </span>
-          <span className="text-xs text-muted-foreground">Key concepts and rules for this module</span>
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <div className="pt-5 pb-2">
-            {primer.error ? (
-              <ErrorState
-                title="The primer could not be loaded"
-                error={primer.error}
-                onRetry={() => void primer.refetch()}
-                className="py-0"
-              />
-            ) : primer.isPending ? (
-              <LoadingLines lines={6} className="max-w-measure" />
-            ) : primer.data ? (
-              <Prose>{primer.data}</Prose>
-            ) : null}
-          </div>
-        </CollapsibleContent>
-      </Collapsible>
-    </section>
+          </AppLink>
+        </span>
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+          Concepts and diagrams
+          <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
+        </span>
+      </div>
+    </div>
   );
 }

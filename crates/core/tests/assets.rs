@@ -158,3 +158,38 @@ fn files_over_the_size_cap_are_refused() {
     assert!(error.is_invalid_request());
     assert!(error.to_string().contains("the limit is 1048576 bytes"));
 }
+
+#[test]
+fn track_assets_are_served_and_traversal_is_rejected() {
+    let (root, core, _assets) = setup();
+    let track_assets = root.path().join("problems/basics/assets");
+    fs::create_dir_all(track_assets.join("sub")).expect("mkdir");
+    fs::write(track_assets.join("diagram.svg"), SVG).expect("write");
+    fs::write(track_assets.join("sub").join("Plot.PNG"), PNG).expect("write");
+
+    assert_eq!(
+        core.get_track_asset("basics", "diagram.svg").expect("svg"),
+        "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0IDQiPjxwYXRoIGQ9Ik0wIDBoNCIvPjwvc3ZnPgo="
+    );
+    assert_eq!(
+        core.get_track_asset("basics", "sub/Plot.PNG").expect("png"),
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="
+    );
+
+    assert!(root.path().join("problems/basics/track.toml").is_file());
+    for path in ["../track.toml", "sub/../../track.toml", "./diagram.svg", ""] {
+        let message = invalid(core.get_track_asset("basics", path));
+        assert!(
+            message.contains("invalid asset path"),
+            "{path:?}: {message}"
+        );
+    }
+    assert!(matches!(
+        core.get_track_asset("basics", "missing.svg"),
+        Err(CoreError::MissingFile(_))
+    ));
+    assert!(matches!(
+        core.get_track_asset("nope", "diagram.svg"),
+        Err(CoreError::TrackNotFound(_))
+    ));
+}

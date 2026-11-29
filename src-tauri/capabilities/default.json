@@ -28,6 +28,7 @@
     "allow-list-skills",
     "allow-skills-earned-by",
     "allow-get-problem-asset",
+    "allow-get-track-asset",
     "allow-list-assets",
     "allow-fetch-assets",
     "allow-cancel-asset-fetch",

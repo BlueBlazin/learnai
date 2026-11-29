@@ -9,6 +9,7 @@ import { SubmissionList } from "@/components/problem/submission-list";
 import { SubmissionView } from "@/components/problem/submission-view";
 import { ProblemFigures } from "@/components/prose/problem-figures";
 import { Prose } from "@/components/prose/prose";
+import { TrackFigures } from "@/components/prose/track-figures";
 import { ReviewHidden } from "@/components/review/review-hidden";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -153,7 +154,9 @@ export function StatementPane({
               ) : primer.isPending ? (
                 <LoadingLines lines={8} className="max-w-measure" />
               ) : primer.data ? (
-                <Prose framework={framework}>{primer.data}</Prose>
+                <TrackFigures trackId={problem.track}>
+                  <Prose framework={framework}>{primer.data}</Prose>
+                </TrackFigures>
               ) : (
                 <EmptyState title="No primer for this module">
                   This module does not ship a primer yet.

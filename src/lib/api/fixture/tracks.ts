@@ -12,6 +12,8 @@ export interface FixtureTrack {
   core: string[];
   /** Optional primer Markdown, mirroring `problems/<track>/primer.md`. */
   primer?: string;
+  /** Optional primer figures by path relative to `problems/<track>/assets/`: SVG source. */
+  assets?: Record<string, string>;
   /** Titles of generated (non-authored) problems that fill the track out. */
   filler: string[];
 }
@@ -35,6 +37,10 @@ export const FIXTURE_TRACKS: FixtureTrack[] = [
     ],
     primer:
       "# Numerical Foundations\n\nEvery transformer layer rests on reductions and normalizations in finite precision. Shift by the maximum before exponentiating, accumulate variance carefully, and watch broadcasting shapes.\n",
+    assets: {
+      "overview.svg":
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><rect x="4" y="4" width="112" height="32" fill="none" stroke="currentColor"/></svg>',
+    },
     filler: [
       "RMS Normalization",
       "Layer Normalization from Scratch",

@@ -65,6 +65,7 @@ export type RouteTarget =
   | { to: "/curriculum" }
   | { to: "/curriculum/$area"; params: { area: string } }
   | { to: "/curriculum/$area/$module"; params: { area: string; module: string } }
+  | { to: "/curriculum/$area/$module/primer"; params: { area: string; module: string } }
   | { to: "/accomplishments"; search: AccomplishmentsSearch }
   | { to: "/library"; search: LibrarySearch }
   | { to: "/settings"; search: SettingsSearch }
@@ -81,6 +82,11 @@ export const routes = {
   /** The page of a module (a track id) as the area with this id shows it. */
   module: (area: string, module: string): RouteTarget => ({
     to: "/curriculum/$area/$module",
+    params: { area, module },
+  }),
+  /** The standalone primer reading page for a module (a track id). */
+  modulePrimer: (area: string, module: string): RouteTarget => ({
+    to: "/curriculum/$area/$module/primer",
     params: { area, module },
   }),
   /** Accomplishments: the tree of skills, with the detail of the skill with this id open when one is given. */

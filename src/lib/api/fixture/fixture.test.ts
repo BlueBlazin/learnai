@@ -330,6 +330,21 @@ describe("FixtureBackend", () => {
     await expect(backend.getProblemAsset("nope", "pair-rotation.svg")).rejects.toThrow("Unknown problem");
   });
 
+  it("serves track primer figures as data URLs and refuses anything else", async () => {
+    const backend = new FixtureBackend({ speed: 0 });
+    const url = await backend.getTrackAsset("foundations", "overview.svg");
+    expect(url.startsWith("data:image/svg+xml;base64,")).toBe(true);
+    const svg = new TextDecoder().decode(
+      Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), (char) => char.charCodeAt(0)),
+    );
+    expect(svg.startsWith("<svg")).toBe(true);
+
+    await expect(backend.getTrackAsset("foundations", "../track.toml")).rejects.toThrow("must stay inside");
+    await expect(backend.getTrackAsset("foundations", "notes.txt")).rejects.toThrow("only .svg and .png");
+    await expect(backend.getTrackAsset("foundations", "missing.svg")).rejects.toThrow("missing file");
+    await expect(backend.getTrackAsset("nope", "overview.svg")).rejects.toThrow("unknown track");
+  });
+
   it("reports one framework as not installed and installs it with a streamed log", async () => {
     const backend = new FixtureBackend({ speed: 0 });
     const before = await backend.envStatus();

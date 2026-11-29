@@ -104,6 +104,7 @@ pub fn run() {
             commands::list_skills,
             commands::skills_earned_by,
             commands::get_problem_asset,
+            commands::get_track_asset,
             commands::list_assets,
             commands::fetch_assets,
             commands::cancel_asset_fetch,

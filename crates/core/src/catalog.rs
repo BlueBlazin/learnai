@@ -345,6 +345,10 @@ impl CatalogLoader {
             let mut track_problems = HashSet::new();
 
             for problem_dir in subdirectories(&track_dir, &mut catalog.issues) {
+                // `problems/<track>/assets/` holds module-primer figures, not a problem.
+                if problem_dir.file_name().is_some_and(|name| name == "assets") {
+                    continue;
+                }
                 let toml_path = problem_dir.join("problem.toml");
                 seen_problems.insert(toml_path.clone());
                 let parsed = cached(&mut self.problems, &toml_path, |text| {

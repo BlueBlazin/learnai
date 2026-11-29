@@ -72,6 +72,7 @@ export class TauriBackend implements Backend {
     call<Awaited<ReturnType<Backend["skillsEarnedBy"]>>>("skills_earned_by", { submissionId });
 
   getProblemAsset = (id: string, path: string) => call<string>("get_problem_asset", { id, path });
+  getTrackAsset = (id: string, path: string) => call<string>("get_track_asset", { id, path });
 
   listAssets = () => call<Awaited<ReturnType<Backend["listAssets"]>>>("list_assets");
   fetchAssets(names: string[], onEvent: (event: AssetEvent) => void, target?: string): Promise<string> {

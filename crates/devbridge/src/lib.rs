@@ -332,6 +332,10 @@ fn dispatch(bridge: &Bridge, command: &str, body: &[u8]) -> Result<Value, ApiErr
             let a: AssetArgs = args(body)?;
             reply(core.get_problem_asset(&a.id, &a.path)?)
         }
+        "get_track_asset" => {
+            let a: AssetArgs = args(body)?;
+            reply(core.get_track_asset(&a.id, &a.path)?)
+        }
         "list_assets" => reply(core.list_assets()?),
         "fetch_assets" => {
             let a: FetchAssetsArgs = args(body)?;

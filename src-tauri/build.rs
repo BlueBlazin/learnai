@@ -23,6 +23,7 @@ const COMMANDS: &[&str] = &[
     "list_skills",
     "skills_earned_by",
     "get_problem_asset",
+    "get_track_asset",
     "list_assets",
     "fetch_assets",
     "cancel_asset_fetch",

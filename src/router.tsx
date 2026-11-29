@@ -44,7 +44,7 @@ const libraryRoute = createRoute({
   validateSearch: (search: Record<string, unknown>): LibrarySearch => serializeFilters(parseFilters(search)),
 }).lazy(() => import("@/routes/library").then((module) => module.Route));
 
-// The three Curriculum screens share one chunk: `routes/curriculum.tsx` exports a lazy half for each.
+// The four Curriculum screens share one chunk: `routes/curriculum.tsx` exports a lazy half for each.
 const curriculumRoute = createRoute({ getParentRoute: () => rootRoute, path: "/curriculum" }).lazy(() =>
   import("@/routes/curriculum").then((module) => module.Route),
 );
@@ -57,6 +57,11 @@ const moduleRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/curriculum/$area/$module",
 }).lazy(() => import("@/routes/curriculum").then((module) => module.ModuleRoute));
+
+const modulePrimerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/curriculum/$area/$module/primer",
+}).lazy(() => import("@/routes/curriculum").then((module) => module.PrimerRoute));
 
 const accomplishmentsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -113,6 +118,7 @@ const routeTree = rootRoute.addChildren([
   curriculumRoute,
   areaRoute,
   moduleRoute,
+  modulePrimerRoute,
   accomplishmentsRoute,
   libraryRoute,
   problemRoute,

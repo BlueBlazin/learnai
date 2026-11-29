@@ -734,6 +734,43 @@ async fn assets_over_http() {
         let message = value["error"].as_str().expect("error message");
         assert!(message.contains(needle), "{body}: {message}");
     }
+
+    // Track-level assets for module primers.
+    let track_assets = root.join("problems/basics/assets");
+    fs::create_dir_all(&track_assets).expect("mkdir");
+    fs::write(track_assets.join("diagram.svg"), "<svg/>").expect("write");
+    assert_eq!(
+        bridge
+            .call(
+                "get_track_asset",
+                json!({"id": "basics", "path": "diagram.svg"})
+            )
+            .await,
+        json!("data:image/svg+xml;base64,PHN2Zy8+")
+    );
+    let track_cases = [
+        (
+            json!({"id": "basics", "path": "../track.toml"}),
+            StatusCode::BAD_REQUEST,
+            "must stay inside",
+        ),
+        (
+            json!({"id": "basics", "path": "nope.svg"}),
+            StatusCode::NOT_FOUND,
+            "missing file",
+        ),
+        (
+            json!({"id": "nope", "path": "diagram.svg"}),
+            StatusCode::NOT_FOUND,
+            "unknown track `nope`",
+        ),
+    ];
+    for (body, status, needle) in track_cases {
+        let (got, value) = bridge.post("get_track_asset", body.clone()).await;
+        assert_eq!(got, status, "{body}: {value}");
+        let message = value["error"].as_str().expect("error message");
+        assert!(message.contains(needle), "{body}: {message}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

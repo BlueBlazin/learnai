@@ -852,6 +852,22 @@ export class FixtureBackend implements Backend {
       return `data:image/svg+xml;base64,${base64(svg)}`;
     });
 
+  /** Serves the figures bundled with fixture track primers, with core's asset rules. */
+  getTrackAsset = (id: string, path: string): Promise<string> =>
+    this.respond(() => {
+      const track = this.catalog.tracks.find((candidate) => candidate.id === id);
+      if (!track) throw new Error(`unknown track \`${id}\``);
+      if (path === "" || path.startsWith("/") || path.includes("\\") || path.split("/").some(isDotSegment)) {
+        throw new Error(`invalid asset path \`${path}\`: it must stay inside the track's assets directory`);
+      }
+      if (!/\.(svg|png)$/i.test(path)) {
+        throw new Error(`invalid asset path \`${path}\`: only .svg and .png files are served`);
+      }
+      const svg = track.assets?.[path];
+      if (svg === undefined) throw new Error(`missing file ${ROOT}/problems/${id}/assets/${path}`);
+      return `data:image/svg+xml;base64,${base64(svg)}`;
+    });
+
   // Model assets ------------------------------------------------------------
 
   private assetList(): AssetList {

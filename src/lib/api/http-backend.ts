@@ -227,6 +227,7 @@ export class HttpBackend implements Backend {
     this.call<Awaited<ReturnType<Backend["skillsEarnedBy"]>>>("skills_earned_by", { submissionId });
 
   getProblemAsset = (id: string, path: string) => this.call<string>("get_problem_asset", { id, path });
+  getTrackAsset = (id: string, path: string) => this.call<string>("get_track_asset", { id, path });
 
   listAssets = () => this.call<Awaited<ReturnType<Backend["listAssets"]>>>("list_assets");
   async fetchAssets(names: string[], onEvent: (event: AssetEvent) => void, target?: string): Promise<string> {

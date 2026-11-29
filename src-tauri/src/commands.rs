@@ -258,6 +258,18 @@ pub async fn get_problem_asset(
 }
 
 #[tauri::command]
+pub async fn get_track_asset(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> CommandResult<String> {
+    with_core(state, "get_track_asset", move |core| {
+        core.get_track_asset(&id, &path)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn list_assets(state: State<'_, AppState>) -> CommandResult<AssetList> {
     with_core(state, "list_assets", |core| core.list_assets()).await
 }

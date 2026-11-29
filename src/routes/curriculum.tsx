@@ -1,4 +1,5 @@
 import { createLazyRoute, getRouteApi } from "@tanstack/react-router";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import { useMemo } from "react";
 import { AppLink } from "@/components/app/app-link";
 import { Page, PageHeader, Section } from "@/components/app/page";
@@ -10,10 +11,14 @@ import { ModuleNeighbors } from "@/components/curriculum/module-neighbors";
 import { ModulePlates } from "@/components/curriculum/module-plates";
 import { ModulePrimer } from "@/components/curriculum/module-primer";
 import { ModuleRowList } from "@/components/curriculum/module-row-list";
+import { ModuleSwatch } from "@/components/curriculum/module-swatch";
 import { ProblemRowList } from "@/components/problem/problem-row-list";
+import { ProblemTitle } from "@/components/problem/problem-title";
+import { Prose } from "@/components/prose/prose";
+import { TrackFigures } from "@/components/prose/track-figures";
 import { useCurriculum } from "@/hooks/use-curriculum";
 import { useGo } from "@/hooks/use-go";
-import { useProblems } from "@/lib/api/queries";
+import { useProblems, useTrackPrimer } from "@/lib/api/queries";
 import {
   areaOrder,
   type Curriculum,
@@ -32,6 +37,7 @@ import { routes } from "@/lib/routes";
 
 const areaApi = getRouteApi("/curriculum/$area");
 const moduleApi = getRouteApi("/curriculum/$area/$module");
+const primerApi = getRouteApi("/curriculum/$area/$module/primer");
 
 /** The states every Curriculum screen shares: failed, loading, and an empty catalog. */
 function CurriculumGate({ children }: { children: (curriculum: Curriculum) => React.ReactNode }) {
@@ -165,7 +171,7 @@ function ModuleView({
     <Page key={module.track.id}>
       <div style={moduleColorVars(around)}>
         <ModuleHeader module={module} areaTitle={area.title} />
-        {module.track.hasPrimer ? <ModulePrimer trackId={module.track.id} /> : null}
+        {module.track.hasPrimer ? <ModulePrimer areaId={module.areaId} trackId={module.track.id} /> : null}
         {module.core.length > 0 ? (
           <Section title="Core" aside="Recommended problems in order">
             <ProblemRowList
@@ -227,6 +233,133 @@ function ModuleScreen() {
   );
 }
 
+/** A module's standalone primer reading page: header, typeset prose with track figures, and footer nav. */
+function PrimerView({
+  curriculum,
+  area,
+  module,
+}: {
+  curriculum: Curriculum;
+  area: CurriculumArea;
+  module: CurriculumModule;
+}) {
+  const around = siblings(curriculum, module);
+  const primer = useTrackPrimer(module.track.id, module.track.hasPrimer);
+  const nextProblem =
+    moduleEntries(module).find((entry) => entry.problem.status !== "solved")?.problem ??
+    module.core[0]?.problem ??
+    module.further[0]?.problem ??
+    null;
+
+  return (
+    <Page key={module.track.id}>
+      <div style={moduleColorVars(around)}>
+        <header className="max-w-measure pb-8">
+          <AppLink
+            to={routes.module(area.id, module.track.id)}
+            tone="quiet"
+            className="mb-5 text-xs text-muted-foreground"
+          >
+            <ArrowLeft data-icon="inline-start" />
+            Back to {module.track.title}
+          </AppLink>
+          <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+            <span className="inline-flex items-center gap-2">
+              <ModuleSwatch color={module.color} />
+              {module.loose ? "Module" : `Module ${module.numeral}`}
+            </span>
+            <AppLink to={routes.area(module.areaId)} tone="quiet" className="text-muted-foreground">
+              {area.title}
+            </AppLink>
+          </p>
+          <h1 className="selectable mt-2 font-serif text-3xl font-medium tracking-tight text-balance">
+            {module.track.title} primer
+          </h1>
+        </header>
+
+        <div className="border-t border-rule pt-8">
+          {!module.track.hasPrimer ? (
+            <EmptyState title="No primer for this module">This module does not ship a primer yet.</EmptyState>
+          ) : primer.error ? (
+            <ErrorState
+              title="The module primer could not be loaded"
+              error={primer.error}
+              onRetry={() => void primer.refetch()}
+            />
+          ) : primer.isPending ? (
+            <LoadingLines lines={10} className="max-w-measure" />
+          ) : primer.data ? (
+            <TrackFigures trackId={module.track.id}>
+              <Prose>{primer.data}</Prose>
+            </TrackFigures>
+          ) : (
+            <EmptyState title="No primer for this module">This module does not ship a primer yet.</EmptyState>
+          )}
+        </div>
+
+        <nav
+          aria-label="Module primer navigation"
+          className="mt-12 flex items-center justify-between gap-6 border-t border-rule pt-6"
+        >
+          <AppLink
+            to={routes.module(area.id, module.track.id)}
+            tone="quiet"
+            className="shrink-0 text-sm text-muted-foreground"
+          >
+            <ArrowLeft data-icon="inline-start" />
+            Back to {module.track.title}
+          </AppLink>
+          {nextProblem ? (
+            <span className="flex min-w-0 flex-col items-end text-right">
+              <span className="text-xs text-muted-foreground">
+                {nextProblem.status === "solved"
+                  ? "First core problem"
+                  : module.solved > 0
+                    ? "Continue"
+                    : "Start practicing"}
+              </span>
+              <AppLink
+                to={routes.problem(nextProblem.id)}
+                tone="quiet"
+                className="justify-end text-right text-sm font-medium"
+              >
+                <ProblemTitle text={nextProblem.title} />
+                <ArrowRight data-icon="inline-end" />
+              </AppLink>
+            </span>
+          ) : null}
+        </nav>
+      </div>
+    </Page>
+  );
+}
+
+function PrimerScreen() {
+  const { area: areaId, module: moduleId } = primerApi.useParams();
+  return (
+    <CurriculumGate>
+      {(curriculum) => {
+        const area = findArea(curriculum, areaId);
+        if (!area) {
+          return (
+            <NotFound title="There is no such area">Nothing in the curriculum is called "{areaId}".</NotFound>
+          );
+        }
+        const module = findModule(curriculum, areaId, moduleId);
+        if (!module) {
+          return (
+            <NotFound title="There is no such module">
+              {area.title} has no module called "{moduleId}".
+            </NotFound>
+          );
+        }
+        return <PrimerView curriculum={curriculum} area={area} module={module} />;
+      }}
+    </CurriculumGate>
+  );
+}
+
 export const Route = createLazyRoute("/curriculum")({ component: CurriculumScreen });
 export const AreaRoute = createLazyRoute("/curriculum/$area")({ component: AreaScreen });
 export const ModuleRoute = createLazyRoute("/curriculum/$area/$module")({ component: ModuleScreen });
+export const PrimerRoute = createLazyRoute("/curriculum/$area/$module/primer")({ component: PrimerScreen });
