@@ -1,0 +1,2183 @@
+"""dyad: a tensor library in pure Python that works the way PyTorch does.
+
+A tensor is a small record over a flat storage. The element at index
+``(i0, ..., ik)`` lives at storage position ``offset + sum(i_d * strides[d])``.
+Strides are counted in elements, as in PyTorch.
+
+The library has two halves.
+
+- The front end (``Tensor`` and the module functions) owns the metadata: offset,
+  shape, strides, broadcasting, dtype promotion, and the rules for views. It never
+  reads or writes a buffer itself.
+- A device owns memory and loops. The front end hands a device ``View`` records
+  ``(buffer, offset, shape, strides)`` and the device runs a kernel over them.
+  ``Device`` is the whole contract. ``PythonDevice`` implements it with
+  ``array.array`` buffers and Python loops.
+
+The file is the reference for the 16 lessons of the course. Inside each class, and
+then among the module functions, the code is ordered by lesson. ``chain.toml`` names
+the lesson that owns every definition.
+"""
+
+import array
+import builtins
+import itertools
+import math
+import operator
+from collections import namedtuple
+
+# =====================================================================================
+# The fixed layout: dtypes, the view record, and the device contract.
+# =====================================================================================
+
+# ---- dyad-storage-and-strides (given) ----
+
+
+class DType:
+    """An element type.
+
+    ``typecode`` is the ``array.array`` code that stores it and ``itemsize`` its size
+    in bytes. ``category`` orders the kinds for promotion: 0 for bool, 1 for integers,
+    2 for floats. ``python_type`` converts a Python value to this type the way a cast
+    does: ``int`` truncates toward zero and ``bool`` is true for anything nonzero.
+    """
+
+    def __init__(self, name, typecode, itemsize, category, python_type):
+        self.name = name
+        self.typecode = typecode
+        self.itemsize = itemsize
+        self.category = category
+        self.python_type = python_type
+
+    @property
+    def is_floating_point(self):
+        return self.category == 2
+
+    def __repr__(self):
+        return f"dyad.{self.name}"
+
+
+float32 = DType("float32", "f", 4, 2, float)
+float64 = DType("float64", "d", 8, 2, float)
+int64 = DType("int64", "q", 8, 1, int)
+bool = DType("bool", "B", 1, 0, builtins.bool)  # from here on, bool is the dtype
+
+# The Python type that a cast into an array.array of each typecode applies.
+_PYTHON_TYPE = {dtype.typecode: dtype.python_type for dtype in (float32, float64, int64, bool)}
+
+# What a kernel receives for each operand: a buffer of the device and the three numbers
+# that say which of its elements the operand covers.
+View = namedtuple("View", ["buffer", "offset", "shape", "strides"])
+
+
+class Device:
+    """The device contract: memory functions and kernels.
+
+    A buffer is whatever the device wants it to be. It holds ``n`` elements of one
+    dtype and it knows that dtype. Nothing outside the device looks inside a buffer.
+
+    Every ``View`` passed to one kernel call has the same shape. The front end has
+    already broadcast the operands (with stride 0) and cast them to the dtype the
+    operation computes in. A kernel never allocates and never returns a value. It
+    writes into the destination it was given.
+    """
+
+    name = "device"
+    dtypes = (float32, float64, int64, bool)
+
+    def supports(self, dtype):
+        """Whether this device can store ``dtype``."""
+        return dtype in self.dtypes
+
+    def __repr__(self):
+        return f"device(type='{self.name}')"
+
+    # Memory.
+
+    def allocate(self, n, dtype):
+        """Return a new buffer of ``n`` elements of ``dtype``, all zero."""
+        raise NotImplementedError
+
+    def upload(self, values, dtype):
+        """Return a new buffer holding the flat list ``values`` cast to ``dtype``."""
+        raise NotImplementedError
+
+    def download(self, buffer):
+        """Return every element of ``buffer`` as a flat list of Python values."""
+        raise NotImplementedError
+
+    def read(self, buffer, position):
+        """Return the element at ``position`` as a Python bool, int, or float."""
+        raise NotImplementedError
+
+    def write(self, buffer, position, value):
+        """Store the Python scalar ``value``, cast to the buffer's dtype, at ``position``."""
+        raise NotImplementedError
+
+    # Kernels.
+
+    def fill(self, dst, value):
+        """Set every element of ``dst`` to the Python scalar ``value``, cast to its dtype."""
+        raise NotImplementedError
+
+    def copy(self, dst, src):
+        """Set ``dst[i] = src[i]`` for every index ``i``, cast to the dtype of ``dst``."""
+        raise NotImplementedError
+
+    def unary(self, op, dst, src):
+        """Set ``dst[i] = op(src[i])``. ``op`` is a key of ``UNARY_FUNCTIONS``."""
+        raise NotImplementedError
+
+    def binary(self, op, dst, a, b):
+        """Set ``dst[i] = op(a[i], b[i])``. ``op`` is a key of ``BINARY_FUNCTIONS``.
+
+        ``a`` and ``b`` have one dtype. ``dst`` has that dtype, or bool for a
+        comparison. ``dst`` may be the same view as ``a`` (an in-place operation).
+        """
+        raise NotImplementedError
+
+    def where(self, dst, condition, a, b):
+        """Set ``dst[i] = a[i] if condition[i] else b[i]``. ``condition`` is bool."""
+        raise NotImplementedError
+
+    def reduce(self, op, dst, src):
+        """Fold ``src`` into ``dst``: ``dst[i] = op(dst[i], src[i])`` for every index ``i``.
+
+        ``dst`` has the shape of ``src`` and stride 0 on the reduced axes, so many
+        indices land on one destination element. The front end has set that element
+        to the starting value. ``op`` is ``add``, ``mul``, ``maximum``, ``minimum``,
+        ``logical_and``, or ``logical_or``.
+        """
+        raise NotImplementedError
+
+    def matmul(self, dst, a, b):
+        """Batched matrix product of ``a`` ``(B, n, m)`` and ``b`` ``(B, m, p)`` into ``dst``."""
+        raise NotImplementedError
+
+    def take(self, dst, src_buffer, positions):
+        """Set ``dst[i] = src_buffer[positions[i]]``. ``positions`` is an int64 view."""
+        raise NotImplementedError
+
+    def put(self, dst_buffer, positions, src):
+        """Set ``dst_buffer[positions[i]] = src[i]``. For a repeated position the last wins."""
+        raise NotImplementedError
+
+    def put_add(self, dst_buffer, positions, src):
+        """Add ``src[i]`` to ``dst_buffer[positions[i]]``. Repeated positions accumulate."""
+        raise NotImplementedError
+
+
+_devices = {}  # name -> Device, filled below and by register_device
+
+
+def _find_device(spec):
+    """Turn ``None`` (the default device), a registered name, or a ``Device`` into a ``Device``."""
+    if spec is None:
+        return _devices["python"]
+    if isinstance(spec, Device):
+        return spec
+    if spec not in _devices:
+        raise RuntimeError(
+            f"unknown device {spec!r}, the registered devices are {sorted(_devices)}"
+        )
+    return _devices[spec]
+
+
+# =====================================================================================
+# The python device.
+# =====================================================================================
+
+# ---- dyad-elementwise (given) ----
+# The scalar function behind each operator name. Python raises where IEEE arithmetic
+# returns inf or nan. These follow IEEE, as PyTorch does. Values from a bool buffer
+# arrive as the integers 0 and 1.
+
+
+def _div(a, b):
+    try:
+        return a / b
+    except ZeroDivisionError:
+        if a == 0 or math.isnan(a):
+            return math.nan
+        return math.copysign(math.inf, a) * math.copysign(1.0, b)
+
+
+def _pow(a, b):
+    if isinstance(a, int) and isinstance(b, int) and b < 0:
+        # PyTorch keeps the integer dtype: only 1 and -1 have a nonzero result.
+        return 1 if a == 1 else (-1) ** (b % 2) if a == -1 else 0
+    try:
+        result = a**b
+    except ZeroDivisionError:  # zero to a negative power
+        return math.copysign(math.inf, a) if b % 2 == 1 else math.inf
+    except OverflowError:
+        return math.inf if a > 0 or b % 2 == 0 else -math.inf
+    return math.nan if isinstance(result, complex) else result
+
+
+def _exp(a):
+    try:
+        return math.exp(a)
+    except OverflowError:
+        return math.inf
+
+
+def _log(a):
+    if a > 0:
+        return math.log(a)
+    return -math.inf if a == 0 else math.nan
+
+
+def _sqrt(a):
+    return math.sqrt(a) if a >= 0 else math.nan
+
+
+def _maximum(a, b):
+    return a if a >= b or math.isnan(a) else b  # a nan in either operand wins
+
+
+def _minimum(a, b):
+    return a if a <= b or math.isnan(a) else b
+
+
+UNARY_FUNCTIONS = {
+    "neg": operator.neg,
+    "abs": abs,
+    "exp": _exp,
+    "log": _log,
+    "sqrt": _sqrt,
+    "tanh": math.tanh,
+    "logical_not": operator.not_,
+}
+
+BINARY_FUNCTIONS = {
+    "add": operator.add,
+    "sub": operator.sub,
+    "mul": operator.mul,
+    "div": _div,
+    "pow": _pow,
+    "maximum": _maximum,
+    "minimum": _minimum,
+    "eq": operator.eq,
+    "ne": operator.ne,
+    "lt": operator.lt,
+    "le": operator.le,
+    "gt": operator.gt,
+    "ge": operator.ge,
+    "logical_and": operator.and_,
+    "logical_or": operator.or_,
+    "logical_xor": operator.xor,
+}
+
+_COMPARISONS = ("eq", "ne", "lt", "le", "gt", "ge")
+_LOGICAL = ("logical_and", "logical_or", "logical_xor")
+
+
+# ---- dyad-contiguity ----
+
+
+def strided_positions(view):
+    """Yield the storage position of every element of ``view`` in row-major order.
+
+    This is the odometer. The last axis is the fastest wheel: a run of ``n`` positions
+    ``step`` apart. When it finishes, the axis to its left advances by one stride. An
+    axis that reaches its size resets to zero (its stride is taken back ``size`` times)
+    and carries into the next axis to the left. Stride 0 needs no special case: the
+    wheel turns and the position stays.
+    """
+    _, offset, shape, strides = view
+    if 0 in shape:
+        return
+    if not shape:
+        yield offset
+        return
+    *outer_shape, n = shape
+    *outer_strides, step = strides
+    index = [0] * len(outer_shape)
+    row = offset
+    while True:
+        yield from range(row, row + n * step, step) if step else itertools.repeat(row, n)
+        for d in reversed(range(len(outer_shape))):
+            index[d] += 1
+            row += outer_strides[d]
+            if index[d] < outer_shape[d]:
+                break
+            index[d] = 0
+            row -= outer_strides[d] * outer_shape[d]
+        else:
+            return  # the carry ran off the left end: every element was visited
+
+
+# ---- dyad-storage-and-strides ----
+
+
+class PythonDevice(Device):
+    """The reference device: ``array.array`` buffers and Python loops."""
+
+    name = "python"
+
+    # ---- dyad-storage-and-strides: memory ----
+
+    def allocate(self, n, dtype):
+        return array.array(dtype.typecode, bytes(n * dtype.itemsize))
+
+    def upload(self, values, dtype):
+        return array.array(dtype.typecode, map(dtype.python_type, values))
+
+    def download(self, buffer):
+        return list(map(_PYTHON_TYPE[buffer.typecode], buffer))
+
+    def read(self, buffer, position):
+        return _PYTHON_TYPE[buffer.typecode](buffer[position])
+
+    def write(self, buffer, position, value):
+        buffer[position] = _PYTHON_TYPE[buffer.typecode](value)
+
+    # ---- dyad-contiguity: the strided loop ----
+
+    def fill(self, dst, value):
+        out = dst.buffer
+        value = _PYTHON_TYPE[out.typecode](value)
+        for position in strided_positions(dst):
+            out[position] = value
+
+    def copy(self, dst, src):
+        out, data = dst.buffer, src.buffer
+        cast = _PYTHON_TYPE[out.typecode]
+        for po, ps in zip(strided_positions(dst), strided_positions(src)):
+            out[po] = cast(data[ps])
+
+    # ---- dyad-elementwise: one loop for every operator ----
+
+    def unary(self, op, dst, src):
+        f = UNARY_FUNCTIONS[op]
+        out, data = dst.buffer, src.buffer
+        for po, ps in zip(strided_positions(dst), strided_positions(src)):
+            out[po] = f(data[ps])
+
+    def binary(self, op, dst, a, b):
+        f = BINARY_FUNCTIONS[op]
+        out, x, y = dst.buffer, a.buffer, b.buffer
+        for po, pa, pb in zip(strided_positions(dst), strided_positions(a), strided_positions(b)):
+            out[po] = f(x[pa], y[pb])
+
+    def where(self, dst, condition, a, b):
+        out, c, x, y = dst.buffer, condition.buffer, a.buffer, b.buffer
+        walk = zip(*map(strided_positions, (dst, condition, a, b)))
+        for po, pc, pa, pb in walk:
+            out[po] = x[pa] if c[pc] else y[pb]
+
+    # ---- dyad-reductions ----
+
+    def reduce(self, op, dst, src):
+        f = BINARY_FUNCTIONS[op]
+        out, data = dst.buffer, src.buffer
+        # dst has stride 0 on the reduced axes, so po stays put while ps moves along them.
+        for po, ps in zip(strided_positions(dst), strided_positions(src)):
+            out[po] = f(out[po], data[ps])
+
+    # ---- dyad-matmul ----
+
+    def matmul(self, dst, a, b):
+        batches, n, m = a.shape
+        p = b.shape[2]
+        out, x, y = dst.buffer, a.buffer, b.buffer
+        for batch in range(batches):
+            a0 = a.offset + batch * a.strides[0]
+            b0 = b.offset + batch * b.strides[0]
+            d0 = dst.offset + batch * dst.strides[0]
+            # Read each column of b once. Each row of a is then paired with every column.
+            columns = [
+                [y[b0 + k * b.strides[1] + j * b.strides[2]] for k in range(m)] for j in range(p)
+            ]
+            for i in range(n):
+                row = [x[a0 + i * a.strides[1] + k * a.strides[2]] for k in range(m)]
+                for j, column in enumerate(columns):
+                    out[d0 + i * dst.strides[1] + j * dst.strides[2]] = sum(
+                        map(operator.mul, row, column)
+                    )
+
+    # ---- dyad-index-tensors: kernels on storage positions ----
+
+    def take(self, dst, src_buffer, positions):
+        out, index = dst.buffer, positions.buffer
+        for po, pp in zip(strided_positions(dst), strided_positions(positions)):
+            out[po] = src_buffer[index[pp]]
+
+    def put(self, dst_buffer, positions, src):
+        index, data = positions.buffer, src.buffer
+        for pp, ps in zip(strided_positions(positions), strided_positions(src)):
+            dst_buffer[index[pp]] = data[ps]
+
+    def put_add(self, dst_buffer, positions, src):
+        index, data = positions.buffer, src.buffer
+        for pp, ps in zip(strided_positions(positions), strided_positions(src)):
+            dst_buffer[index[pp]] += data[ps]
+
+
+_devices["python"] = PythonDevice()
+
+
+# =====================================================================================
+# Storage and Tensor.
+# =====================================================================================
+
+# ---- dyad-storage-and-strides ----
+
+
+class Storage:
+    """A flat buffer on a device, its dtype, its length, and a version number.
+
+    Every view of a tensor shares one ``Storage``. ``_version`` counts the in-place
+    writes made through any of them.
+    """
+
+    def __init__(self, device, dtype, size=0, values=None):
+        """Allocate ``size`` zeros, or upload the flat list ``values``."""
+        if not device.supports(dtype):  # dyad-devices
+            raise TypeError(f"the {device.name} device does not support {dtype.name}")
+        self.device = device
+        self.dtype = dtype
+        self.size = size if values is None else len(values)
+        if values is None:
+            self.buffer = device.allocate(size, dtype)
+        else:
+            self.buffer = device.upload(values, dtype)
+        self._version = 0
+
+    def tolist(self):
+        """Every element of the buffer, in storage order."""
+        return self.device.download(self.buffer)
+
+
+def _contiguous_strides(shape):
+    """The strides of a row-major layout: each stride is the product of the sizes to its right.
+
+    A size of 0 counts as 1, as in PyTorch.
+    """
+    strides = [1] * len(shape)
+    for d in range(len(shape) - 2, -1, -1):
+        strides[d] = strides[d + 1] * max(shape[d + 1], 1)
+    return tuple(strides)
+
+
+def _scalar_dtype(value):
+    """The dtype PyTorch gives a Python scalar: bool, int64, or the default float32."""
+    if isinstance(value, builtins.bool):
+        return bool
+    if isinstance(value, int):
+        return int64
+    if isinstance(value, float):
+        return float32
+    raise TypeError(f"expected a bool, an int, or a float, but got {type(value).__name__}")
+
+
+def _normalize_dim(dim, ndim):
+    """Wrap a negative ``dim`` and raise PyTorch's error when it is out of range.
+
+    A 0-d tensor accepts 0 and -1, as in PyTorch.
+    """
+    limit = max(ndim, 1)
+    if not -limit <= dim < limit:
+        raise IndexError(
+            f"Dimension out of range (expected to be in range of [{-limit}, {limit - 1}], "
+            f"but got {dim})"
+        )
+    return dim % limit
+
+
+def _unpack(args):
+    """Accept sizes or dims as separate arguments or as one sequence: ``f(2, 3)``, ``f((2, 3))``."""
+    if not args:
+        raise TypeError("missing the sizes or dims")
+    if len(args) == 1 and isinstance(args[0], (tuple, list)):
+        return tuple(args[0])
+    return tuple(args)
+
+
+def _has_tensor_index(index):
+    """Whether an index tuple holds a list or a tensor with axes. A 0-d tensor acts as an int."""
+    return any(
+        isinstance(item, list) or (isinstance(item, Tensor) and item.ndim > 0) for item in index
+    )
+
+
+def _format_tensor(t):
+    """The text of ``repr(t)``, laid out the way PyTorch prints a tensor."""
+
+    def flatten(value):
+        if isinstance(value, list):
+            for child in value:
+                yield from flatten(child)
+        else:
+            yield value
+
+    values = t.tolist()
+    items = list(flatten(values))
+    finite = [v for v in items if isinstance(v, float) and math.isfinite(v)]
+    whole = all(v == int(v) for v in finite)
+
+    def text(v):
+        if not isinstance(v, float) or not math.isfinite(v):
+            return str(v)
+        return f"{v:.0f}." if whole else f"{v:.4f}"
+
+    width = max((len(text(v)) for v in items), default=0)
+
+    def nest(value, depth, levels):
+        if not isinstance(value, list):
+            return text(value).rjust(width if levels else 0)
+        if levels == 1:
+            return "[" + ", ".join(nest(child, depth + 1, 0).rjust(width) for child in value) + "]"
+        gap = ",\n" + "\n" * (levels - 2) + " " * (len("tensor(") + depth + 1)
+        return "[" + gap.join(nest(child, depth + 1, levels - 1) for child in value) + "]"
+
+    body, suffix = nest(values, 0, t.ndim), ""
+    if t.numel() == 0:
+        body = "[]"
+        suffix += f", size={t.shape}" if t.ndim > 1 else ""
+    if t.dtype is float64:
+        suffix += f", dtype={t.dtype!r}"
+    if t._storage.device.name != "python":
+        suffix += f", device='{t._storage.device.name}'"
+    return f"tensor({body}{suffix})"
+
+
+class Tensor:
+    """A view of a storage: an offset, a shape, and strides.
+
+    ``_base`` is ``None`` for a tensor that owns its storage. For a view it is the
+    tensor the storage was first made for (the root, not the parent view).
+    """
+
+    # ---- dyad-storage-and-strides ----
+
+    def __init__(self, storage, shape, strides=None, offset=0):
+        self._storage = storage
+        self.shape = tuple(shape)
+        self._strides = _contiguous_strides(self.shape) if strides is None else tuple(strides)
+        self._offset = offset
+        self._base = None
+
+    def __repr__(self):
+        return _format_tensor(self)
+
+    @property
+    def dtype(self):
+        return self._storage.dtype
+
+    @property
+    def ndim(self):
+        return len(self.shape)
+
+    @property
+    def _version(self):
+        return self._storage._version
+
+    def dim(self):
+        return len(self.shape)
+
+    def size(self, dim=None):
+        return self.shape if dim is None else self.shape[_normalize_dim(dim, self.ndim)]
+
+    def stride(self, dim=None):
+        return self._strides if dim is None else self._strides[_normalize_dim(dim, self.ndim)]
+
+    def storage_offset(self):
+        return self._offset
+
+    def numel(self):
+        return math.prod(self.shape)
+
+    def __len__(self):
+        if self.ndim == 0:
+            raise TypeError("len() of a 0-d tensor")
+        return self.shape[0]
+
+    def item(self):
+        """The one element of a one-element tensor, as a Python value."""
+        if self.numel() != 1:
+            raise RuntimeError(
+                f"a Tensor with {self.numel()} elements cannot be converted to Scalar"
+            )
+        return self._storage.device.read(self._storage.buffer, self._offset)
+
+    def __bool__(self):
+        if self.numel() != 1:
+            raise RuntimeError("Boolean value of Tensor with more than one value is ambiguous")
+        return builtins.bool(self.item())
+
+    def tolist(self):
+        """The elements as nested lists, each read through the address formula."""
+        read, buffer = self._storage.device.read, self._storage.buffer
+
+        def walk(d, position):
+            if d == self.ndim:
+                return read(buffer, position)
+            stride = self._strides[d]
+            return [walk(d + 1, position + i * stride) for i in range(self.shape[d])]
+
+        return walk(0, self._offset)
+
+    def _make_view(self, shape, strides, offset):
+        """A tensor over the same storage. Its ``_base`` is the root of ``self``."""
+        view = Tensor(self._storage, shape, strides, offset)
+        view._base = self if self._base is None else self._base  # dyad-index-views
+        return view
+
+    # ---- dyad-index-views ----
+
+    def __index__(self):
+        """A 0-d int64 tensor can stand in for a Python int, for example as an index."""
+        if self.ndim != 0 or self.dtype is not int64:
+            raise TypeError("only a 0-d int64 tensor can be used as an integer")
+        return self.item()
+
+    def __getitem__(self, index):
+        """Basic indexing with integers, slices, ``None``, and ``...``. Returns a view."""
+        index = index if isinstance(index, tuple) else (index,)
+        if _has_tensor_index(index):
+            return self._getitem_tensors(index)  # dyad-index-tensors
+        specified = sum(1 for item in index if item is not None and item is not Ellipsis)
+        if specified > self.ndim:
+            raise IndexError(f"too many indices for tensor of dimension {self.ndim}")
+        shape, strides, offset = [], [], self._offset
+        d = 0  # the next axis of self that an index item consumes
+        expanded = False
+        for item in index:
+            if item is None:
+                # A new axis of size 1. PyTorch gives it the stride that unsqueeze would.
+                shape.append(1)
+                strides.append(self.shape[d] * self._strides[d] if d < self.ndim else 1)
+            elif item is Ellipsis:
+                # The first "..." stands for every axis that no other item names.
+                skipped = 0 if expanded else self.ndim - specified
+                shape.extend(self.shape[d : d + skipped])
+                strides.extend(self._strides[d : d + skipped])
+                d += skipped
+                expanded = True
+            elif isinstance(item, slice):
+                if item.step is not None and item.step < 0:
+                    raise ValueError("step must be greater than zero")
+                start, stop, step = item.indices(self.shape[d])
+                offset += start * self._strides[d]
+                shape.append(len(range(start, stop, step)))
+                strides.append(self._strides[d] * step)
+                d += 1
+            else:
+                try:
+                    i = operator.index(item)
+                except TypeError:
+                    raise IndexError(
+                        "only integers, slices (`:`), ellipsis (`...`), None and int64 or "
+                        f"bool tensors are valid indices (got {type(item).__name__})"
+                    ) from None
+                size = self.shape[d]
+                if not -size <= i < size:
+                    raise IndexError(
+                        f"index {i} is out of bounds for dimension {d} with size {size}"
+                    )
+                offset += (i % size) * self._strides[d]
+                d += 1
+        shape.extend(self.shape[d:])
+        strides.extend(self._strides[d:])
+        return self._make_view(shape, strides, offset)
+
+    def __setitem__(self, index, value):
+        """Write through the view that ``index`` selects."""
+        index = index if isinstance(index, tuple) else (index,)
+        if _has_tensor_index(index):
+            self._setitem_tensors(index, value)  # dyad-index-tensors
+            return
+        target = self[index]
+        if isinstance(value, Tensor):
+            target.copy_(value)  # dyad-inplace
+        elif target.ndim > 0:
+            target.fill_(value)  # dyad-inplace
+        else:
+            storage = self._storage
+            storage.device.write(storage.buffer, target._offset, value)
+            storage._version += 1
+
+    # ---- dyad-permute-squeeze ----
+
+    def permute(self, *dims):
+        """Reorder the axes: axis ``k`` of the result is axis ``dims[k]`` of ``self``."""
+        dims = _unpack(dims)
+        if len(dims) != self.ndim:
+            raise RuntimeError(
+                "permute(): number of dimensions in the tensor input does not match the length "
+                f"of the desired ordering of dimensions i.e. input.dim() = {self.ndim} is not "
+                f"equal to len(dims) = {len(dims)}"
+            )
+        dims = [_normalize_dim(d, self.ndim) for d in dims]
+        if len(set(dims)) != len(dims):
+            raise RuntimeError("permute(): duplicate dims are not allowed.")
+        return self._make_view(
+            [self.shape[d] for d in dims], [self._strides[d] for d in dims], self._offset
+        )
+
+    def transpose(self, dim0, dim1):
+        dims = list(range(self.ndim))
+        dim0, dim1 = _normalize_dim(dim0, self.ndim), _normalize_dim(dim1, self.ndim)
+        if self.ndim > 0:
+            dims[dim0], dims[dim1] = dim1, dim0
+        return self.permute(dims)
+
+    @property
+    def mT(self):
+        """The last two axes swapped."""
+        if self.ndim == 0:
+            return self
+        if self.ndim == 1:
+            raise RuntimeError(
+                "tensor.mT is only supported on matrices or batches of matrices. "
+                f"Got {self.ndim}-D tensor."
+            )
+        return self.transpose(-2, -1)
+
+    def squeeze(self, dim=None):
+        """Drop axes of size 1: all of them, or those among ``dim`` (an int or a tuple)."""
+        if dim is None:
+            chosen = range(self.ndim)
+        else:
+            dims = dim if isinstance(dim, (tuple, list)) else (dim,)
+            chosen = [_normalize_dim(d, self.ndim) for d in dims]
+            if len(set(chosen)) != len(chosen):
+                raise RuntimeError("dim appears multiple times in the list of dims")
+        keep = [d for d in range(self.ndim) if not (d in chosen and self.shape[d] == 1)]
+        return self._make_view(
+            [self.shape[d] for d in keep], [self._strides[d] for d in keep], self._offset
+        )
+
+    def unsqueeze(self, dim):
+        """Insert an axis of size 1 at ``dim``."""
+        dim = _normalize_dim(dim, self.ndim + 1)
+        # Any stride would do for an axis of size 1. PyTorch picks the one that keeps
+        # a contiguous tensor contiguous: the span of the axis that now follows it.
+        stride = self.shape[dim] * self._strides[dim] if dim < self.ndim else 1
+        return self._make_view(
+            self.shape[:dim] + (1,) + self.shape[dim:],
+            self._strides[:dim] + (stride,) + self._strides[dim:],
+            self._offset,
+        )
+
+    # ---- dyad-contiguity ----
+
+    def _operand(self):
+        """The record a kernel takes for this tensor."""
+        return View(self._storage.buffer, self._offset, self.shape, self._strides)
+
+    def is_contiguous(self):
+        """Whether row-major order visits storage positions offset, offset + 1, and so on.
+
+        Each stride must equal the product of the sizes to its right. Axes of size 1
+        are skipped because their stride is never used, and an empty tensor is
+        contiguous.
+        """
+        if self.numel() == 0:
+            return True
+        expected = 1
+        for size, stride in zip(reversed(self.shape), reversed(self._strides)):
+            if size == 1:
+                continue
+            if stride != expected:
+                return False
+            expected *= size
+        return True
+
+    def clone(self):
+        """A copy with its own storage, laid out contiguously."""
+        out = zeros(self.shape, dtype=self.dtype, device=self._storage.device)
+        self._storage.device.copy(out._operand(), self._operand())
+        return out
+
+    def contiguous(self):
+        """``self`` when it is already contiguous, otherwise a contiguous copy."""
+        return self if self.is_contiguous() else self.clone()
+
+    # ---- dyad-as-strided ----
+
+    def as_strided(self, size, stride, storage_offset=None):
+        """A view with the given shape, strides, and offset. Every other view is one of these."""
+        size, stride = tuple(size), tuple(stride)
+        offset = self._offset if storage_offset is None else storage_offset
+        if len(size) != len(stride):
+            raise RuntimeError(
+                f"mismatch in length of strides and shape: {len(stride)} and {len(size)}"
+            )
+        if any(s < 0 for s in stride):
+            raise RuntimeError(
+                "as_strided: Negative strides are not supported at the moment, "
+                f"got strides: {list(stride)}"
+            )
+        if math.prod(size) > 0:
+            last = offset + sum((n - 1) * s for n, s in zip(size, stride))
+            if last >= self._storage.size:
+                raise RuntimeError(
+                    f"setStorage: sizes {list(size)}, strides {list(stride)}, storage offset "
+                    f"{offset} requiring a storage size of {last + 1} are out of bounds for "
+                    f"storage of size {self._storage.size}"
+                )
+        return self._make_view(size, stride, offset)
+
+    def diagonal(self, offset=0, dim1=0, dim2=1):
+        """The diagonal of axes ``dim1`` and ``dim2``, as a new last axis."""
+        dim1, dim2 = _normalize_dim(dim1, self.ndim), _normalize_dim(dim2, self.ndim)
+        if dim1 == dim2:
+            raise RuntimeError(f"diagonal dimensions cannot be identical {dim1}, {dim2}")
+        rows, columns = self.shape[dim1], self.shape[dim2]
+        start = self._offset
+        if offset >= 0:
+            length = max(min(rows, columns - offset), 0)
+            start += offset * self._strides[dim2] if length else 0
+        else:
+            length = max(min(rows + offset, columns), 0)
+            start -= offset * self._strides[dim1] if length else 0
+        rest = [d for d in range(self.ndim) if d not in (dim1, dim2)]
+        # One step along the diagonal is one step along each of the two axes.
+        return self.as_strided(
+            [self.shape[d] for d in rest] + [length],
+            [self._strides[d] for d in rest] + [self._strides[dim1] + self._strides[dim2]],
+            start,
+        )
+
+    def unfold(self, dim, size, step):
+        """Sliding windows of ``size`` elements, ``step`` apart, along ``dim``.
+
+        Axis ``dim`` counts the windows and a new last axis runs inside a window.
+        """
+        dim = _normalize_dim(dim, self.ndim)
+        length = self.shape[dim] if self.ndim else 1
+        if size > length:
+            raise RuntimeError(
+                f"maximum size for tensor at dimension {dim} is {length} but size is {size}"
+            )
+        if step <= 0:
+            raise RuntimeError(f"step is {step} but must be > 0")
+        if self.ndim == 0:
+            return self.as_strided((size,), (1,))
+        shape, strides = list(self.shape), list(self._strides)
+        shape[dim] = (length - size) // step + 1
+        strides[dim] = self._strides[dim] * step
+        return self.as_strided(shape + [size], strides + [self._strides[dim]])
+
+    # ---- dyad-expand-broadcast ----
+
+    def expand(self, *sizes):
+        """Broadcast to ``sizes`` without copying: a stretched or new axis gets stride 0.
+
+        Shapes align from the right. ``-1`` keeps the size of an existing axis.
+        """
+        sizes = _unpack(sizes)
+        if len(sizes) < self.ndim:
+            raise RuntimeError(
+                f"expand: the number of sizes provided ({len(sizes)}) must be greater or equal "
+                f"to the number of dimensions in the tensor ({self.ndim})"
+            )
+        shape, strides = [0] * len(sizes), [0] * len(sizes)
+        for i in range(len(sizes) - 1, -1, -1):
+            d = i - (len(sizes) - self.ndim)  # the axis of self under result axis i
+            if d >= 0:
+                size, stride = self.shape[d], self._strides[d]
+            else:
+                # A new leading axis starts as an unsqueezed axis of size 1.
+                size = 1
+                stride = shape[i + 1] * strides[i + 1] if i + 1 < len(sizes) else 0
+            target = sizes[i]
+            if target == -1:
+                if d < 0:
+                    raise RuntimeError(
+                        "The expanded size of the tensor (-1) isn't allowed in a leading, "
+                        f"non-existing dimension {i}"
+                    )
+                target = size
+            if size != target:
+                if size != 1 or target < 0:
+                    raise RuntimeError(
+                        f"The expanded size of the tensor ({target}) must match the existing "
+                        f"size ({size}) at non-singleton dimension {i}.  Target sizes: "
+                        f"{list(sizes)}.  Tensor sizes: {list(self.shape)}"
+                    )
+                size, stride = target, 0  # one stored element serves the whole axis
+            shape[i], strides[i] = size, stride
+        return self._make_view(shape, strides, self._offset)
+
+    # ---- dyad-view-reshape ----
+
+    def view(self, *shape):
+        """The same elements under a new shape, with no copy. Raises when no strides express it."""
+        shape = _infer_size(_unpack(shape), self.numel())
+        strides = _view_strides(self.shape, self._strides, shape)
+        if strides is None:
+            raise RuntimeError(
+                "view size is not compatible with input tensor's size and stride (at least one "
+                "dimension spans across two contiguous subspaces). Use .reshape(...) instead."
+            )
+        return self._make_view(shape, strides, self._offset)
+
+    def reshape(self, *shape):
+        """A view when one exists, otherwise a contiguous copy with the new shape."""
+        shape = _infer_size(_unpack(shape), self.numel())
+        strides = _view_strides(self.shape, self._strides, shape)
+        if strides is None:
+            return Tensor(self.clone()._storage, shape)
+        return self._make_view(shape, strides, self._offset)
+
+    def flatten(self, start_dim=0, end_dim=-1):
+        """Merge axes ``start_dim`` through ``end_dim`` into one."""
+        if self.ndim == 0:
+            return self.reshape(1)
+        start, end = _normalize_dim(start_dim, self.ndim), _normalize_dim(end_dim, self.ndim)
+        if start > end:
+            raise RuntimeError("flatten() has invalid args: start_dim cannot come after end_dim")
+        if start == end:
+            return self
+        merged = math.prod(self.shape[start : end + 1])
+        return self.reshape(self.shape[:start] + (merged,) + self.shape[end + 1 :])
+
+    def unflatten(self, dim, sizes):
+        """Split axis ``dim`` into axes of the given ``sizes``. One of them may be -1."""
+        if self.ndim == 0:
+            raise RuntimeError("Dimension specified as 0 but tensor has no dimensions")
+        dim = _normalize_dim(dim, self.ndim)
+        try:
+            sizes = _infer_size(tuple(sizes), self.shape[dim])
+        except RuntimeError:
+            raise RuntimeError(
+                f"unflatten: Provided sizes {list(sizes)} don't multiply up to the size of dim "
+                f"{dim} ({self.shape[dim]}) in the input tensor"
+            ) from None
+        return self.view(self.shape[:dim] + sizes + self.shape[dim + 1 :])
+
+    # ---- dyad-dtypes ----
+
+    def to(self, target):
+        """Convert to a dtype, or move to a device. Returns ``self`` when nothing changes."""
+        if not isinstance(target, DType):
+            return self._to_device(target)  # dyad-devices
+        if target is self.dtype:
+            return self
+        # The copy kernel casts to the dtype of its destination.
+        out = zeros(self.shape, dtype=target, device=self._storage.device)
+        self._storage.device.copy(out._operand(), self._operand())
+        return out
+
+    def float(self):
+        return self.to(float32)
+
+    def double(self):
+        return self.to(float64)
+
+    def long(self):
+        return self.to(int64)
+
+    def bool(self):
+        return self.to(bool)
+
+    # ---- dyad-elementwise ----
+
+    def __add__(self, other):
+        return _binary_op("add", self, other)
+
+    def __radd__(self, other):
+        return _binary_op("add", other, self)
+
+    def __sub__(self, other):
+        return _binary_op("sub", self, other)
+
+    def __rsub__(self, other):
+        return _binary_op("sub", other, self)
+
+    def __mul__(self, other):
+        return _binary_op("mul", self, other)
+
+    def __rmul__(self, other):
+        return _binary_op("mul", other, self)
+
+    def __truediv__(self, other):
+        return _binary_op("div", self, other)
+
+    def __rtruediv__(self, other):
+        return _binary_op("div", other, self)
+
+    def __pow__(self, exponent):
+        if isinstance(exponent, int) and exponent < 0 and not self.dtype.is_floating_point:
+            raise RuntimeError("Integers to negative integer powers are not allowed.")
+        return _binary_op("pow", self, exponent)
+
+    def __rpow__(self, base):
+        return _binary_op("pow", base, self)
+
+    def __neg__(self):
+        if self.dtype is bool:
+            raise RuntimeError(
+                "Negation, the `-` operator, on a bool tensor is not supported. If you are "
+                "trying to invert a mask, use the `~` or `logical_not()` operator instead."
+            )
+        return _unary_op("neg", self)
+
+    def abs(self):
+        if self.dtype is bool:
+            raise RuntimeError("abs is not implemented for bool tensors")
+        return _unary_op("abs", self)
+
+    def exp(self):
+        return _unary_op("exp", self, floating=True)
+
+    def log(self):
+        return _unary_op("log", self, floating=True)
+
+    def sqrt(self):
+        return _unary_op("sqrt", self, floating=True)
+
+    def tanh(self):
+        return _unary_op("tanh", self, floating=True)
+
+    def __eq__(self, other):
+        return _binary_op("eq", self, other)
+
+    def __ne__(self, other):
+        return _binary_op("ne", self, other)
+
+    def __lt__(self, other):
+        return _binary_op("lt", self, other)
+
+    def __le__(self, other):
+        return _binary_op("le", self, other)
+
+    def __gt__(self, other):
+        return _binary_op("gt", self, other)
+
+    def __ge__(self, other):
+        return _binary_op("ge", self, other)
+
+    def __hash__(self):
+        return id(self)  # defining __eq__ would otherwise make tensors unhashable
+
+    def maximum(self, other):
+        return maximum(self, other)
+
+    def minimum(self, other):
+        return minimum(self, other)
+
+    def logical_and(self, other):
+        return _binary_op("logical_and", self, other)
+
+    def logical_or(self, other):
+        return _binary_op("logical_or", self, other)
+
+    def logical_xor(self, other):
+        return _binary_op("logical_xor", self, other)
+
+    def logical_not(self):
+        return _unary_op("logical_not", self.to(bool))
+
+    def __and__(self, other):
+        return _mask_op("logical_and", self, other)
+
+    def __or__(self, other):
+        return _mask_op("logical_or", self, other)
+
+    def __xor__(self, other):
+        return _mask_op("logical_xor", self, other)
+
+    def __invert__(self):
+        return _mask_op("logical_not", self, self)
+
+    # ---- dyad-inplace ----
+
+    def add_(self, other):
+        return _inplace_op("add", self, other)
+
+    def sub_(self, other):
+        return _inplace_op("sub", self, other)
+
+    def mul_(self, other):
+        return _inplace_op("mul", self, other)
+
+    def div_(self, other):
+        return _inplace_op("div", self, other)
+
+    def __iadd__(self, other):
+        return self.add_(other)
+
+    def __isub__(self, other):
+        return self.sub_(other)
+
+    def __imul__(self, other):
+        return self.mul_(other)
+
+    def __itruediv__(self, other):
+        return self.div_(other)
+
+    def fill_(self, value):
+        """Set every element to ``value``, a Python scalar or a 0-d tensor."""
+        if isinstance(value, Tensor):
+            if value.ndim != 0:
+                raise RuntimeError(
+                    "fill_ only supports 0-dimension value tensor but got tensor with "
+                    f"{value.ndim} dimensions."
+                )
+            value = value.item()
+        # PyTorch allows fill_ on an expanded tensor: every write stores the same value.
+        self._storage.device.fill(self._operand(), value)
+        self._storage._version += 1
+        return self
+
+    def zero_(self):
+        return self.fill_(0)
+
+    def copy_(self, src):
+        """Copy ``src`` into ``self``, broadcast to its shape and cast to its dtype."""
+        device = _common_device(self, src)
+        _check_no_internal_overlap(self)
+        _check_no_partial_overlap(self, src)
+        device.copy(self._operand(), src.expand(self.shape)._operand())
+        self._storage._version += 1
+        return self
+
+    # ---- dyad-reductions ----
+
+    def sum(self, dim=None, keepdim=False):
+        source = self if self.dtype.is_floating_point else self.to(int64)
+        return _reduce("add", source, dim, keepdim, initial=0)
+
+    def prod(self, dim=None, keepdim=False):
+        if dim is not None and not isinstance(dim, int):
+            raise TypeError("prod() takes one dim, an int")
+        source = self if self.dtype.is_floating_point else self.to(int64)
+        return _reduce("mul", source, dim, keepdim, initial=1)
+
+    def mean(self, dim=None, keepdim=False):
+        if not self.dtype.is_floating_point:
+            raise RuntimeError(
+                "mean(): could not infer output dtype. Input dtype must be either a floating "
+                f"point or complex dtype. Got: {self.dtype.name}"
+            )
+        count = math.prod(self.shape[d] for d in _reduction_dims(dim, self.ndim))
+        return self.sum(dim, keepdim) / count
+
+    def amax(self, dim=(), keepdim=False):
+        return _reduce("maximum", self, dim, keepdim)
+
+    def amin(self, dim=(), keepdim=False):
+        return _reduce("minimum", self, dim, keepdim)
+
+    def all(self, dim=None, keepdim=False):
+        if isinstance(dim, (tuple, list)) and not dim:
+            return self != 0  # unlike sum, all and any over an empty tuple reduce nothing
+        return _reduce("logical_and", self.to(bool), dim, keepdim, initial=True)
+
+    def any(self, dim=None, keepdim=False):
+        if isinstance(dim, (tuple, list)) and not dim:
+            return self != 0
+        return _reduce("logical_or", self.to(bool), dim, keepdim, initial=False)
+
+    def argmax(self, dim=None, keepdim=False):
+        _check_arg_reduce(self, dim)
+        return _arg_reduce("maximum", self, dim, keepdim)
+
+    def argmin(self, dim=None, keepdim=False):
+        _check_arg_reduce(self, dim)
+        return _arg_reduce("minimum", self, dim, keepdim)
+
+    def max(self, dim=None, keepdim=False):
+        """The largest element, or ``(values, indices)`` along the one axis ``dim``."""
+        if dim is None and not keepdim:
+            return self.amax()
+        if not isinstance(dim, int):
+            raise TypeError("max() takes one dim, an int")
+        return MaxResult(self.amax(dim, keepdim), _arg_reduce("maximum", self, dim, keepdim))
+
+    def min(self, dim=None, keepdim=False):
+        """The smallest element, or ``(values, indices)`` along the one axis ``dim``."""
+        if dim is None and not keepdim:
+            return self.amin()
+        if not isinstance(dim, int):
+            raise TypeError("min() takes one dim, an int")
+        return MinResult(self.amin(dim, keepdim), _arg_reduce("minimum", self, dim, keepdim))
+
+    # ---- dyad-matmul ----
+
+    def matmul(self, other):
+        return matmul(self, other)
+
+    def __matmul__(self, other):
+        return matmul(self, other) if isinstance(other, Tensor) else NotImplemented
+
+    # ---- dyad-index-tensors ----
+
+    def _getitem_tensors(self, index):
+        """Indexing where some item is an int64 tensor, a bool mask, or a list. Returns a copy."""
+        device = self._storage.device
+        source, indices = _split_index(self, index)
+        positions = _index_positions(source, indices)
+        out = zeros(positions.shape, dtype=self.dtype, device=device)
+        device.take(out._operand(), self._storage.buffer, positions._operand())
+        return out
+
+    def _setitem_tensors(self, index, value):
+        """Assignment through tensor indices. For a repeated index the last value wins."""
+        device = self._storage.device
+        source, indices = _split_index(self, index)
+        positions = _index_positions(source, indices)
+        if not isinstance(value, Tensor):
+            value = tensor(value, dtype=self.dtype, device=device)
+        elif value.dtype is not self.dtype:
+            raise RuntimeError(
+                "Index put requires the source and destination dtypes match, got "
+                f"{self.dtype.name} for the destination and {value.dtype.name} for the source."
+            )
+        try:
+            value = value.expand(positions.shape)
+        except RuntimeError:
+            raise RuntimeError(
+                f"shape mismatch: value tensor of shape {list(value.shape)} cannot be broadcast "
+                f"to indexing result of shape {list(positions.shape)}"
+            ) from None
+        _common_device(self, value).put(
+            self._storage.buffer, positions._operand(), value._operand()
+        )
+        self._storage._version += 1
+
+    def gather(self, dim, index):
+        """``out[i][j][k] = self[index[i][j][k]][j][k]`` for ``dim == 0``, and so on per axis."""
+        device = _common_device(self, index)
+        dim = _normalize_dim(dim, self.ndim)
+        positions = _positions_along(self, dim, index, "index")
+        out = zeros(index.shape, dtype=self.dtype, device=device)
+        device.take(out._operand(), self._storage.buffer, positions._operand())
+        return out
+
+    def scatter_(self, dim, index, src):
+        """``self[index[i][j][k]][j][k] = src[i][j][k]`` for ``dim == 0``. ``src`` may be a scalar.
+
+        Where two entries of ``index`` name one element, one of the writes wins.
+        """
+        return _scatter("put", self, dim, index, src)
+
+    def scatter_add_(self, dim, index, src):
+        """Like ``scatter_``, but values that land on one element are added to it."""
+        return _scatter("put_add", self, dim, index, src)
+
+    def index_select(self, dim, index):
+        """The slices of ``self`` along ``dim`` picked by the 1-D int64 tensor ``index``. A copy."""
+        dim = _normalize_dim(dim, self.ndim)
+        if index.ndim > 1:
+            raise IndexError("index_select(): Index is supposed to be a vector")
+        index = _checked_index(index.reshape(-1), self.shape[dim], dim, RuntimeError)
+        return self[(slice(None),) * dim + (index,)]
+
+    def index_add_(self, dim, index, source):
+        """``self[index[i]] += source[i]`` along ``dim``. A repeated index accumulates."""
+        device = _common_device(self, index, source)
+        dim = _normalize_dim(dim, self.ndim)
+        if index.ndim != 1 or index.shape[0] != source.shape[dim]:
+            raise RuntimeError(
+                f"index_add_(): Number of indices ({index.numel()}) should be equal to "
+                f"source.size(dim): ({source.shape[dim]}), for dim: {dim}"
+            )
+        if source.dtype is not self.dtype:
+            raise RuntimeError(
+                f"index_add_(): self ({self.dtype.name}) and source ({source.dtype.name}) "
+                "must have the same scalar type"
+            )
+        expected = self.shape[:dim] + source.shape[dim : dim + 1] + self.shape[dim + 1 :]
+        if source.shape != expected:
+            raise RuntimeError(
+                "source tensor shape must match self tensor shape, excluding the specified "
+                f"dimension. Got self.shape = {list(self.shape)} source.shape = "
+                f"{list(source.shape)}"
+            )
+        # Shape the index so that it runs along axis dim and broadcasts over the others.
+        along = [1] * self.ndim
+        along[dim] = index.shape[0]
+        index = index.reshape(along).expand(source.shape)
+        positions = _positions_along(self, dim, index, "source")
+        _check_no_internal_overlap(self)
+        device.put_add(self._storage.buffer, positions._operand(), source._operand())
+        self._storage._version += 1
+        return self
+
+    def masked_fill(self, mask, value):
+        """A copy of ``self`` with ``value`` wherever the bool tensor ``mask`` is true."""
+        if mask.dtype is not bool:
+            raise RuntimeError(
+                f"masked_fill only supports boolean masks, but got dtype {mask.dtype.name}"
+            )
+        if isinstance(value, Tensor):
+            value = value.item()
+        value = tensor(value, dtype=self.dtype, device=self._storage.device)
+        return where(mask, value, self)
+
+    def nonzero(self):
+        """The indices of the nonzero elements: an int64 tensor of shape ``(count, ndim)``.
+
+        The size of the result depends on the data, so the mask is downloaded and
+        the rows are built on the host.
+        """
+        flags = (self != 0)._storage.tolist()  # a new tensor: its storage is exactly its elements
+        every_index = itertools.product(*map(range, self.shape))
+        rows = [index for index, flag in zip(every_index, flags) if flag]
+        flat = [i for index in rows for i in index]
+        storage = Storage(self._storage.device, int64, values=flat)
+        return Tensor(storage, (len(rows), self.ndim))
+
+    # ---- dyad-join-split ----
+
+    def split(self, split_size_or_sections, dim=0):
+        """Views of consecutive pieces along ``dim``.
+
+        An int gives pieces of that size (the last may be smaller). A list gives the sizes.
+        """
+        if self.ndim == 0:
+            raise RuntimeError("split expects at least a 1-dimensional tensor")
+        dim = _normalize_dim(dim, self.ndim)
+        length = self.shape[dim]
+        if isinstance(split_size_or_sections, int):
+            size = split_size_or_sections
+            if size < 0 or (size == 0 and length > 0):
+                raise RuntimeError(
+                    "split_size can only be 0 if dimension size is 0, but got dimension size "
+                    f"of {length}"
+                )
+            sizes = [min(size, length - start) for start in range(0, length, max(size, 1))]
+            sizes = sizes or [0]
+        else:
+            sizes = list(split_size_or_sections)
+            if sum(sizes) != length:
+                raise RuntimeError(
+                    f"split_with_sizes expects split_sizes to sum exactly to {length} (input "
+                    f"tensor's size at dimension {dim}), but got split_sizes={sizes}"
+                )
+        pieces, start = [], 0
+        for size in sizes:
+            pieces.append(self[(slice(None),) * dim + (slice(start, start + size),)])
+            start += size
+        return tuple(pieces)
+
+    def chunk(self, chunks, dim=0):
+        """Views of at most ``chunks`` pieces along ``dim``, each of size ``ceil(n / chunks)``."""
+        if self.ndim == 0:
+            raise RuntimeError("chunk expects at least a 1-dimensional tensor")
+        if chunks <= 0:
+            raise RuntimeError(f"chunk expects `chunks` to be greater than 0, got: {chunks}")
+        length = self.shape[_normalize_dim(dim, self.ndim)]
+        if length == 0:
+            return self.split([0] * chunks, dim)
+        return self.split(-(-length // chunks), dim)
+
+    def unbind(self, dim=0):
+        """A tuple of the slices along ``dim``, each a view with that axis removed."""
+        if self.ndim == 0:
+            raise IndexError("Dimension specified as 0 but tensor has no dimensions")
+        dim = _normalize_dim(dim, self.ndim)
+        return tuple(self[(slice(None),) * dim + (i,)] for i in range(self.shape[dim]))
+
+    # ---- dyad-devices ----
+
+    @property
+    def device(self):
+        """The device of the storage."""
+        return self._storage.device
+
+    def _to_device(self, target):
+        """A copy on another device, moved as a flat list. ``self`` when already there."""
+        target = _find_device(target)
+        if target is self._storage.device:
+            return self
+        packed = self.contiguous()
+        values = packed._storage.tolist()[packed._offset : packed._offset + packed.numel()]
+        return Tensor(Storage(target, self.dtype, values=values), self.shape)
+
+
+# =====================================================================================
+# Module functions, in lesson order.
+# =====================================================================================
+
+# ---- dyad-storage-and-strides ----
+
+
+def _flatten_nested(data):
+    """The shape of nested lists and their values in row-major order. Refuses ragged nesting."""
+    if not isinstance(data, (list, tuple)):
+        return (), [data]
+    inner, flat = None, []
+    for position, child in enumerate(data):
+        shape, values = _flatten_nested(child)
+        if inner is None:
+            inner = shape
+        elif len(shape) != len(inner):
+            raise TypeError("ragged nesting: an element is a number where a list is expected")
+        elif shape != inner:
+            raise ValueError(
+                f"ragged nesting: element {position} has shape {shape}, element 0 has {inner}"
+            )
+        flat.extend(values)
+    return (len(data), *(inner or ())), flat
+
+
+def tensor(data, dtype=None, device=None):
+    """A tensor from a number or from nested lists.
+
+    The shape comes from the nesting and the elements are stored in row-major order.
+    Without ``dtype``, all bools give bool, bools and ints give int64, and any float
+    gives float32. An empty list gives float32.
+    """
+    shape, flat = _flatten_nested(data)
+    if dtype is None:
+        dtype = max(map(_scalar_dtype, flat), key=lambda d: d.category, default=float32)
+    return Tensor(Storage(_find_device(device), dtype, values=flat), shape)
+
+
+# ---- dyad-contiguity ----
+
+
+def zeros(*size, dtype=None, device=None):
+    """A tensor of zeros. A new buffer is all zero, so every result starts as one of these."""
+    size = _unpack(size)
+    if any(n < 0 for n in size):
+        raise RuntimeError("zeros: Dimension size must be non-negative.")
+    storage = Storage(_find_device(device), dtype or float32, size=math.prod(size))
+    return Tensor(storage, size)
+
+
+def full(size, fill_value, dtype=None, device=None):
+    """A tensor of ``size`` (a tuple) filled with ``fill_value``, whose type gives the dtype."""
+    if not isinstance(size, (tuple, list)):
+        raise TypeError("full(): argument 'size' must be tuple of ints")
+    out = zeros(size, dtype=dtype or _scalar_dtype(fill_value), device=device)
+    out._storage.device.fill(out._operand(), fill_value)
+    return out
+
+
+def ones(*size, dtype=None, device=None):
+    return full(_unpack(size), 1, dtype=dtype or float32, device=device)
+
+
+def arange(start, end=None, step=1, dtype=None, device=None):
+    """Values from ``start`` up to but not including ``end``, ``step`` apart.
+
+    The dtype is int64 when all three are ints and float32 otherwise.
+    """
+    if end is None:
+        start, end = 0, start
+    if step == 0:
+        raise RuntimeError("step must be nonzero")
+    if (end - start) * step < 0:
+        raise RuntimeError("upper bound and lower bound inconsistent with step sign")
+    count = max(math.ceil((end - start) / step), 0)
+    if dtype is None:
+        whole = all(isinstance(value, int) for value in (start, end, step))
+        dtype = int64 if whole else float32
+    return tensor([start + i * step for i in range(count)], dtype=dtype, device=device)
+
+
+def rand(*size, generator, dtype=None, device=None):
+    """Uniform samples in [0, 1), drawn in row-major order from a ``random.Random``."""
+    size = _unpack(size)
+    values = [generator.random() for _ in range(math.prod(size))]
+    return Tensor(Storage(_find_device(device), dtype or float32, values=values), size)
+
+
+def randn(*size, generator, dtype=None, device=None):
+    """Standard normal samples drawn in row-major order from ``generator``, a ``random.Random``."""
+    size = _unpack(size)
+    values = [generator.gauss(0.0, 1.0) for _ in range(math.prod(size))]
+    return Tensor(Storage(_find_device(device), dtype or float32, values=values), size)
+
+
+# ---- dyad-expand-broadcast ----
+
+
+def broadcast_shapes(*shapes):
+    """The shape that all ``shapes`` broadcast to.
+
+    Shapes align from the right. On each axis the sizes must agree, except that a
+    size of 1 (or a missing axis) stretches to match.
+    """
+    shapes = [(shape,) if isinstance(shape, int) else tuple(shape) for shape in shapes]
+    result = []
+    for shape in shapes:
+        ndim = max(len(result), len(shape))
+        ours = [1] * (ndim - len(result)) + result
+        theirs = [1] * (ndim - len(shape)) + list(shape)
+        for i, (a, b) in enumerate(zip(ours, theirs)):
+            if a != b and a != 1 and b != 1:
+                raise RuntimeError(
+                    f"The size of tensor a ({a}) must match the size of tensor b ({b}) at "
+                    f"non-singleton dimension {i}"
+                )
+        result = [b if a == 1 else a for a, b in zip(ours, theirs)]
+    return tuple(result)
+
+
+def broadcast_to(input, size):
+    return input.expand(size)
+
+
+def broadcast_tensors(*tensors):
+    """Views of all ``tensors`` expanded to their common shape."""
+    shape = broadcast_shapes(*[t.shape for t in tensors])
+    return tuple(t.expand(shape) for t in tensors)
+
+
+# ---- dyad-view-reshape ----
+
+
+def _infer_size(shape, numel):
+    """Replace one ``-1`` in ``shape`` so that it holds ``numel`` elements, and check the total."""
+    shape = list(shape)
+    known, unknown = 1, None
+    for i, n in enumerate(shape):
+        if n == -1:
+            if unknown is not None:
+                raise RuntimeError("only one dimension can be inferred")
+            unknown = i
+        elif n < 0:
+            raise RuntimeError(f"invalid shape dimension {n} at index {i} of shape {shape}")
+        else:
+            known *= n
+    if unknown is None:
+        if known == numel:
+            return tuple(shape)
+    elif known == 0:
+        raise RuntimeError(
+            f"cannot reshape tensor of 0 elements into shape {shape} because the unspecified "
+            "dimension size -1 can be any value and is ambiguous"
+        )
+    elif numel % known == 0:
+        shape[unknown] = numel // known
+        return tuple(shape)
+    raise RuntimeError(f"shape '{shape}' is invalid for input of size {numel}")
+
+
+def _view_strides(old_shape, old_strides, new_shape):
+    """Strides that show the same elements under ``new_shape``, or ``None`` when a copy is needed.
+
+    A port of PyTorch's ``computeStride``. Walking from the last axis, the old axes
+    fall into chunks. Inside a chunk each stride equals the size times the stride of
+    the axis to its right, so the chunk is one evenly spaced run of elements in
+    storage. New axes are then cut from that run, also from the right. A chunk must
+    be used up by new axes exactly: a new axis can split a chunk but cannot span two.
+    """
+    if math.prod(old_shape) == 0:
+        same = tuple(old_shape) == tuple(new_shape)
+        return tuple(old_strides) if same else _contiguous_strides(new_shape)
+    if not old_shape:
+        return (1,) * len(new_shape)  # a 0-d tensor viewed with axes of size 1
+    new_strides = [0] * len(new_shape)
+    v = len(new_shape) - 1  # the next new axis to place
+    base = old_strides[-1]  # the spacing of the current chunk
+    chunk_numel = view_numel = 1  # elements in the chunk, and covered by new axes so far
+    for d in range(len(old_shape) - 1, -1, -1):
+        chunk_numel *= old_shape[d]
+        chunk_ends = d == 0 or (old_shape[d - 1] != 1 and old_strides[d - 1] != chunk_numel * base)
+        if chunk_ends:
+            while v >= 0 and (view_numel < chunk_numel or new_shape[v] == 1):
+                new_strides[v] = view_numel * base
+                view_numel *= new_shape[v]
+                v -= 1
+            if view_numel != chunk_numel:
+                return None
+            if d > 0:
+                base = old_strides[d - 1]
+                chunk_numel = view_numel = 1
+    return tuple(new_strides) if v == -1 else None
+
+
+# ---- dyad-dtypes ----
+
+
+def _promote(a, b):
+    """The wider of two dtypes: the higher category, then the larger item size."""
+    return max(a, b, key=lambda d: (d.category, d.itemsize))
+
+
+def result_type(*operands):
+    """The dtype an operation on tensors and Python scalars computes in, by PyTorch's rule.
+
+    Operands fall into three groups: tensors with at least one axis, 0-d tensors, and
+    Python scalars. Each group is promoted on its own. A later group changes the
+    result only when its category is higher (bool, then integer, then float): a float
+    scalar turns an int64 tensor into float32, and it leaves a float32 tensor alone.
+    """
+    groups = [None, None, None]
+    for operand in operands:
+        if isinstance(operand, Tensor):
+            group, dtype = (0 if operand.ndim > 0 else 1), operand.dtype
+        else:
+            group, dtype = 2, _scalar_dtype(operand)
+        groups[group] = dtype if groups[group] is None else _promote(groups[group], dtype)
+    result = None
+    for dtype in groups:
+        if dtype is None:
+            continue
+        if result is None or dtype.category > result.category:
+            result = dtype
+    return result
+
+
+# ---- dyad-elementwise ----
+
+
+def _common_device(*tensors):
+    """The one device that all ``tensors`` live on. Mixing devices is an error, as in PyTorch."""
+    device = tensors[0]._storage.device
+    for t in tensors[1:]:
+        if t._storage.device is not device:
+            raise RuntimeError(
+                "Expected all tensors to be on the same device, but found at least two "
+                f"devices, {device.name} and {t._storage.device.name}!"
+            )
+    return device
+
+
+def _unary_op(op, t, floating=False):
+    """Allocate the result and run the ``unary`` kernel. ``floating`` computes ints in float32."""
+    if floating and not t.dtype.is_floating_point:
+        t = t.to(float32)
+    device = t._storage.device
+    out = zeros(t.shape, dtype=t.dtype, device=device)
+    device.unary(op, out._operand(), t._operand())
+    return out
+
+
+def _is_bool(operand):
+    """Whether an operand of an operator is a bool tensor or a Python bool."""
+    return (
+        operand.dtype is bool if isinstance(operand, Tensor) else isinstance(operand, builtins.bool)
+    )
+
+
+def _binary_op(op, a, b):
+    """The front end of every binary operator: promote, broadcast, allocate, run the kernel.
+
+    ``a`` and ``b`` are tensors or Python scalars, and at least one is a tensor.
+    """
+    if not all(isinstance(x, (Tensor, int, float)) for x in (a, b)):
+        return NotImplemented
+    dtype = out_dtype = result_type(a, b)
+    if op in _LOGICAL:
+        dtype = out_dtype = bool
+    elif op in _COMPARISONS:
+        out_dtype = bool
+    elif op == "div" and not dtype.is_floating_point:
+        dtype = out_dtype = float32  # true division of integers gives the default float
+    elif op == "sub" and any(_is_bool(x) for x in (a, b)):
+        raise RuntimeError(
+            "Subtraction, the `-` operator, with a bool tensor is not supported. If you are "
+            "trying to invert a mask, use the `~` or `logical_not()` operator instead."
+        )
+    elif op == "pow" and dtype is bool and isinstance(b, Tensor):
+        raise RuntimeError("pow is not implemented for a bool base with a bool tensor exponent")
+    elif op == "add" and dtype is bool:
+        op = "logical_or"  # bool + bool stays bool
+    device = _common_device(*[x for x in (a, b) if isinstance(x, Tensor)])
+    a, b = (
+        x.to(dtype) if isinstance(x, Tensor) else tensor(x, dtype=dtype, device=device)
+        for x in (a, b)
+    )
+    a, b = broadcast_tensors(a, b)
+    out = zeros(a.shape, dtype=out_dtype, device=device)
+    device.binary(op, out._operand(), a._operand(), b._operand())
+    return out
+
+
+def _mask_op(op, a, b):
+    """``&``, ``|``, ``^``, and ``~``, which dyad defines for bool tensors only."""
+    if not all(isinstance(x, Tensor) and x.dtype is bool for x in (a, b)):
+        raise RuntimeError("dyad supports &, |, ^ and ~ on bool tensors only")
+    return _unary_op(op, a) if op == "logical_not" else _binary_op(op, a, b)
+
+
+def maximum(input, other):
+    if not isinstance(other, Tensor):
+        raise TypeError("maximum(): argument 'other' must be Tensor")
+    return _binary_op("maximum", input, other)
+
+
+def minimum(input, other):
+    if not isinstance(other, Tensor):
+        raise TypeError("minimum(): argument 'other' must be Tensor")
+    return _binary_op("minimum", input, other)
+
+
+def where(condition, input, other):
+    """Elements of ``input`` where the bool tensor ``condition`` is true, of ``other`` elsewhere."""
+    if condition.dtype is not bool:
+        raise RuntimeError(
+            "where expected condition to be a boolean tensor, but got a tensor with dtype "
+            f"{condition.dtype.name}"
+        )
+    dtype = result_type(input, other)
+    device = _common_device(condition, *[x for x in (input, other) if isinstance(x, Tensor)])
+    input, other = (
+        x.to(dtype) if isinstance(x, Tensor) else tensor(x, dtype=dtype, device=device)
+        for x in (input, other)
+    )
+    condition, input, other = broadcast_tensors(condition, input, other)
+    out = zeros(condition.shape, dtype=dtype, device=device)
+    device.where(out._operand(), condition._operand(), input._operand(), other._operand())
+    return out
+
+
+# ---- dyad-inplace ----
+
+
+def _is_non_overlapping_and_dense(t):
+    """Whether the elements of ``t`` fill one block of storage, each position used once.
+
+    True when the axes, taken from the smallest stride up, are laid out contiguously.
+    A permuted contiguous tensor passes. A stepped slice or an expanded tensor does not.
+    """
+    expected = 1
+    for stride, size in sorted((s, n) for n, s in zip(t.shape, t._strides) if n >= 2):
+        if stride != expected:
+            return False
+        expected *= size
+    return True
+
+
+def _check_no_internal_overlap(t):
+    """Refuse a write to a tensor in which several elements are one storage position.
+
+    Like PyTorch, this catches stride 0 on an axis longer than 1 (an expanded tensor)
+    and lets through the layouts it cannot decide cheaply, such as overlapping windows.
+    """
+    if any(stride == 0 and size > 1 for size, stride in zip(t.shape, t._strides)):
+        raise RuntimeError(
+            "unsupported operation: more than one element of the written-to tensor refers to a "
+            "single memory location. Please clone() the tensor before performing the operation."
+        )
+
+
+def _check_no_partial_overlap(dst, src):
+    """Refuse an operation whose input shares part of its memory with the output.
+
+    The loop would read elements it has already overwritten. Like PyTorch, the test is
+    made only when both tensors are dense blocks of one storage: the same block with
+    the same strides is fine (each element is read before it is written), and any
+    other intersection of the two blocks is refused.
+    """
+    if dst is src or dst._storage is not src._storage or dst.numel() == 0 or src.numel() == 0:
+        return
+    if not (_is_non_overlapping_and_dense(dst) and _is_non_overlapping_and_dense(src)):
+        return
+    dst_end, src_end = dst._offset + dst.numel(), src._offset + src.numel()
+    if dst._offset == src._offset and dst_end == src_end:
+        partial = dst._strides != src._strides
+    else:
+        partial = dst._offset < src_end and src._offset < dst_end
+    if partial:
+        raise RuntimeError(
+            "unsupported operation: some elements of the input tensor and the written-to tensor "
+            "refer to a single memory location. Please clone() the tensor before performing the "
+            "operation."
+        )
+
+
+def _inplace_op(op, t, other):
+    """Run a binary kernel with ``t`` as both the left operand and the destination."""
+    dtype = result_type(t, other)
+    if op == "div" and not dtype.is_floating_point:
+        dtype = float32
+    if dtype.category > t.dtype.category:
+        raise RuntimeError(
+            f"result type {dtype.name} can't be cast to the desired output type {t.dtype.name}"
+        )
+    if op == "sub" and (t.dtype is bool or result_type(other) is bool):
+        raise RuntimeError(
+            "Subtraction, the `-` operator, with a bool tensor is not supported. If you are "
+            "trying to invert a mask, use the `~` or `logical_not()` operator instead."
+        )
+    if t.dtype is bool and op == "add":
+        op = "logical_or"
+    if isinstance(other, Tensor):
+        device = _common_device(t, other)
+        if broadcast_shapes(t.shape, other.shape) != t.shape:
+            raise RuntimeError(
+                f"output with shape {list(t.shape)} doesn't match the broadcast shape "
+                f"{list(broadcast_shapes(t.shape, other.shape))}"
+            )
+        _check_no_partial_overlap(t, other)
+        other = other.to(t.dtype)
+    else:
+        device = t._storage.device
+        other = tensor(other, dtype=t.dtype, device=device)
+    _check_no_internal_overlap(t)
+    device.binary(op, t._operand(), t._operand(), other.expand(t.shape)._operand())
+    t._storage._version += 1
+    return t
+
+
+# ---- dyad-reductions ----
+
+MaxResult = namedtuple("max", ["values", "indices"])
+MinResult = namedtuple("min", ["values", "indices"])
+
+
+def _reduction_dims(dim, ndim):
+    """The sorted axes a reduction runs over. ``None`` or an empty tuple means every axis."""
+    if dim is None or (isinstance(dim, (tuple, list)) and len(dim) == 0):
+        return tuple(range(ndim))
+    dims = [_normalize_dim(d, ndim) for d in (dim if isinstance(dim, (tuple, list)) else (dim,))]
+    for d in dims:
+        if dims.count(d) > 1:
+            raise RuntimeError(f"dim {d} appears multiple times in the list of dims")
+    return tuple(sorted(dims)) if ndim else ()
+
+
+def _reduce(op, t, dim, keepdim, initial=None):
+    """Fold ``t`` over ``dim`` with the binary function ``op``.
+
+    The result is allocated with its final shape and set to the starting value. It is
+    then viewed with the shape of ``t``: the reduced axes are put back with size 1 and
+    expanded with stride 0. The ``reduce`` kernel walks ``t`` and that view together,
+    so every element of ``t`` is folded into the one result element its index maps to.
+
+    Without ``initial`` (max and min) the result starts as the first slice along the
+    reduced axes, which must then not be empty.
+    """
+    dims = _reduction_dims(dim, t.ndim)
+    device = t._storage.device
+    if initial is None:
+        if any(t.shape[d] == 0 for d in dims):
+            if dim is None or dim == ():
+                raise RuntimeError(
+                    "Expected reduction dim to be specified for input.numel() == 0. "
+                    "Specify the reduction dim with the 'dim' argument."
+                )
+            raise IndexError("Expected reduction dim to have non-zero size.")
+        first = slice(0, 1) if keepdim else 0
+        out = t[tuple(first if d in dims else slice(None) for d in range(t.ndim))].clone()
+    else:
+        shape = [1 if d in dims else n for d, n in enumerate(t.shape) if keepdim or d not in dims]
+        out = full(shape, initial, dtype=t.dtype, device=device)
+    dst = out
+    if not keepdim:
+        for d in dims:
+            dst = dst.unsqueeze(d)
+    device.reduce(op, dst.expand(t.shape)._operand(), t._operand())
+    return out
+
+
+def _check_arg_reduce(t, dim):
+    """The argument checks of ``argmax`` and ``argmin``. ``max(dim)`` accepts bool, these do not."""
+    if dim is not None and not isinstance(dim, int):
+        raise TypeError("argmax(): argument 'dim' must be int")
+    if t.dtype is bool:
+        raise RuntimeError("argmax(): does not support bool input")
+
+
+def _arg_reduce(op, t, dim, keepdim):
+    """The index of the largest or smallest element along ``dim``. Ties take the first index.
+
+    Built from the earlier pieces. Compare ``t`` with its extreme value to mark the
+    hits, put the index along ``dim`` at each hit and the axis length elsewhere, and
+    take the minimum. A nan is the extreme value of its slice, as in PyTorch.
+    """
+    if dim is None:
+        if t.numel() == 0:
+            raise IndexError("Expected reduction dim to be specified for input.numel() == 0.")
+        flat = _arg_reduce(op, t.reshape(-1), 0, False)
+        return Tensor(flat._storage, (1,) * t.ndim) if keepdim else flat
+    if t.ndim == 0:
+        _normalize_dim(dim, 0)
+        return zeros((), dtype=int64, device=t._storage.device)
+    dim = _normalize_dim(dim, t.ndim)
+    length = t.shape[dim]
+    if length == 0:
+        raise IndexError("Expected reduction dim to have non-zero size.")
+    best = _reduce(op, t, dim, True)
+    hits = t == best
+    if t.dtype.is_floating_point:
+        hits = hits.logical_or(t != t)  # noqa: PLR0124 (only a nan differs from itself)
+    along = [1] * t.ndim
+    along[dim] = length
+    steps = arange(length, device=t._storage.device).view(along)
+    return _reduce("minimum", where(hits, steps, length), dim, keepdim)
+
+
+# ---- dyad-matmul ----
+
+
+def matmul(input, other):
+    """Matrix product, with PyTorch's cases.
+
+    A 1-D operand is treated as a row (on the left) or a column (on the right) and the
+    added axis is dropped from the result. Leading batch axes broadcast. The kernel
+    sees three axes: the batch axes are expanded with stride 0 and then folded into
+    one by ``reshape``.
+    """
+    device = _common_device(input, other)
+    if input.ndim == 0 or other.ndim == 0:
+        raise RuntimeError(
+            "both arguments to matmul need to be at least 1D, but they are "
+            f"{input.ndim}D and {other.ndim}D"
+        )
+    if input.dtype is not other.dtype:
+        raise RuntimeError(
+            f"matmul: expected both tensors to have the same dtype, but got {input.dtype.name} "
+            f"and {other.dtype.name}"
+        )
+    if input.dtype is bool:
+        raise RuntimeError("matmul is not implemented for bool tensors")
+    a = input.unsqueeze(0) if input.ndim == 1 else input
+    b = other.unsqueeze(-1) if other.ndim == 1 else other
+    (n, m), (m2, p) = a.shape[-2:], b.shape[-2:]
+    if m != m2:
+        raise RuntimeError(f"mat1 and mat2 shapes cannot be multiplied ({n}x{m} and {m2}x{p})")
+    batch = broadcast_shapes(a.shape[:-2], b.shape[:-2])
+    count = math.prod(batch)
+    a = a.expand(*batch, n, m).reshape(count, n, m)
+    b = b.expand(*batch, m, p).reshape(count, m, p)
+    # The result is allocated with its final shape (no axis for a 1-D operand) and the
+    # kernel writes through a 3-D view of it.
+    shape = batch + ((n,) if input.ndim > 1 else ()) + ((p,) if other.ndim > 1 else ())
+    out = zeros(shape, dtype=input.dtype, device=device)
+    device.matmul(out.view(count, n, p)._operand(), a._operand(), b._operand())
+    return out
+
+
+# ---- dyad-index-tensors ----
+
+
+def _checked_index(index, size, dim, error, wrap=False):
+    """Check that an index tensor is int64 and in range for an axis of ``size`` elements.
+
+    With ``wrap`` a negative index counts from the end, as in ``x[index]``. Without it
+    a negative index is out of range, as in ``gather``.
+    """
+    if index.dtype is not int64:
+        raise error("an index tensor must have dtype int64")
+    if index.numel() == 0:
+        return index
+    low, high = index.amin().item(), index.amax().item()
+    lowest = -size if wrap else 0
+    if low < lowest or high >= size:
+        bad = low if low < lowest else high
+        raise error(f"index {bad} is out of bounds for dimension {dim} with size {size}")
+    return where(index < 0, index + size, index) if low < 0 else index
+
+
+def _axis_positions(size, stride, axis, ndim, device):
+    """What a whole axis adds to a storage position: ``arange(size) * stride``, shaped to
+    broadcast along ``axis`` of a result with ``ndim`` axes."""
+    shape = [1] * ndim
+    shape[axis] = size
+    return (arange(size, device=device) * stride).view(shape)
+
+
+def _split_index(t, index):
+    """Do the basic part of an index, and line the tensor part up with the axes it leaves.
+
+    Integers, slices, ``None``, and ``...`` are applied as a view, with ``:`` standing
+    in for each index tensor. A bool mask with k axes becomes k index tensors, the
+    columns of ``nonzero``. Returns the view and a list with one entry per axis of the
+    view: an int64 tensor of in-range indices, or ``None`` for an axis taken whole.
+    """
+    device = t._storage.device
+    basic, pending = [], []  # pending[i]: None, or (index tensor, the size a mask expects)
+    for item in index:
+        if isinstance(item, list):
+            item = tensor(item, dtype=None if item else int64, device=device)
+        elif isinstance(item, Tensor) and item.ndim == 0 and item.dtype is int64:
+            item = item.item()  # PyTorch treats a 0-d index tensor as an integer
+        if not isinstance(item, Tensor):
+            basic.append(item)
+            pending.append(None)
+        elif item.dtype is bool:
+            if item.ndim == 0:
+                raise IndexError("dyad does not support a 0-d bool mask as an index")
+            found = item.nonzero()
+            for k in range(item.ndim):
+                basic.append(slice(None))
+                pending.append((found[:, k], item.shape[k]))
+        elif item.dtype is int64:
+            basic.append(slice(None))
+            pending.append((item, None))
+        else:
+            raise IndexError("tensors used as indices must be long, int, byte or bool tensors")
+    source = t[tuple(basic)]
+    # Find the axis of the view that each ":" placeholder became.
+    specified = sum(1 for item in basic if item is not None and item is not Ellipsis)
+    indices = [None] * source.ndim
+    axis, expanded = 0, False
+    for item, entry in zip(basic, pending):
+        if item is Ellipsis:
+            axis += 0 if expanded else t.ndim - specified
+            expanded = True
+        elif item is None or isinstance(item, slice):
+            if entry is not None:
+                ix, mask_size = entry
+                _common_device(t, ix)
+                size = source.shape[axis]
+                if mask_size is None:
+                    ix = _checked_index(ix, size, axis, IndexError, wrap=True)
+                elif mask_size != size:
+                    raise IndexError(
+                        f"The shape of the mask does not match the shape of the indexed tensor "
+                        f"at index {axis}: the mask has size {mask_size}, the tensor {size}"
+                    )
+                indices[axis] = ix
+            axis += 1
+        # An integer consumed an axis of t and left none in the view.
+    return source, indices
+
+
+def _index_positions(source, indices):
+    """Storage positions of the elements that tensor indices select, shaped like the result.
+
+    ``indices`` has one entry per axis of ``source``: an index tensor or ``None``.
+    The position of an element is the offset plus one term per axis. An indexed axis
+    adds ``index * stride``. An axis taken whole adds ``arange(size) * stride``. Every
+    term is shaped to broadcast against the others, so plain addition yields all
+    positions. The index tensors broadcast to one shape, and its axes sit where the
+    indexed axes were when those are adjacent, or come first when a slice separates
+    them.
+    """
+    device = source._storage.device
+    indexed = [d for d, ix in enumerate(indices) if ix is not None]
+    try:
+        index_shape = broadcast_shapes(*[indices[d].shape for d in indexed])
+    except RuntimeError:
+        shapes = ", ".join(str(list(indices[d].shape)) for d in indexed)
+        raise IndexError(
+            f"shape mismatch: indexing tensors could not be broadcast together with shapes {shapes}"
+        ) from None
+    adjacent = indexed[-1] - indexed[0] + 1 == len(indexed)
+    lead = indexed[0] if adjacent else 0  # the result axis where the index axes start
+    whole = [d for d in range(source.ndim) if indices[d] is None]
+    before, after = whole[:lead], whole[lead:]
+    ndim = len(whole) + len(index_shape)
+    positions = tensor(source._offset, dtype=int64, device=device)
+    for d in indexed:
+        term = indices[d] * source._strides[d]
+        positions = positions + term.view(term.shape + (1,) * len(after))
+    for axis, d in enumerate(before):
+        positions = positions + _axis_positions(
+            source.shape[d], source._strides[d], axis, ndim, device
+        )
+    for axis, d in enumerate(after, start=lead + len(index_shape)):
+        positions = positions + _axis_positions(
+            source.shape[d], source._strides[d], axis, ndim, device
+        )
+    return positions
+
+
+def _positions_along(t, dim, index, name):
+    """Storage positions for ``gather`` and the scatters: ``index`` picks along ``dim`` and
+    every other axis keeps its own coordinate."""
+    if index.ndim != t.ndim:
+        raise RuntimeError("Index tensor must have the same number of dimensions as input tensor")
+    for d in range(t.ndim):
+        if d != dim and index.shape[d] > t.shape[d]:
+            raise RuntimeError(
+                f"Size does not match at dimension {d} expected {name} {list(index.shape)} to be "
+                f"no larger than self {list(t.shape)} apart from dimension {dim}"
+            )
+    index = _checked_index(index, t.shape[dim], dim, RuntimeError)
+    device = t._storage.device
+    positions = index * t._strides[dim] + t._offset
+    for d in range(t.ndim):
+        if d != dim:
+            positions = positions + _axis_positions(
+                index.shape[d], t._strides[d], d, t.ndim, device
+            )
+    return positions
+
+
+def _scatter(kernel, t, dim, index, src):
+    """The shared front end of ``scatter_`` (kernel ``put``) and ``scatter_add_`` (``put_add``)."""
+    device = _common_device(t, index)
+    dim = _normalize_dim(dim, t.ndim)
+    if not isinstance(src, Tensor):
+        src = tensor(src, dtype=t.dtype, device=device).expand(index.shape)
+    elif src.dtype is not t.dtype:
+        raise RuntimeError("scatter(): Expected self.dtype to be equal to src.dtype")
+    if src.ndim != index.ndim or any(i > s for i, s in zip(index.shape, src.shape)):
+        raise RuntimeError(
+            f"Expected index {list(index.shape)} to be no larger than self {list(t.shape)} "
+            f"apart from dimension {dim} and to be no larger size than src {list(src.shape)}"
+        )
+    positions = _positions_along(t, dim, index, "index")
+    src = src[tuple(slice(0, n) for n in index.shape)]
+    _check_no_internal_overlap(t)
+    getattr(_common_device(t, src), kernel)(t._storage.buffer, positions._operand(), src._operand())
+    t._storage._version += 1
+    return t
+
+
+# ---- dyad-join-split ----
+
+
+def cat(tensors, dim=0):
+    """Join ``tensors`` along the existing axis ``dim``. Their dtypes are promoted."""
+    tensors = list(tensors)
+    if not tensors:
+        raise ValueError("cat(): expected a non-empty list of Tensors")
+    for position, t in enumerate(tensors):
+        if t.ndim == 0:
+            raise RuntimeError(
+                f"zero-dimensional tensor (at position {position}) cannot be concatenated"
+            )
+    device = _common_device(*tensors)
+    dtype = result_type(*tensors)
+    # PyTorch skips tensors of shape (0,) whatever the shape of the others.
+    parts = [t for t in tensors if t.shape != (0,)] or tensors[:1]
+    first = parts[0]
+    dim = _normalize_dim(dim, first.ndim)
+    for position, t in enumerate(parts):
+        if t.ndim != first.ndim:
+            raise RuntimeError(
+                f"Tensors must have same number of dimensions: got {first.ndim} and {t.ndim}"
+            )
+        for d in range(first.ndim):
+            if d != dim and t.shape[d] != first.shape[d]:
+                raise RuntimeError(
+                    f"Sizes of tensors must match except in dimension {dim}. Expected size "
+                    f"{first.shape[d]} but got size {t.shape[d]} for tensor number {position} "
+                    "in the list."
+                )
+    shape = list(first.shape)
+    shape[dim] = sum(t.shape[dim] for t in parts)
+    out = zeros(shape, dtype=dtype, device=device)
+    start = 0
+    for t in parts:
+        stop = start + t.shape[dim]
+        piece = out[(slice(None),) * dim + (slice(start, stop),)]
+        device.copy(piece._operand(), t._operand())  # the kernel casts to the result dtype
+        start = stop
+    return out
+
+
+def stack(tensors, dim=0):
+    """Join ``tensors`` of one shape along a new axis at ``dim``."""
+    tensors = list(tensors)
+    if not tensors:
+        raise RuntimeError("stack expects a non-empty TensorList")
+    first = tensors[0]
+    for position, t in enumerate(tensors):
+        if t.shape != first.shape:
+            raise RuntimeError(
+                f"stack expects each tensor to be equal size, but got {list(first.shape)} at "
+                f"entry 0 and {list(t.shape)} at entry {position}"
+            )
+    dim = _normalize_dim(dim, first.ndim + 1)
+    return cat([t.unsqueeze(dim) for t in tensors], dim)
+
+
+# ---- dyad-devices ----
+
+
+def register_device(device):
+    """Make ``device`` available under ``device.name`` to ``dd.device`` and ``device=``."""
+    _devices[device.name] = device
+    return device
+
+
+def device(name):
+    """The registered device called ``name``."""
+    return _find_device(name)
