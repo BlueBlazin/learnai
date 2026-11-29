@@ -11,6 +11,8 @@ $$
 
 where $r = 1$ in Llama-style decoders and $r = 0.263$ in Granite.
 
+![Each pre-norm block reads a normalized copy of the residual stream into Attention and SwiGLU, adds both updates back, then runs a final RMSNorm.](assets/pre-norm-block.svg)
+
 - **Sublayers read normalized copies.** Each `RMSNorm` sits on the branch entering a sublayer, never on the residual path itself, so the stream stays unnormalized.
 - **Sequential dependency inside a block.** The MLP reads `h` (after attention has been added), not the block input `x`.
 - **One final norm before the head.** Because the stream accumulates raw additions across all `n_layers` blocks, a final `RMSNorm` runs once after the last block before projecting to vocabulary logits.
@@ -35,6 +37,9 @@ Multi-head attention transforms token vectors `(B, T, D)` into head-major slices
 Two geometric conventions live in inference code rather than checkpoint metadata, so mismatched implementations produce the right shapes and silent quality collapse.
 
 - **RoPE pairing layout.** Rotary embeddings rotate 2D coordinate pairs of `Q` and `K` (never `V`) by angle $p\,\theta_i$. **Interleaved** RoPE (RoFormer, Meta Llama) pairs adjacent features `(2i, 2i + 1)`. **Half-split** RoPE (GPT-NeoX, Hugging Face Transformers, Granite) pairs `(i, i + d / 2)`. The two conventions compute different functions and are never interchangeable.
+
+![Shifting both query and key by the same offset turns each pair by the same angle, keeping the attention score unchanged.](interactive:rope-shift)
+
 - **GQA head grouping.** With `H` query heads and `H_kv` key/value heads ($G = H / H_{kv}$), query heads `0 .. G - 1` share KV head 0, `G .. 2G - 1` share KV head 1, and in general query head $h$ reads KV head $\lfloor h / G \rfloor$. Repeat each KV head consecutively (**interleave**, `[0, 0, 1, 1]`), never by **tiling** (`[0, 1, 0, 1]`):
 
 | pattern for `[0, 1]` with $G = 2$ | PyTorch | JAX | MLX |
@@ -42,12 +47,16 @@ Two geometric conventions live in inference code rather than checkpoint metadata
 | interleave (`[0, 0, 1, 1]`, correct) | `t.repeat_interleave(2, dim=1)` | `jnp.repeat(t, 2, axis=1)` | `mx.repeat(t, 2, axis=1)` |
 | tile (`[0, 1, 0, 1]`, wrong for GQA) | `t.repeat(1, 2, 1, 1)` | `jnp.tile(t, (1, 2, 1, 1))` | `mx.tile(t, (1, 2, 1, 1))` |
 
+![Interleaving repeats each KV head for adjacent query heads so Q0 and Q1 share G0. Tiling crosses groups and pairs queries wrongly.](assets/gqa-heads.svg)
+
 ## 4. Gated MLPs and MoE routing
 
 Modern decoders replace the classic two-matrix ReLU MLP with a three-matrix gated MLP or a sparse mixture of them:
 
 - **SwiGLU.** Project into two width-$h$ branches, apply `silu` only to the gate branch, multiply elementwise by the linear up branch, and project down: `w_down (silu(w_gate x) * (w_up x))`. Checkpoints store these as separate `gate_proj` and `up_proj` weights or fused into one `(2h, D)` matrix (gate in the first half, up in the second half).
 - **MoE routing.** Score all `E` experts per token (`x @ w_router.T`), apply softmax across experts, select the top-$k$ experts per token (breaking ties toward the smaller expert index via stable sorting), renormalize weights over only the chosen $k$ experts so they sum to 1, and sum their weighted SwiGLU outputs.
+
+![The router scores all experts, selects the top-2 weights, and renormalizes them to sum to 1. Only active experts contribute to the output.](assets/moe-routing.svg)
 
 ## 5. Padded batch invariance and checkpoint conventions
 

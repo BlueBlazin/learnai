@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 228">
+  <title>Float32 overflow limits and max-rescaling</title>
+  <desc>A log-scale float32 number line marking exp, square, and float32 limits. Shifting pulls values to at most 0 for exp, and scaling pulls magnitudes into [0, 1] for squaring.</desc>
+  <!-- Geometry: axis at y = 120; ticks at x = 84 (0), 144 (1), 236 (88.7), 336 (1.8e19), 434 (3.4e38). -->
+
+  <!-- Safe target bands on the number line -->
+  <rect x="24" y="114" width="60" height="12" rx="3" stroke="currentColor" stroke-width="1" style="fill: var(--figure-softmax)"/>
+  <rect x="84" y="114" width="60" height="12" rx="3" stroke="currentColor" stroke-width="1" style="fill: var(--figure-norm)"/>
+
+  <!-- Vertical limit guides -->
+  <g fill="none" stroke-width="1" stroke-dasharray="3 3" style="stroke: var(--figure-faint)">
+    <line x1="236" y1="102" x2="236" y2="132"/>
+    <line x1="336" y1="102" x2="336" y2="132"/>
+    <line x1="434" y1="102" x2="434" y2="132"/>
+  </g>
+
+  <!-- Main axis and arrowhead -->
+  <line x1="20" y1="120" x2="449" y2="120" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="456,120 448.5,116.5 448.5,123.5"/>
+  <text x="468" y="124.5" font-size="13" text-anchor="middle" style="font-family: var(--figure-serif); fill: var(--figure-straw)">∞</text>
+
+  <!-- Axis ticks -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <line x1="84" y1="114" x2="84" y2="128"/>
+    <line x1="144" y1="114" x2="144" y2="128"/>
+    <line x1="236" y1="114" x2="236" y2="128"/>
+    <line x1="336" y1="114" x2="336" y2="128"/>
+    <line x1="434" y1="114" x2="434" y2="128"/>
+  </g>
+
+  <!-- Tick values -->
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="54" y="146" style="fill: var(--figure-muted)">≤ 0</text>
+    <text x="84" y="146">0</text>
+    <text x="144" y="146">1</text>
+    <text x="236" y="146">88.7</text>
+    <text x="336" y="146">1.8e19</text>
+    <text x="434" y="146" style="fill: var(--figure-straw)">3.4e38</text>
+  </g>
+
+  <!-- Limit names below tick values -->
+  <g font-size="13" text-anchor="middle">
+    <text x="236" y="164" style="fill: var(--figure-muted)">exp max</text>
+    <text x="336" y="164" style="fill: var(--figure-muted)">x² max</text>
+    <text x="434" y="164" style="fill: var(--figure-straw)">f32 max</text>
+  </g>
+
+  <!-- Shift arrow (above axis): pulls large logits to <= 0 for exp -->
+  <circle cx="286" cy="120" r="3.5" style="fill: var(--figure-accent)"/>
+  <path d="M286 112 C250 38, 100 38, 57 107" fill="none" stroke-width="1.5" style="stroke: var(--figure-accent)"/>
+  <polygon points="54,113 54.4,104.2 60.4,107.6" style="fill: var(--figure-accent)"/>
+  <text x="172" y="34" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">shift: x − m  →  ≤ 0</text>
+
+  <!-- Scale arrow (below axis): pulls large magnitudes into [0, 1] for x^2 -->
+  <circle cx="386" cy="120" r="3.5" style="fill: var(--figure-straw)"/>
+  <path d="M386 128 C386 214, 114 214, 114 134" fill="none" stroke-width="1.5" style="stroke: var(--figure-straw)"/>
+  <polygon points="114,127 110.7,134.5 117.3,134.5" style="fill: var(--figure-straw)"/>
+  <text x="250" y="216" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-straw)">scale: x / s  →  [0, 1]</text>
+</svg>

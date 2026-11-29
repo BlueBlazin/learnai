@@ -13,9 +13,11 @@ Autoregressive generation splits into two phases with different query counts, ke
 - **Shifted causal rule:** When `T_new` tokens arrive after `S_past` cached tokens, new query `i` sits at absolute position `S_past + i` and attends to every key `j <= S_past + i`. When `T_new = 1`, that single row allows every key, so decode-only tests hide broken causal masks for multi-token chunks.
 - **Stop before the final forward pass:** Prefill over $P$ prompt tokens already produces logits for the first generated token. Generating $g$ tokens therefore requires $g$ forward calls and $P + g - 1$ processed tokens, because the final generated token is never fed back into the model.
 
+![Prefill runs a square causal grid and populates the cache, while each decode step rotates one query at `pos = 4` and reads cached keys.](assets/prefill-vs-decode.svg)
+
 ## 2. Position offsets and cached RoPE
 
-Rotary Position Embeddings (RoPE) encode relative distance $p_q - p_k$ through the dot product of rotated queries and keys. Because keys are rotated **once** when they enter the cache and stored already rotated, every new token must be rotated using its **absolute** position in the full sequence:
+Rotary Position Embeddings (RoPE) encode relative distance $p_q - p_k$ through the dot product of rotated queries and keys. Because keys are rotated **once** when they enter the cache and stored already rotated, every new token must be rotated using its **absolute** position in the full sequence (as shown for `pos = 4` in Figure 1):
 
 - If row `b` already holds `cache_len[b]` cached tokens at positions `0 .. cache_len[b] - 1`, its `T_new` new tokens receive absolute positions `cache_len[b] + 0 .. cache_len[b] + T_new - 1`.
 - Never re-rotate cached keys after concatenation, and never restart new tokens at position `0`. Restarting at `0` keeps attention scores within the new chunk internally consistent while silently corrupting scores against every cached key.
@@ -58,5 +60,10 @@ At serving scale, KV cache memory limits concurrency and repeated prompt prefixe
 | **Radix prefix tree** | exact token runs on edges | split edges in place; lock root-to-node paths; LRU-evict unlocked leaves | block-boundary misses, dangling handles, and evicting active prefixes |
 
 - **Prefix reuse:** Because a cache stores keys and values rather than logits, even an exact prompt match must leave at least the final prompt token uncached so one forward call produces next-token logits.
-- **Paged allocators:** Decoupling logical positions from physical block IDs lets sequences grow incrementally from a shared free pool. Allocation must be atomic: verify enough free blocks exist before popping any.
-- **Radix trees:** Active requests increment lock counts from their matched node up to the root so eviction only removes unlocked leaves, oldest access first, while preserving node identity across edge splits.
+- **Paged allocators:** Decoupling logical positions from physical block IDs lets sequences grow incrementally from a shared free pool (Figure 2). Allocation must be atomic: verify enough free blocks exist before popping any.
+
+![Logical sequence blocks map through `block_table = [3, 1]` to non-contiguous physical slots in the shared KV pool.](assets/paged-blocks.svg)
+
+- **Radix trees:** Active requests increment lock counts from their matched node up to the root so eviction only removes unlocked leaves, oldest access first, while preserving node identity across edge splits (Figure 3).
+
+![Active requests hold reference locks from leaf to root so LRU eviction removes only unreferenced leaves like `Old Q0`.](assets/radix-tree.svg)

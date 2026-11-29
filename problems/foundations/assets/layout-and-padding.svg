@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 262">
+  <title>Head layout transform and padding side symmetry</title>
+  <desc>Top: reshape (B, T, D) to (B, T, H, d) and transpose to (B, H, T, d). Bottom: right vs. left padding last-token positions.</desc>
+
+  <!-- Panel 1: Head layouts -->
+  <text x="14" y="20" font-size="13" font-weight="600">Head layout</text>
+
+  <!-- Boxes: (B, T, D) -> (B, T, H, d) -> (B, H, T, d) -->
+  <g stroke="currentColor" stroke-width="1.5">
+    <rect x="14" y="48" width="92" height="30" rx="5" style="fill: var(--figure-linear)"/>
+    <rect x="182" y="48" width="108" height="30" rx="5" fill="none"/>
+    <rect x="362" y="48" width="108" height="30" rx="5" style="fill: var(--figure-attn)"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="60" y="67.5">(B, T, D)</text>
+    <text x="236" y="67.5">(B, T, H, d)</text>
+    <text x="416" y="67.5">(B, H, T, d)</text>
+  </g>
+
+  <!-- Connecting wires and arrowheads -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <line x1="106" y1="63" x2="175" y2="63"/>
+    <line x1="290" y1="63" x2="355" y2="63"/>
+  </g>
+  <g>
+    <polygon points="181,63 174.5,59.7 174.5,66.3"/>
+    <polygon points="361,63 354.5,59.7 354.5,66.3"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">
+    <text x="144" y="42">reshape</text>
+    <text x="326" y="42">transpose</text>
+  </g>
+
+  <!-- Role notes under boxes -->
+  <g font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">
+    <text x="60" y="98">linear proj</text>
+    <text x="236" y="98">D = H · d</text>
+    <text x="416" y="98">head-major</text>
+  </g>
+
+  <!-- Horizontal divider -->
+  <line x1="14" y1="114" x2="466" y2="114" fill="none" stroke-width="1" style="stroke: var(--figure-faint)"/>
+
+  <!-- Panel 2: Padding side symmetry -->
+  <text x="14" y="134" font-size="13" font-weight="600">Padding side symmetry (len = 2, T = 4)</text>
+
+  <!-- Vertical separator between right and left padding -->
+  <line x1="240" y1="148" x2="240" y2="250" fill="none" stroke-width="1" style="stroke: var(--figure-faint)"/>
+
+  <!-- Left column: "right" padding -->
+  <text x="120" y="156" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">"right" (train)</text>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="39" y="175">0</text>
+    <text x="93" y="175">1</text>
+    <text x="147" y="175">2</text>
+    <text x="201" y="175">3</text>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5">
+    <rect x="15" y="182" width="48" height="26" rx="4" fill="none"/>
+    <rect x="69" y="182" width="48" height="26" rx="4" fill-opacity="0.22" style="fill: var(--figure-accent); stroke: var(--figure-accent)"/>
+    <rect x="123" y="182" width="48" height="26" rx="4" stroke-dasharray="3 2" style="fill: var(--figure-embed)"/>
+    <rect x="177" y="182" width="48" height="26" rx="4" stroke-dasharray="3 2" style="fill: var(--figure-embed)"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="39" y="199.5">t0</text>
+    <text x="93" y="199.5" style="fill: var(--figure-accent)">t1</text>
+    <text x="147" y="199.5" style="fill: var(--figure-muted)">PAD</text>
+    <text x="201" y="199.5" style="fill: var(--figure-muted)">PAD</text>
+  </g>
+  <line x1="93" y1="232" x2="93" y2="215" fill="none" stroke-width="1.5" style="stroke: var(--figure-accent)"/>
+  <polygon points="93,209 89.7,215.5 96.3,215.5" style="fill: var(--figure-accent)"/>
+  <text x="93" y="250" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">last = len − 1</text>
+
+  <!-- Right column: "left" padding -->
+  <text x="360" y="156" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">"left" (decode)</text>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="279" y="175">0</text>
+    <text x="333" y="175">1</text>
+    <text x="387" y="175">2</text>
+    <text x="441" y="175">3</text>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5">
+    <rect x="255" y="182" width="48" height="26" rx="4" stroke-dasharray="3 2" style="fill: var(--figure-embed)"/>
+    <rect x="309" y="182" width="48" height="26" rx="4" stroke-dasharray="3 2" style="fill: var(--figure-embed)"/>
+    <rect x="363" y="182" width="48" height="26" rx="4" fill="none"/>
+    <rect x="417" y="182" width="48" height="26" rx="4" fill-opacity="0.22" style="fill: var(--figure-accent); stroke: var(--figure-accent)"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="279" y="199.5" style="fill: var(--figure-muted)">PAD</text>
+    <text x="333" y="199.5" style="fill: var(--figure-muted)">PAD</text>
+    <text x="387" y="199.5">t0</text>
+    <text x="441" y="199.5" style="fill: var(--figure-accent)">t1</text>
+  </g>
+  <line x1="441" y1="232" x2="441" y2="215" fill="none" stroke-width="1.5" style="stroke: var(--figure-accent)"/>
+  <polygon points="441,209 437.7,215.5 444.3,215.5" style="fill: var(--figure-accent)"/>
+  <text x="465" y="250" font-size="13" text-anchor="end" style="font-family: var(--figure-mono); fill: var(--figure-accent)">last = T − 1</text>
+</svg>

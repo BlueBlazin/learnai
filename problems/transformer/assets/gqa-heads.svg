@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 226">
+  <title>GQA interleaved vs tiled KV head pairing</title>
+  <desc>Left: interleaving maps adjacent query heads Q0, Q1 to G0 and Q2, Q3 to G1. Right: tiling scrambles pairing into [G0, G1, G0, G1].</desc>
+
+  <!-- Center divider -->
+  <line x1="240" y1="10" x2="240" y2="216" fill="none" stroke-width="1" style="stroke: var(--figure-faint)"/>
+
+  <!-- Panel headers -->
+  <g font-size="13" text-anchor="middle">
+    <text x="118" y="20" font-weight="600">Interleave (GQA)</text>
+    <text x="118" y="38" style="font-family: var(--figure-mono); fill: var(--figure-accent)">[G0, G0, G1, G1]</text>
+    <text x="362" y="20" font-weight="600">Tile (wrong)</text>
+    <text x="362" y="38" style="font-family: var(--figure-mono); fill: var(--figure-muted)">[G0, G1, G0, G1]</text>
+  </g>
+
+  <!-- Query head boxes (left and right) -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <rect x="15" y="54" width="44" height="24" rx="5"/>
+    <rect x="69" y="54" width="44" height="24" rx="5"/>
+    <rect x="123" y="54" width="44" height="24" rx="5"/>
+    <rect x="177" y="54" width="44" height="24" rx="5"/>
+    <rect x="259" y="54" width="44" height="24" rx="5"/>
+    <rect x="313" y="54" width="44" height="24" rx="5"/>
+    <rect x="367" y="54" width="44" height="24" rx="5"/>
+    <rect x="421" y="54" width="44" height="24" rx="5"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="37" y="70.5">Q0</text>
+    <text x="91" y="70.5">Q1</text>
+    <text x="145" y="70.5">Q2</text>
+    <text x="199" y="70.5">Q3</text>
+    <text x="281" y="70.5">Q0</text>
+    <text x="335" y="70.5">Q1</text>
+    <text x="389" y="70.5">Q2</text>
+    <text x="443" y="70.5">Q3</text>
+  </g>
+
+  <!-- Pairing arrows from Q down to expanded KV -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <line x1="37" y1="78" x2="37" y2="101"/>
+    <line x1="91" y1="78" x2="91" y2="101"/>
+    <line x1="145" y1="78" x2="145" y2="101"/>
+    <line x1="199" y1="78" x2="199" y2="101"/>
+    <line x1="281" y1="78" x2="281" y2="101"/>
+    <line x1="443" y1="78" x2="443" y2="101"/>
+  </g>
+  <g fill="none" stroke-width="1.5" stroke-dasharray="4 3" style="stroke: var(--figure-straw)">
+    <line x1="335" y1="78" x2="335" y2="101"/>
+    <line x1="389" y1="78" x2="389" y2="101"/>
+  </g>
+  <g>
+    <polygon points="37,106 33.7,99.5 40.3,99.5"/>
+    <polygon points="91,106 87.7,99.5 94.3,99.5"/>
+    <polygon points="145,106 141.7,99.5 148.3,99.5"/>
+    <polygon points="199,106 195.7,99.5 202.3,99.5"/>
+    <polygon points="281,106 277.7,99.5 284.3,99.5"/>
+    <polygon points="443,106 439.7,99.5 446.3,99.5"/>
+  </g>
+  <g style="fill: var(--figure-straw)">
+    <polygon points="335,106 331.7,99.5 338.3,99.5"/>
+    <polygon points="389,106 385.7,99.5 392.3,99.5"/>
+  </g>
+
+  <!-- Expanded KV boxes -->
+  <g stroke="currentColor" stroke-width="1.5">
+    <!-- Left: G0, G0, G1, G1 -->
+    <rect x="15" y="106" width="44" height="24" rx="5" style="fill: var(--figure-attn)"/>
+    <rect x="69" y="106" width="44" height="24" rx="5" style="fill: var(--figure-attn)"/>
+    <rect x="123" y="106" width="44" height="24" rx="5" style="fill: var(--figure-mlp)"/>
+    <rect x="177" y="106" width="44" height="24" rx="5" style="fill: var(--figure-mlp)"/>
+    <!-- Right: G0, G1, G0, G1 -->
+    <rect x="259" y="106" width="44" height="24" rx="5" style="fill: var(--figure-attn)"/>
+    <rect x="313" y="106" width="44" height="24" rx="5" style="fill: var(--figure-mlp)"/>
+    <rect x="367" y="106" width="44" height="24" rx="5" style="fill: var(--figure-attn)"/>
+    <rect x="421" y="106" width="44" height="24" rx="5" style="fill: var(--figure-mlp)"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="37" y="122.5">G0</text>
+    <text x="91" y="122.5">G0</text>
+    <text x="145" y="122.5">G1</text>
+    <text x="199" y="122.5">G1</text>
+    <text x="281" y="122.5">G0</text>
+    <text x="335" y="122.5">G1</text>
+    <text x="389" y="122.5">G0</text>
+    <text x="443" y="122.5">G1</text>
+  </g>
+
+  <!-- Fan-out wires from 2 source KV heads up to 4 expanded slots -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <!-- Left: clean non-crossing groups -->
+    <line x1="64" y1="174" x2="39" y2="134"/>
+    <line x1="64" y1="174" x2="89" y2="134"/>
+    <line x1="172" y1="174" x2="147" y2="134"/>
+    <line x1="172" y1="174" x2="197" y2="134"/>
+    <!-- Right: outer slots -->
+    <line x1="308" y1="174" x2="283" y2="134"/>
+    <line x1="416" y1="174" x2="441" y2="134"/>
+  </g>
+  <!-- Right: crossing tiled wires -->
+  <g fill="none" stroke-width="1.5" stroke-dasharray="4 3" style="stroke: var(--figure-straw)">
+    <line x1="308" y1="174" x2="385" y2="133"/>
+    <line x1="416" y1="174" x2="339" y2="133"/>
+  </g>
+
+  <!-- Source KV head boxes (2 groups) -->
+  <g stroke="currentColor" stroke-width="1.5">
+    <rect x="42" y="174" width="44" height="24" rx="5" style="fill: var(--figure-attn)"/>
+    <rect x="150" y="174" width="44" height="24" rx="5" style="fill: var(--figure-mlp)"/>
+    <rect x="286" y="174" width="44" height="24" rx="5" style="fill: var(--figure-attn)"/>
+    <rect x="394" y="174" width="44" height="24" rx="5" style="fill: var(--figure-mlp)"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="64" y="190.5">G0</text>
+    <text x="172" y="190.5">G1</text>
+    <text x="308" y="190.5">G0</text>
+    <text x="416" y="190.5">G1</text>
+  </g>
+
+  <!-- Bottom source labels -->
+  <g font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">
+    <text x="118" y="216">2 KV heads</text>
+    <text x="362" y="216">2 KV heads</text>
+  </g>
+</svg>

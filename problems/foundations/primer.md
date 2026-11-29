@@ -4,6 +4,8 @@ Every problem in Foundations rests on four numerical and shape invariants. Getti
 
 Float32 overflows to `inf` above $3.4 \times 10^{38}$: `exp(x)` overflows once $x > 88.7$, and `x * x` overflows once $|x| > 1.8 \times 10^{19}$. Whenever a formula is invariant to a shift or a positive scale factor, pull out the per-slice maximum before applying the nonlinear step.
 
+![Float32 overflow thresholds on a log scale. Shifting by the maximum keeps exp arguments at most 0, and scaling pulls squares into [0, 1].](assets/float32-rescale.svg)
+
 | operation | invariance | stable form | what it prevents |
 |---|---|---|---|
 | `softmax` | shift by $m = \max_j x_j$ | $e^{x_i - m} / \sum_j e^{x_j - m}$ | `exp` overflow (`inf / inf`) and underflow (`0 / 0`) |
@@ -17,6 +19,8 @@ In every normalization layer, keep track of two exact checkpoint conventions: ad
 
 Attention and log-likelihood masks represent forbidden positions with exact `-inf`, never a finite stand-in like `-1e9`.
 
+![Causal right-padded mask for length 3 with key k3 padded. Future and padding entries hold $-\infty$, while diagonal (q3, k3) stays 0 to prevent NaN.](assets/mask-semantics.svg)
+
 - **Before `softmax`:** add `0.0` at allowed entries and `-inf` at disallowed entries. After shifting by a finite row maximum $m$, `(-inf) - m` stays `-inf`, so `exp(-inf) = 0.0` removes the position completely.
 - **Avoid all-`-inf` rows:** if every entry in a softmax slice is `-inf`, the row maximum is `-inf` and `(-inf) - (-inf)` produces `NaN`. In causal padding masks, keeping the main diagonal (`j == i`) open guarantees every padding query has at least one `0.0` entry.
 - **After `log_softmax`:** select valid positions with `where(counted, logp, 0.0)` before summing.
@@ -26,7 +30,7 @@ Attention and log-likelihood masks represent forbidden positions with exact `-in
 
 ## 3. Layout conventions: `(B, H, T, d)` vs `(B, T, H, d)`
 
-Linear projections operate on token vectors of shape `(B, T, D)` where $D = H \cdot d$. Multi-head attention operates on head-major tensors of shape `(B, H, T, d)` so each head `h` sees its own `(T, d)` sequence and attention scores have shape `(B, H, T, S)`.
+Linear projections operate on token vectors of shape `(B, T, D)` where $D = H \cdot d$. Multi-head attention operates on head-major tensors of shape `(B, H, T, d)` so each head `h` sees its own `(T, d)` sequence and attention scores have shape `(B, H, T, S)` (Figure 3, top).
 
 - **`split_heads`:** split the last axis first with `reshape(B, T, H, d)`, then swap axes `1` and `2` to reach `(B, H, T, d)`.
 - **`merge_heads`:** undo those two steps in reverse order: swap axes `1` and `2` back to `(B, T, H, d)`, then merge the last two axes with `reshape(B, T, H * d)`.
@@ -36,7 +40,9 @@ Reshaping `(B, T, D)` directly into `(B, H, T, d)` without swapping axes produce
 
 ## 4. Padding side symmetry
 
-Batched sequences have variable lengths `lengths[b]` inside a rectangular width `T`. The two padding conventions mirror each other cleanly:
+Batched sequences have variable lengths `lengths[b]` inside a rectangular width `T`. The two padding conventions mirror each other cleanly (Figure 3, bottom):
+
+![Top: reshape and transpose map linear tokens to head-major tensors. Bottom: right padding ends at `len - 1`, while left padding ends at `T - 1`.](assets/layout-and-padding.svg)
 
 | convention | typical use | real token positions | last real token index |
 |---|---|---|---|

@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 264">
+  <title>Interleave, tile, and zero-copy expand</title>
+  <desc>An input pair [a, b] repeated by interleaving, tiling, and stride-0 expand. Interleave and tile copy four cells, while expand aliases the two stored cells.</desc>
+  <!-- Geometry: cells width 44, height 24, gap 10; x = 148, 202, 256, 310 (centers 170, 224, 278, 332). -->
+
+  <!-- Row labels on the left -->
+  <g font-size="13" text-anchor="end" style="font-family: var(--figure-mono)">
+    <text x="132" y="32.5">input</text>
+    <text x="132" y="84.5">interleave</text>
+    <text x="132" y="124.5">tile</text>
+    <text x="132" y="178.5" style="fill: var(--figure-accent)">expand</text>
+    <text x="132" y="240.5" style="fill: var(--figure-muted)">buffer</text>
+  </g>
+
+  <!-- Right-side short annotations -->
+  <g font-size="13" text-anchor="start">
+    <text x="264" y="32.5" style="font-family: var(--figure-mono); fill: var(--figure-muted)">shape (2,)</text>
+    <text x="370" y="84.5" style="fill: var(--figure-muted)">copy (4 cells)</text>
+    <text x="370" y="124.5" style="fill: var(--figure-muted)">copy (4 cells)</text>
+    <text x="370" y="178.5" style="font-family: var(--figure-mono); fill: var(--figure-accent)">stride 0</text>
+    <text x="264" y="240.5" style="fill: var(--figure-muted)">same 2 cells</text>
+  </g>
+
+  <!-- Horizontal dividers -->
+  <g fill="none" stroke-width="1" style="stroke: var(--figure-faint)">
+    <line x1="16" y1="54" x2="464" y2="54"/>
+    <line x1="16" y1="146" x2="464" y2="146"/>
+  </g>
+
+  <!-- Input row: [a, b] -->
+  <g stroke="currentColor" stroke-width="1.5">
+    <rect x="148" y="16" width="44" height="24" rx="5" style="fill: var(--figure-attn)"/>
+    <rect x="202" y="16" width="44" height="24" rx="5" style="fill: var(--figure-mlp)"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="170" y="32.5">a</text>
+    <text x="224" y="32.5">b</text>
+  </g>
+
+  <!-- Interleave row: [a, a, b, b] -->
+  <g stroke="currentColor" stroke-width="1.5">
+    <rect x="148" y="68" width="44" height="24" rx="5" style="fill: var(--figure-attn)"/>
+    <rect x="202" y="68" width="44" height="24" rx="5" style="fill: var(--figure-attn)"/>
+    <rect x="256" y="68" width="44" height="24" rx="5" style="fill: var(--figure-mlp)"/>
+    <rect x="310" y="68" width="44" height="24" rx="5" style="fill: var(--figure-mlp)"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="170" y="84.5">a</text>
+    <text x="224" y="84.5">a</text>
+    <text x="278" y="84.5">b</text>
+    <text x="332" y="84.5">b</text>
+  </g>
+
+  <!-- Tile row: [a, b, a, b] -->
+  <g stroke="currentColor" stroke-width="1.5">
+    <rect x="148" y="108" width="44" height="24" rx="5" style="fill: var(--figure-attn)"/>
+    <rect x="202" y="108" width="44" height="24" rx="5" style="fill: var(--figure-mlp)"/>
+    <rect x="256" y="108" width="44" height="24" rx="5" style="fill: var(--figure-attn)"/>
+    <rect x="310" y="108" width="44" height="24" rx="5" style="fill: var(--figure-mlp)"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="170" y="124.5">a</text>
+    <text x="224" y="124.5">b</text>
+    <text x="278" y="124.5">a</text>
+    <text x="332" y="124.5">b</text>
+  </g>
+
+  <!-- Expand view: 4 virtual dashed slots pointing to the 2 stored cells -->
+  <g fill="none" stroke-width="1.5" stroke-dasharray="4 3">
+    <rect x="148" y="162" width="44" height="24" rx="5" style="stroke: var(--figure-accent)"/>
+    <rect x="202" y="162" width="44" height="24" rx="5" style="stroke: var(--figure-straw)"/>
+    <rect x="256" y="162" width="44" height="24" rx="5" style="stroke: var(--figure-accent)"/>
+    <rect x="310" y="162" width="44" height="24" rx="5" style="stroke: var(--figure-straw)"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="170" y="178.5" style="fill: var(--figure-accent)">a</text>
+    <text x="224" y="178.5" style="fill: var(--figure-straw)">b</text>
+    <text x="278" y="178.5" style="fill: var(--figure-accent)">a</text>
+    <text x="332" y="178.5" style="fill: var(--figure-straw)">b</text>
+  </g>
+
+  <!-- Alias pointers from virtual slots to stored buffer cells -->
+  <g fill="none" stroke-width="1.5">
+    <line x1="164" y1="186" x2="164" y2="217" style="stroke: var(--figure-accent)"/>
+    <path d="M278 186 C278 206, 180 202, 180 217" style="stroke: var(--figure-accent)"/>
+    <line x1="218" y1="186" x2="218" y2="217" style="stroke: var(--figure-straw)"/>
+    <path d="M332 186 C332 212, 234 206, 234 217" style="stroke: var(--figure-straw)"/>
+  </g>
+  <g style="fill: var(--figure-accent)">
+    <polygon points="164,223 160.7,216.5 167.3,216.5"/>
+    <polygon points="180,223 176.7,216.5 183.3,216.5"/>
+  </g>
+  <g style="fill: var(--figure-straw)">
+    <polygon points="218,223 214.7,216.5 221.3,216.5"/>
+    <polygon points="234,223 230.7,216.5 237.3,216.5"/>
+  </g>
+
+  <!-- Stored 2-cell buffer -->
+  <g stroke="currentColor" stroke-width="1.5">
+    <rect x="148" y="224" width="44" height="24" rx="5" style="fill: var(--figure-attn)"/>
+    <rect x="202" y="224" width="44" height="24" rx="5" style="fill: var(--figure-mlp)"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="170" y="240.5">a</text>
+    <text x="224" y="240.5">b</text>
+  </g>
+</svg>

@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 180">
+  <title>Pre-norm residual stream topology</title>
+  <desc>An unnormalized residual stream of shape (B, T, D) branches through RMSNorm and Attention, adds back, branches through RMSNorm and SwiGLU, adds back, then reaches final RMSNorm and LM Head.</desc>
+
+  <!-- Repeated block panel -->
+  <rect x="76" y="24" width="256" height="140" rx="10" stroke-width="1" style="fill: var(--figure-panel); stroke: var(--figure-faint)"/>
+  <text x="204" y="16" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">N × block</text>
+
+  <!-- Unnormalized residual highway -->
+  <g fill="none" stroke-width="1.5" style="stroke: var(--figure-accent)">
+    <line x1="14" y1="48" x2="177" y2="48"/>
+    <line x1="198" y1="48" x2="303" y2="48"/>
+    <line x1="324" y1="48" x2="357" y2="48"/>
+  </g>
+  <g style="fill: var(--figure-accent)">
+    <polygon points="182,48 175.5,44.7 175.5,51.3"/>
+    <polygon points="308,48 301.5,44.7 301.5,51.3"/>
+    <polygon points="362,48 355.5,44.7 355.5,51.3"/>
+    <circle cx="126" cy="48" r="2.5"/>
+    <circle cx="252" cy="48" r="2.5"/>
+  </g>
+
+  <!-- Sublayer branch wires and post-block wires -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <!-- Attention branch -->
+    <line x1="126" y1="48" x2="126" y2="71"/>
+    <line x1="126" y1="100" x2="126" y2="113"/>
+    <path d="M166 130 L184 130 Q190 130 190 124 L190 61"/>
+    <!-- SwiGLU branch -->
+    <line x1="252" y1="48" x2="252" y2="71"/>
+    <line x1="252" y1="100" x2="252" y2="113"/>
+    <path d="M292 130 L310 130 Q316 130 316 124 L316 61"/>
+    <!-- Final RMSNorm -> LM Head -> logits -->
+    <line x1="404" y1="60" x2="404" y2="81"/>
+    <line x1="404" y1="110" x2="404" y2="128"/>
+  </g>
+  <g>
+    <polygon points="126,76 122.7,69.5 129.3,69.5"/>
+    <polygon points="126,118 122.7,111.5 129.3,111.5"/>
+    <polygon points="190,56 186.7,62.5 193.3,62.5"/>
+    <polygon points="252,76 248.7,69.5 255.3,69.5"/>
+    <polygon points="252,118 248.7,111.5 255.3,111.5"/>
+    <polygon points="316,56 312.7,62.5 319.3,62.5"/>
+    <polygon points="404,86 400.7,79.5 407.3,79.5"/>
+    <polygon points="404,133 400.7,126.5 407.3,126.5"/>
+  </g>
+
+  <!-- Residual add circles -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <circle cx="190" cy="48" r="8"/>
+    <path d="M185.5 48 H194.5 M190 43.5 V52.5"/>
+    <circle cx="316" cy="48" r="8"/>
+    <path d="M311.5 48 H320.5 M316 43.5 V52.5"/>
+  </g>
+
+  <!-- Sublayer and head blocks -->
+  <g stroke="currentColor" stroke-width="1.5">
+    <rect x="86" y="76" width="80" height="24" rx="5" style="fill: var(--figure-norm)"/>
+    <rect x="86" y="118" width="80" height="24" rx="5" style="fill: var(--figure-attn)"/>
+    <rect x="212" y="76" width="80" height="24" rx="5" style="fill: var(--figure-norm)"/>
+    <rect x="212" y="118" width="80" height="24" rx="5" style="fill: var(--figure-mlp)"/>
+    <rect x="362" y="36" width="84" height="24" rx="5" style="fill: var(--figure-norm)"/>
+    <rect x="362" y="86" width="84" height="24" rx="5" style="fill: var(--figure-linear)"/>
+  </g>
+
+  <!-- Block labels -->
+  <g font-size="13" text-anchor="middle">
+    <text x="126" y="92.5">RMSNorm</text>
+    <text x="126" y="134.5">Attention</text>
+    <text x="252" y="92.5">RMSNorm</text>
+    <text x="252" y="134.5">SwiGLU</text>
+    <text x="404" y="52.5">RMSNorm</text>
+    <text x="404" y="102.5">LM Head</text>
+  </g>
+
+  <!-- Stream variables and shapes -->
+  <g font-size="13" style="font-family: var(--figure-serif)">
+    <text x="24" y="38" text-anchor="middle"><tspan font-style="italic">x</tspan></text>
+    <text x="220" y="38" text-anchor="middle" style="fill: var(--figure-muted)"><tspan font-style="italic">h</tspan></text>
+    <text x="346" y="38" text-anchor="middle" style="fill: var(--figure-muted)"><tspan font-style="italic">y</tspan></text>
+  </g>
+  <text x="8" y="68" font-size="13" text-anchor="start" style="font-family: var(--figure-mono); fill: var(--figure-muted)">(B, T, D)</text>
+  <text x="404" y="148" font-size="13" text-anchor="middle">logits</text>
+  <text x="404" y="167" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">(B, T, V)</text>
+</svg>

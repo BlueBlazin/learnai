@@ -11,11 +11,15 @@ A decoding pipeline mixes operations on raw logits with operations on softmax pr
 | `top-p`, `min-p` | probability (`softmax`) | mask dropped tokens or zero and renormalize | depends on probabilities renormalized over prior survivors |
 | `temperature` | logit ($x / T$, greedy at $T = 0$) | keep `-inf` as `-inf` | reshapes surviving gaps without adding or dropping tokens |
 
-Stage order is not commutative. Running `temperature` after `top-p` and `min-p` reshapes only tokens that survived the unscaled distribution. Dividing by a high temperature first flattens the distribution and pulls low-probability tail tokens into the nucleus. When $T = 0$, greedy decoding never divides by zero; it replaces the row with `0` at the lowest-index `argmax` and `-inf` everywhere else so softmax becomes exact one-hot.
+Stage order is not commutative. Running `temperature` after `top-p` and `min-p` reshapes only tokens that survived the unscaled distribution. Dividing by a high temperature first flattens the distribution and pulls low-probability tail tokens into the nucleus (Figure 1). When $T = 0$, greedy decoding never divides by zero; it replaces the row with `0` at the lowest-index `argmax` and `-inf` everywhere else so softmax becomes exact one-hot.
+
+![Changing temperature, top-k, top-p, and stage order changes which tokens survive and their final probabilities.](interactive:sampler-order)
 
 ## 2. Sort, decide, unsort, and tie-breaking
 
-Rank-based filters (`top-k` and `top-p`) follow one vectorized pattern along the vocabulary axis: sort each row descending, compute a keep decision in rank order, and map the result back to vocabulary order.
+Rank-based filters (`top-k` and `top-p`) follow one vectorized pattern along the vocabulary axis: sort each row descending, compute a keep decision in rank order, and scatter the mask back to vocabulary order (Figure 2).
+
+![Sort descending, test whether the exclusive cumulative sum stays below $p = 0.6$, and scatter the keep mask back to vocabulary indices.](assets/sort-decide-unsort.svg)
 
 | operation | PyTorch | JAX | MLX |
 |---|---|---|---|
@@ -44,7 +48,9 @@ Build per-row membership masks with a vectorized boolean scatter so repeated occ
 
 ## 4. Deterministic inverse-CDF and Gumbel-max sampling
 
-To keep outputs reproducible and comparable across frameworks, randomness is passed in as caller-supplied uniform numbers $u \in [0, 1)$ rather than drawn from a framework RNG.
+To keep outputs reproducible and comparable across frameworks, randomness is passed in as caller-supplied uniform numbers $u \in [0, 1)$ rather than drawn from a framework RNG. Figure 3 shows how a single draw $u$ selects a token on the partitioned unit interval.
+
+![Partitioning $[0, 1]$ by token probabilities maps $u = 0.52$ into `t1`, where one cumulative cut sits at or below $u$.](assets/inverse-cdf.svg)
 
 - **Inverse-CDF sampling:** Compute cumulative sums $c_k = \sum_{i \le k} \pi_i$ along the vocabulary axis and pick the first index with $c_k > u \cdot c_{V-1}$. Because $c$ is non-decreasing, this equals counting entries with $c_k \le u \cdot c_{V-1}$.
 - **Float32 total drift:** Renormalized float32 probabilities often sum to `0.9999` or `1.0001`. Scaling $u$ by the row total $c_{V-1}$ guarantees $u \cdot c_{V-1} < c_{V-1}$ for every $u < 1$, preventing both out-of-range index `V` and fallback to a zero-probability token at $V - 1$ (which naive clamping to $V - 1$ can emit).

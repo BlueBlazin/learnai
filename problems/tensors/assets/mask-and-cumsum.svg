@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 340">
+  <title>Masking with where and running state with cumsum</title>
+  <desc>Top: selecting with where drops inf cleanly while multiplying produces NaN. Bottom: cumsum over EOS flags turns a loop into one scan.</desc>
+
+  <!-- Panel 1: Select vs multiply -->
+  <text x="16" y="20" font-size="13" font-weight="600">Select vs. multiply</text>
+
+  <!-- Input vectors x and mask -->
+  <g font-size="13" text-anchor="end" style="font-family: var(--figure-mono)">
+    <text x="54" y="64.5">x</text>
+    <text x="54" y="100.5">mask</text>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5">
+    <rect x="64" y="48" width="44" height="24" rx="5" fill="none"/>
+    <rect x="114" y="48" width="44" height="24" rx="5" style="fill: var(--figure-embed)"/>
+    <rect x="164" y="48" width="44" height="24" rx="5" fill="none"/>
+    <rect x="64" y="84" width="44" height="24" rx="5" fill="none"/>
+    <rect x="114" y="84" width="44" height="24" rx="5" stroke-dasharray="3 2" style="fill: var(--figure-embed)"/>
+    <rect x="164" y="84" width="44" height="24" rx="5" fill="none"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="86" y="64.5">2</text>
+    <text x="136" y="64.5">inf</text>
+    <text x="186" y="64.5">5</text>
+    <text x="86" y="100.5">T</text>
+    <text x="136" y="100.5">F</text>
+    <text x="186" y="100.5">T</text>
+  </g>
+
+  <!-- Forking arrows to where() and x * mask -->
+  <g fill="none" stroke-width="1.5">
+    <path d="M216 74 C252 74, 268 58, 314 58" style="stroke: var(--figure-accent)"/>
+    <path d="M216 82 C252 82, 268 114, 314 114" style="stroke: var(--figure-straw)"/>
+  </g>
+  <polygon points="320,58 313.5,54.7 313.5,61.3" style="fill: var(--figure-accent)"/>
+  <polygon points="320,114 313.5,110.7 313.5,117.3" style="fill: var(--figure-straw)"/>
+
+  <!-- Upper branch: where(mask, x, 0) -> [2, 0, 5] -->
+  <text x="396" y="38" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">where(mask, x, 0)</text>
+  <g stroke="currentColor" stroke-width="1.5">
+    <rect x="324" y="46" width="44" height="24" rx="5" fill="none"/>
+    <rect x="374" y="46" width="44" height="24" rx="5" fill-opacity="0.22" style="fill: var(--figure-accent); stroke: var(--figure-accent)"/>
+    <rect x="424" y="46" width="44" height="24" rx="5" fill="none"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="346" y="62.5">2</text>
+    <text x="396" y="62.5" style="fill: var(--figure-accent)">0</text>
+    <text x="446" y="62.5">5</text>
+  </g>
+
+  <!-- Lower branch: x * mask -> [2, NaN, 5] -->
+  <text x="396" y="94" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-straw)">x * mask</text>
+  <g stroke="currentColor" stroke-width="1.5">
+    <rect x="324" y="102" width="44" height="24" rx="5" fill="none"/>
+    <rect x="374" y="102" width="44" height="24" rx="5" fill-opacity="0.25" style="fill: var(--figure-straw); stroke: var(--figure-straw)"/>
+    <rect x="424" y="102" width="44" height="24" rx="5" fill="none"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="346" y="118.5">2</text>
+    <text x="396" y="118.5" style="fill: var(--figure-straw)">NaN</text>
+    <text x="446" y="118.5">5</text>
+  </g>
+
+  <!-- Divider between panels -->
+  <line x1="16" y1="142" x2="464" y2="142" fill="none" stroke-width="1" style="stroke: var(--figure-faint)"/>
+
+  <!-- Panel 2: Running state via cumsum -->
+  <text x="16" y="164" font-size="13" font-weight="600">Running state via cumsum</text>
+
+  <!-- Row labels -->
+  <g font-size="13" text-anchor="end" style="font-family: var(--figure-mono)">
+    <text x="138" y="198.5">ids</text>
+    <text x="138" y="238.5">is_eos</text>
+    <text x="138" y="278.5" style="fill: var(--figure-accent)">cumsum</text>
+    <text x="138" y="318.5">cumsum &lt;= 1</text>
+  </g>
+
+  <!-- Right annotations -->
+  <g font-size="13" text-anchor="start">
+    <text x="386" y="198.5" style="fill: var(--figure-muted)">tokens</text>
+    <text x="386" y="238.5" style="font-family: var(--figure-mono); fill: var(--figure-muted)">== EOS</text>
+    <text x="386" y="278.5" style="fill: var(--figure-accent)">one scan</text>
+    <text x="386" y="318.5" style="fill: var(--figure-muted)">keep mask</text>
+  </g>
+
+  <!-- Row 1: ids = [5, EOS, 7, EOS] -->
+  <g stroke="currentColor" stroke-width="1.5">
+    <rect x="152" y="182" width="46" height="24" rx="5" fill="none"/>
+    <rect x="210" y="182" width="46" height="24" rx="5" style="fill: var(--figure-embed)"/>
+    <rect x="268" y="182" width="46" height="24" rx="5" fill="none"/>
+    <rect x="326" y="182" width="46" height="24" rx="5" style="fill: var(--figure-embed)"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="175" y="198.5">5</text>
+    <text x="233" y="198.5">EOS</text>
+    <text x="291" y="198.5">7</text>
+    <text x="349" y="198.5">EOS</text>
+  </g>
+
+  <!-- Row 2: is_eos = [0, 1, 0, 1] -->
+  <g stroke="currentColor" stroke-width="1.5">
+    <rect x="152" y="222" width="46" height="24" rx="5" fill="none"/>
+    <rect x="210" y="222" width="46" height="24" rx="5" fill-opacity="0.22" style="fill: var(--figure-accent); stroke: var(--figure-accent)"/>
+    <rect x="268" y="222" width="46" height="24" rx="5" fill="none"/>
+    <rect x="326" y="222" width="46" height="24" rx="5" fill-opacity="0.22" style="fill: var(--figure-accent); stroke: var(--figure-accent)"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="175" y="238.5">0</text>
+    <text x="233" y="238.5" style="fill: var(--figure-accent)">1</text>
+    <text x="291" y="238.5">0</text>
+    <text x="349" y="238.5" style="fill: var(--figure-accent)">1</text>
+  </g>
+
+  <!-- Row 3: cumsum = [0, 1, 1, 2] with scan arrows -->
+  <g stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)">
+    <rect x="152" y="262" width="46" height="24" rx="5"/>
+    <rect x="210" y="262" width="46" height="24" rx="5"/>
+    <rect x="268" y="262" width="46" height="24" rx="5"/>
+    <rect x="326" y="262" width="46" height="24" rx="5"/>
+  </g>
+  <g fill="none" stroke-width="1.5" style="stroke: var(--figure-accent)">
+    <line x1="199" y1="274" x2="205" y2="274"/>
+    <line x1="257" y1="274" x2="263" y2="274"/>
+    <line x1="315" y1="274" x2="321" y2="274"/>
+  </g>
+  <g style="fill: var(--figure-accent)">
+    <polygon points="209,274 204,271 204,277"/>
+    <polygon points="267,274 262,271 262,277"/>
+    <polygon points="325,274 320,271 320,277"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="175" y="278.5">0</text>
+    <text x="233" y="278.5">1</text>
+    <text x="291" y="278.5">1</text>
+    <text x="349" y="278.5">2</text>
+  </g>
+
+  <!-- Row 4: cumsum <= 1 = [T, T, T, F] -->
+  <g stroke="currentColor" stroke-width="1.5">
+    <rect x="152" y="302" width="46" height="24" rx="5" fill-opacity="0.22" style="fill: var(--figure-accent); stroke: var(--figure-accent)"/>
+    <rect x="210" y="302" width="46" height="24" rx="5" fill-opacity="0.22" style="fill: var(--figure-accent); stroke: var(--figure-accent)"/>
+    <rect x="268" y="302" width="46" height="24" rx="5" fill-opacity="0.22" style="fill: var(--figure-accent); stroke: var(--figure-accent)"/>
+    <rect x="326" y="302" width="46" height="24" rx="5" stroke-dasharray="3 2" style="fill: var(--figure-embed)"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="175" y="318.5" style="fill: var(--figure-accent)">T</text>
+    <text x="233" y="318.5" style="fill: var(--figure-accent)">T</text>
+    <text x="291" y="318.5" style="fill: var(--figure-accent)">T</text>
+    <text x="349" y="318.5" style="fill: var(--figure-muted)">F</text>
+  </g>
+
+  <!-- Step arrows between rows -->
+  <g fill="none" stroke-width="1" style="stroke: var(--figure-muted)">
+    <line x1="262" y1="208" x2="262" y2="217"/>
+    <line x1="262" y1="248" x2="262" y2="257"/>
+    <line x1="262" y1="288" x2="262" y2="297"/>
+  </g>
+  <g style="fill: var(--figure-muted)">
+    <polygon points="262,221 259,216 265,216"/>
+    <polygon points="262,261 259,256 265,256"/>
+    <polygon points="262,301 259,296 265,296"/>
+  </g>
+</svg>

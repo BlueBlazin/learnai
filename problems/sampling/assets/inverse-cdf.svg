@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 158">
+  <title>Inverse-CDF sampling on the unit interval</title>
+  <desc>A unit interval split into four token probability segments with cumulative tick marks. The draw u = 0.52 lands inside t1, where one cumulative sum is at most u.</desc>
+  <!-- Bar spans x = 40..440 (width = 400). Cumulative x = 40 + 400*c: 40, 100, 280, 380, 440. Draw u = 0.52 at x = 248. -->
+
+  <!-- Uniform draw u = 0.52 marker -->
+  <text x="248" y="20" font-size="13" text-anchor="middle" style="font-family: var(--figure-serif); fill: var(--figure-accent)"><tspan font-style="italic">u</tspan> = 0.52</text>
+  <line x1="248" y1="26" x2="248" y2="45.5" fill="none" stroke-width="1.5" style="stroke: var(--figure-accent)"/>
+  <polygon points="248,51 244.7,44.5 251.3,44.5" style="fill: var(--figure-accent)"/>
+
+  <!-- Probability bar segments -->
+  <g fill="none" stroke="currentColor" stroke-width="1">
+    <rect x="40" y="52" width="60" height="44"/>
+    <rect x="280" y="52" width="100" height="44"/>
+    <rect x="380" y="52" width="60" height="44"/>
+  </g>
+  <!-- Selected segment t1 -->
+  <rect x="100" y="52" width="180" height="44" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-softmax)"/>
+  <!-- Dashed vertical guide at u = 0.52 inside t1 -->
+  <line x1="248" y1="52" x2="248" y2="96" fill="none" stroke-width="1.5" stroke-dasharray="3 2" style="stroke: var(--figure-accent)"/>
+
+  <!-- Segment labels (token id and probability) -->
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="70" y="70">t0</text>
+    <text x="190" y="70">t1</text>
+    <text x="330" y="70">t2</text>
+    <text x="410" y="70">t3</text>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="70" y="88">0.15</text>
+    <text x="330" y="88">0.25</text>
+    <text x="410" y="88">0.15</text>
+  </g>
+  <text x="190" y="88" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">0.45</text>
+
+  <!-- Cumulative tick marks -->
+  <g fill="none" stroke="currentColor" stroke-width="1">
+    <path d="M40 96 v6"/>
+    <path d="M100 96 v6"/>
+    <path d="M280 96 v6"/>
+    <path d="M380 96 v6"/>
+    <path d="M440 96 v6"/>
+  </g>
+  <!-- Highlight the single cumulative cut <= u -->
+  <circle cx="100" cy="96" r="3.5" style="fill: var(--figure-accent)"/>
+
+  <!-- Cumulative tick labels -->
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="40" y="119">0.0</text>
+    <text x="280" y="119">0.60</text>
+    <text x="380" y="119">0.85</text>
+    <text x="440" y="119">1.0</text>
+  </g>
+  <text x="100" y="119" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">0.15</text>
+
+  <!-- Selection rule readout -->
+  <text x="240" y="146" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">count(cumsum ≤ u) = 1 → t1</text>
+</svg>

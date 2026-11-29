@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 218">
+  <title>Sparse MoE top-2 routing and weighted sum</title>
+  <desc>A router scores four experts [0.1, 0.6, 0.3, 0.0], selects top-2 experts E1 and E2 with renormalized weights 0.67 and 0.33, and sums their weighted outputs.</desc>
+
+  <!-- Column headers -->
+  <g font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">
+    <text x="145" y="18">scores</text>
+    <text x="217" y="18">Top-2</text>
+    <text x="297" y="18">experts</text>
+  </g>
+
+  <!-- Input token x -->
+  <text x="12" y="122.5" font-size="13" text-anchor="middle" style="font-family: var(--figure-serif)"><tspan font-style="italic">x</tspan></text>
+  <line x1="20" y1="118" x2="35" y2="118" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="40,118 33.5,114.7 33.5,121.3"/>
+
+  <!-- Router block -->
+  <rect x="40" y="96" width="58" height="44" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="69" y="122.5" font-size="13" text-anchor="middle">Router</text>
+
+  <!-- Fan wires from Router to 4 score boxes -->
+  <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+    <path d="M98 110 L121 48"/>
+    <path d="M98 126 L121 188"/>
+  </g>
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <path d="M98 115 L120 96"/>
+    <path d="M98 121 L120 140"/>
+  </g>
+
+  <!-- Score boxes [0.1, 0.6, 0.3, 0.0] -->
+  <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+    <rect x="124" y="34" width="42" height="24" rx="5"/>
+    <rect x="124" y="178" width="42" height="24" rx="5"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-softmax)">
+    <rect x="124" y="82" width="42" height="24" rx="5"/>
+    <rect x="124" y="130" width="42" height="24" rx="5"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="145" y="50.5" style="fill: var(--figure-muted)">0.1</text>
+    <text x="145" y="98.5">0.6</text>
+    <text x="145" y="146.5">0.3</text>
+    <text x="145" y="194.5" style="fill: var(--figure-muted)">0.0</text>
+  </g>
+
+  <!-- Active arrows: scores -> Top-2 renorm weights -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <line x1="166" y1="94" x2="187" y2="94"/>
+    <line x1="166" y1="142" x2="187" y2="142"/>
+  </g>
+  <g>
+    <polygon points="192,94 185.5,90.7 185.5,97.3"/>
+    <polygon points="192,142 185.5,138.7 185.5,145.3"/>
+  </g>
+
+  <!-- Top-2 renormalized weights (0.67, 0.33) -->
+  <g stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-softmax)">
+    <rect x="192" y="82" width="50" height="24" rx="5"/>
+    <rect x="192" y="130" width="50" height="24" rx="5"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="217" y="98.5">0.67</text>
+    <text x="217" y="146.5">0.33</text>
+  </g>
+  <text x="217" y="176" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">sum = 1</text>
+
+  <!-- Active arrows: Top-2 weights -> Experts E1, E2 -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <line x1="242" y1="94" x2="263" y2="94"/>
+    <line x1="242" y1="142" x2="263" y2="142"/>
+  </g>
+  <g>
+    <polygon points="268,94 261.5,90.7 261.5,97.3"/>
+    <polygon points="268,142 261.5,138.7 261.5,145.3"/>
+  </g>
+
+  <!-- Expert MLP blocks (E0, E3 dimmed; E1, E2 active) -->
+  <g stroke="currentColor" stroke-width="1" stroke-opacity="0.45" fill-opacity="0.35" stroke-dasharray="3 3" style="fill: var(--figure-mlp)">
+    <rect x="268" y="34" width="58" height="24" rx="5"/>
+    <rect x="268" y="178" width="58" height="24" rx="5"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-mlp)">
+    <rect x="268" y="82" width="58" height="24" rx="5"/>
+    <rect x="268" y="130" width="58" height="24" rx="5"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="297" y="50.5" style="fill: var(--figure-muted)">E0</text>
+    <text x="297" y="98.5">E1</text>
+    <text x="297" y="146.5">E2</text>
+    <text x="297" y="194.5" style="fill: var(--figure-muted)">E3</text>
+  </g>
+
+  <!-- Converging weighted-sum wires from E1, E2 to + -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <path d="M326 94 L356 94 Q364 94 370 100 L381 110"/>
+    <path d="M326 142 L356 142 Q364 142 370 136 L381 126"/>
+  </g>
+  <g>
+    <polygon points="385,113.5 377.9,111.7 382.3,106.8"/>
+    <polygon points="385,122.5 382.3,129.2 377.9,124.3"/>
+  </g>
+
+  <!-- Weighted sum node (+) -->
+  <circle cx="394" cy="118" r="9" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <path d="M389 118 H399 M394 113 V123" fill="none" stroke="currentColor" stroke-width="1.5"/>
+
+  <!-- Output arrow and label -->
+  <line x1="403" y1="118" x2="430" y2="118" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="435,118 428.5,114.7 428.5,121.3"/>
+  <text x="441" y="122.5" font-size="13" text-anchor="start">out</text>
+</svg>

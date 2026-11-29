@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 202">
+  <title>Radix prefix tree with active locks and LRU eviction</title>
+  <desc>A shared system prompt root with ref=2 branches to active Q1 and Q2 leaves with ref=1, plus an unreferenced Old Q0 leaf with ref=0 eligible for LRU eviction.</desc>
+
+  <!-- Root node: shared system prompt -->
+  <rect x="147" y="16" width="186" height="48" rx="6" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="240" y="36" font-size="13" text-anchor="middle">"System prompt"</text>
+  <text x="240" y="54" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">ref = 2</text>
+
+  <!-- Edges from root to active children Q1 and Q2 -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <path d="M240 64 V112"/>
+    <path d="M240 88 H89 Q83 88 83 94 V112"/>
+  </g>
+  <g>
+    <polygon points="83,117 79.7,110.5 86.3,110.5"/>
+    <polygon points="240,117 236.7,110.5 243.3,110.5"/>
+  </g>
+
+  <!-- Edge to unreferenced leaf Old Q0 (dashed) -->
+  <path d="M240 88 H391 Q397 88 397 94 V112" fill="none" stroke-width="1.5" stroke-dasharray="4 3" style="stroke: var(--figure-muted)"/>
+  <polygon points="397,117 393.7,110.5 400.3,110.5" style="fill: var(--figure-muted)"/>
+
+  <!-- Active children: Q1 and Q2 -->
+  <g stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-attn)">
+    <rect x="20" y="118" width="126" height="48" rx="6"/>
+    <rect x="177" y="118" width="126" height="48" rx="6"/>
+  </g>
+  <g font-size="13" text-anchor="middle">
+    <text x="83" y="138">"Q1"</text>
+    <text x="83" y="156" style="font-family: var(--figure-mono)">ref = 1</text>
+    <text x="240" y="138">"Q2"</text>
+    <text x="240" y="156" style="font-family: var(--figure-mono)">ref = 1</text>
+  </g>
+
+  <!-- Unreferenced leaf: Old Q0 -->
+  <rect x="334" y="118" width="126" height="48" rx="6" fill="none" stroke-width="1.5" stroke-dasharray="5 3" style="stroke: var(--figure-muted)"/>
+  <g font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">
+    <text x="397" y="138">"Old Q0"</text>
+    <text x="397" y="156" style="font-family: var(--figure-mono)">ref = 0</text>
+  </g>
+
+  <!-- Status labels beneath leaves -->
+  <g font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">
+    <text x="83" y="188">locked</text>
+    <text x="240" y="188">locked</text>
+  </g>
+  <text x="397" y="188" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">LRU evict</text>
+</svg>

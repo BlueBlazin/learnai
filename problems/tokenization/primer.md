@@ -16,6 +16,8 @@ Control markers such as `<|im_start|>`, `<|im_end|>`, or `<think>` must be cut o
 - **Keep ordinary runs intact:** Pass each maximal stretch of ordinary text between specials to BPE in a single call. Splitting a run artificially breaks BPE merges across the cut.
 - **Provenance prevents prompt injection:** Template-emitted control markers are encoded as special tokens; untrusted user text must be encoded with special matching disabled (`none_as_text` or strict rejection) so a user typing `<|im_end|>` cannot close their own turn.
 
+![Special tokens are cut out atomically before BPE runs. Inside each ordinary run, merges fire in table rank order rather than left to right.](assets/bpe-and-special.svg)
+
 ## 3. UTF-8 byte structure and incomplete boundaries
 
 A single Unicode character encodes to 1 to 4 UTF-8 bytes. The lead byte fixes the total byte length, and every following byte is a continuation byte matching `10xxxxxx` (`0x80..0xBF`, tested with `(b & 0xC0) == 0x80`):
@@ -35,6 +37,8 @@ Because byte-level tokens split multi-byte characters freely (an emoji often arr
 ## 4. Streaming detokenization and whitespace encodings
 
 Decoding tokens one by one breaks split multi-byte characters into U+FFFD replacement characters, while re-decoding the entire output prefix on every step costs $O(K^2)$ work over a $K$-token stream. Keeping an immutable pending byte buffer of at most 3 bytes makes each step $O(1)$ per token and matches whole-sequence decoding exactly once flushed.
+
+![Each UTF-8 lead byte fixes the total byte count. When a 4-byte character splits across tokens, the decoder buffers pending bytes until complete.](assets/utf8-stream.svg)
 
 Real vocabularies also encode spaces and control bytes as visible Unicode characters so every vocabulary entry is a clean printable string:
 

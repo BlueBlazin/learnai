@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 322">
+  <title>UTF-8 byte prefixes and streaming multi-byte buffering</title>
+  <desc>Top: 1- to 4-byte UTF-8 lead and continuation prefixes. Bottom: a 4-byte scalar split across two tokens waits in the buffer until complete.</desc>
+
+  <!-- Section 1: UTF-8 byte prefixes -->
+  <text x="12" y="20" font-size="13" font-weight="600" style="fill: var(--figure-muted)">1. UTF-8 byte prefixes</text>
+
+  <!-- Legend -->
+  <rect x="272" y="9" width="13" height="13" rx="3" stroke="currentColor" stroke-width="1" style="fill: var(--figure-cache)"/>
+  <text x="290" y="20" font-size="13" text-anchor="start" style="fill: var(--figure-muted)">lead</text>
+  <rect x="336" y="9" width="13" height="13" rx="3" stroke="currentColor" stroke-width="1" style="fill: var(--figure-panel)"/>
+  <text x="354" y="20" font-size="13" text-anchor="start" style="fill: var(--figure-muted)">continuation</text>
+
+  <!-- Row labels -->
+  <g font-size="13" text-anchor="end" style="fill: var(--figure-muted)">
+    <text x="66" y="50.5">1-byte</text>
+    <text x="66" y="82.5">2-byte</text>
+    <text x="66" y="114.5">3-byte</text>
+    <text x="66" y="146.5">4-byte</text>
+  </g>
+
+  <!-- Lead byte boxes -->
+  <g stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)">
+    <rect x="78" y="34" width="88" height="24" rx="5"/>
+    <rect x="78" y="66" width="88" height="24" rx="5"/>
+    <rect x="78" y="98" width="88" height="24" rx="5"/>
+    <rect x="78" y="130" width="88" height="24" rx="5"/>
+  </g>
+
+  <!-- Continuation byte boxes -->
+  <g stroke="currentColor" stroke-width="1" style="fill: var(--figure-panel)">
+    <rect x="176" y="66" width="88" height="24" rx="5"/>
+    <rect x="176" y="98" width="88" height="24" rx="5"/>
+    <rect x="274" y="98" width="88" height="24" rx="5"/>
+    <rect x="176" y="130" width="88" height="24" rx="5"/>
+    <rect x="274" y="130" width="88" height="24" rx="5"/>
+    <rect x="372" y="130" width="88" height="24" rx="5"/>
+  </g>
+
+  <!-- Bit-prefix labels -->
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="122" y="50.5">0xxxxxxx</text>
+    <text x="122" y="82.5">110xxxxx</text>
+    <text x="220" y="82.5">10xxxxxx</text>
+    <text x="122" y="114.5">1110xxxx</text>
+    <text x="220" y="114.5">10xxxxxx</text>
+    <text x="318" y="114.5">10xxxxxx</text>
+    <text x="122" y="146.5">11110xxx</text>
+    <text x="220" y="146.5">10xxxxxx</text>
+    <text x="318" y="146.5">10xxxxxx</text>
+    <text x="416" y="146.5">10xxxxxx</text>
+  </g>
+
+  <!-- Section divider -->
+  <line x1="12" y1="168" x2="468" y2="168" fill="none" stroke-width="1" style="stroke: var(--figure-faint)"/>
+
+  <!-- Section 2: Streaming detokenizer with split 4-byte emoji -->
+  <text x="12" y="188" font-size="13" font-weight="600" style="fill: var(--figure-muted)">2. Split 4-byte scalar</text>
+
+  <!-- Column headers -->
+  <g font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">
+    <text x="116" y="206">bytes</text>
+    <text x="256" y="206">buffer</text>
+    <text x="413" y="206">output</text>
+  </g>
+
+  <!-- Step A: Token 1 [F0, 9F] arrives and is held -->
+  <text x="12" y="235.5" font-size="13" text-anchor="start" style="fill: var(--figure-muted)">Token 1</text>
+  <rect x="76" y="218" width="38" height="26" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <rect x="118" y="218" width="38" height="26" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-panel)"/>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="95" y="235.5">F0</text>
+    <text x="137" y="235.5">9F</text>
+  </g>
+
+  <line x1="160" y1="231" x2="188" y2="231" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="194,231 187.5,227.7 187.5,234.3"/>
+
+  <rect x="194" y="214" width="124" height="34" rx="6" fill="none" stroke-width="1.5" stroke-dasharray="4 3" style="stroke: var(--figure-accent)"/>
+  <text x="256" y="235.5" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">F0 9F (2/4)</text>
+
+  <line x1="322" y1="231" x2="354" y2="231" fill="none" stroke-width="1" style="stroke: var(--figure-faint)"/>
+  <polygon points="360,231 353.5,227.7 353.5,234.3" style="fill: var(--figure-faint)"/>
+
+  <rect x="360" y="218" width="106" height="26" rx="5" fill="none" stroke-width="1" style="stroke: var(--figure-faint)"/>
+  <text x="413" y="235.5" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">"" (wait)</text>
+
+  <!-- Buffer carry-over arrow -->
+  <line x1="256" y1="248" x2="256" y2="269" fill="none" stroke-width="1.5" style="stroke: var(--figure-accent)"/>
+  <polygon points="256,274 252.7,267.5 259.3,267.5" style="fill: var(--figure-accent)"/>
+  <text x="266" y="265" font-size="13" text-anchor="start" style="fill: var(--figure-accent)">hold</text>
+
+  <!-- Step B: Token 2 [98, 80] completes the 4-byte scalar -->
+  <text x="12" y="295.5" font-size="13" text-anchor="start" style="fill: var(--figure-muted)">Token 2</text>
+  <rect x="76" y="278" width="38" height="26" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-panel)"/>
+  <rect x="118" y="278" width="38" height="26" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-panel)"/>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="95" y="295.5">98</text>
+    <text x="137" y="295.5">80</text>
+  </g>
+
+  <line x1="160" y1="291" x2="188" y2="291" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="194,291 187.5,287.7 187.5,294.3"/>
+
+  <rect x="194" y="274" width="124" height="34" rx="6" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="256" y="295.5" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">F0 9F 98 80</text>
+
+  <line x1="322" y1="291" x2="354" y2="291" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="360,291 353.5,287.7 353.5,294.3"/>
+
+  <rect x="360" y="278" width="106" height="26" rx="5" fill="none" stroke-width="1.5" style="stroke: var(--figure-accent)"/>
+  <text x="413" y="295.5" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">U+1F600</text>
+</svg>

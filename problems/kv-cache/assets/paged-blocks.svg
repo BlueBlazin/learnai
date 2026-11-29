@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 214">
+  <title>Paged KV blocks mapped through a block table</title>
+  <desc>Two logical blocks map via block_table [3, 1] to non-contiguous physical slots 3 and 1, while slots 0, 2, and 4 remain free or held by other sequences.</desc>
+
+  <!-- Column headers -->
+  <g font-size="13" text-anchor="middle">
+    <text x="72" y="20">Logical blocks</text>
+    <text x="216" y="20" style="font-family: var(--figure-mono)">block_table</text>
+    <text x="392" y="20">Physical pool</text>
+  </g>
+
+  <!-- Left: Logical sequence blocks -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <rect x="12" y="48" width="120" height="46" rx="5"/>
+    <rect x="12" y="122" width="120" height="46" rx="5"/>
+  </g>
+  <g font-size="13" text-anchor="middle">
+    <text x="72" y="67">Block 0</text>
+    <text x="72" y="85" style="font-family: var(--figure-mono); fill: var(--figure-muted)">t0..t3</text>
+    <text x="72" y="141">Block 1</text>
+    <text x="72" y="159" style="font-family: var(--figure-mono); fill: var(--figure-muted)">t4..t7</text>
+  </g>
+
+  <!-- Middle: Compact block_table = [3, 1] -->
+  <rect x="190" y="76" width="52" height="32" fill="none" stroke-width="1.5" style="stroke: var(--figure-accent)"/>
+  <rect x="190" y="108" width="52" height="32" fill="none" stroke-width="1.5" style="stroke: var(--figure-straw)"/>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="216" y="96.5" style="fill: var(--figure-accent)">3</text>
+    <text x="216" y="128.5" style="fill: var(--figure-straw)">1</text>
+  </g>
+  <text x="216" y="194" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">[3, 1]</text>
+
+  <!-- Arrows: Logical -> block_table -->
+  <line x1="132" y1="71" x2="183.5" y2="90.1" fill="none" stroke-width="1.5" style="stroke: var(--figure-accent)"/>
+  <polygon points="189,92 181.8,93 184,86.8" style="fill: var(--figure-accent)"/>
+
+  <line x1="132" y1="145" x2="183.5" y2="125.9" fill="none" stroke-width="1.5" style="stroke: var(--figure-straw)"/>
+  <polygon points="189,124 184,129.2 181.8,123" style="fill: var(--figure-straw)"/>
+
+  <!-- Arrows: block_table -> Physical pool -->
+  <line x1="242" y1="92" x2="310.1" y2="148.5" fill="none" stroke-width="1.5" style="stroke: var(--figure-accent)"/>
+  <polygon points="315,152.5 307.9,150.9 312.1,145.8" style="fill: var(--figure-accent)"/>
+
+  <line x1="242" y1="124" x2="310.1" y2="87.3" fill="none" stroke-width="1.5" style="stroke: var(--figure-straw)"/>
+  <polygon points="315,84.5 310.9,90.5 307.7,84.8" style="fill: var(--figure-straw)"/>
+
+  <!-- Right: Physical pool (Phys 0..4) -->
+  <!-- Free / other slots -->
+  <g fill="none" stroke-width="1" stroke-dasharray="4 3" style="stroke: var(--figure-faint)">
+    <rect x="316" y="36" width="152" height="28" rx="4"/>
+    <rect x="316" y="104" width="152" height="28" rx="4"/>
+    <rect x="316" y="172" width="152" height="28" rx="4"/>
+  </g>
+  <!-- Allocated cache slots -->
+  <rect x="316" y="70" width="152" height="28" rx="4" stroke-width="1.5" style="fill: var(--figure-cache); stroke: var(--figure-straw)"/>
+  <rect x="316" y="138" width="152" height="28" rx="4" stroke-width="1.5" style="fill: var(--figure-cache); stroke: var(--figure-accent)"/>
+
+  <!-- Physical slot labels -->
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="392" y="54.5">Phys 0 · free</text>
+    <text x="392" y="122.5">Phys 2 · other</text>
+    <text x="392" y="190.5">Phys 4 · free</text>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="392" y="88.5">Phys 1: t4..t7</text>
+    <text x="392" y="156.5">Phys 3: t0..t3</text>
+  </g>
+</svg>

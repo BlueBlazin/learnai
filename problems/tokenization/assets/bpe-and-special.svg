@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 286">
+  <title>Special token splitting and BPE merge rank priority</title>
+  <desc>Top: special tokens split out before BPE runs. Bottom: byte pairs merge in rank order, fusing (e, r) before (l, o).</desc>
+
+  <!-- Section 1: Atomic special-token split before BPE -->
+  <text x="12" y="20" font-size="13" font-weight="600" style="fill: var(--figure-muted)">1. Special split</text>
+
+  <!-- Input text -->
+  <rect x="14" y="34" width="144" height="28" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="86" y="52.5" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">"Hi &lt;|end|&gt; ok"</text>
+
+  <!-- Arrow from input to split runs -->
+  <line x1="162" y1="48" x2="192" y2="48" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="198,48 191.5,44.7 191.5,51.3"/>
+
+  <!-- Split output runs -->
+  <g stroke="currentColor" stroke-width="1.5">
+    <rect x="204" y="34" width="66" height="28" rx="5" fill="none"/>
+    <rect x="280" y="34" width="96" height="28" rx="5" style="fill: var(--figure-embed)"/>
+    <rect x="386" y="34" width="66" height="28" rx="5" fill="none"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="237" y="52.5">"Hi "</text>
+    <text x="328" y="52.5">&lt;|end|&gt;</text>
+    <text x="419" y="52.5">" ok"</text>
+  </g>
+  <g font-size="13" text-anchor="middle">
+    <text x="237" y="84" style="fill: var(--figure-muted)">BPE</text>
+    <text x="328" y="84" style="fill: var(--figure-accent)">atomic ID</text>
+    <text x="419" y="84" style="fill: var(--figure-muted)">BPE</text>
+  </g>
+
+  <!-- Section divider -->
+  <line x1="12" y1="100" x2="468" y2="100" fill="none" stroke-width="1" style="stroke: var(--figure-faint)"/>
+
+  <!-- Section 2: BPE rank-priority merge cascade -->
+  <text x="12" y="122" font-size="13" font-weight="600" style="fill: var(--figure-muted)">2. BPE merge rank</text>
+
+  <!-- Merge table panel -->
+  <rect x="12" y="136" width="146" height="136" rx="8" stroke-width="1" style="fill: var(--figure-panel); stroke: var(--figure-faint)"/>
+  <text x="85" y="158" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">Merge table</text>
+  <line x1="22" y1="167" x2="148" y2="167" fill="none" stroke-width="1" style="stroke: var(--figure-faint)"/>
+  <g font-size="13">
+    <text x="22" y="194" text-anchor="start" style="fill: var(--figure-accent)">rank 1</text>
+    <text x="148" y="194" text-anchor="end" style="font-family: var(--figure-mono)">(e, r)</text>
+    <text x="22" y="224" text-anchor="start" style="fill: var(--figure-straw)">rank 2</text>
+    <text x="148" y="224" text-anchor="end" style="font-family: var(--figure-mono)">(l, o)</text>
+    <text x="85" y="258" text-anchor="middle" style="fill: var(--figure-muted)">lowest rank first</text>
+  </g>
+
+  <!-- Row 0: initial bytes [l, o, w, e, r] -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <rect x="194" y="136" width="44" height="24" rx="5"/>
+    <rect x="248" y="136" width="44" height="24" rx="5"/>
+    <rect x="302" y="136" width="44" height="24" rx="5"/>
+    <rect x="356" y="136" width="44" height="24" rx="5"/>
+    <rect x="410" y="136" width="44" height="24" rx="5"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="216" y="152.5">l</text>
+    <text x="270" y="152.5">o</text>
+    <text x="324" y="152.5">w</text>
+    <text x="378" y="152.5">e</text>
+    <text x="432" y="152.5">r</text>
+  </g>
+
+  <!-- Rank 1 merge arrows: (e, r) -> er -->
+  <g fill="none" stroke-width="1.5" style="stroke: var(--figure-accent)">
+    <path d="M378 160 L378 168 Q378 173 383 173 L400 173 Q405 173 405 178 L405 186"/>
+    <path d="M432 160 L432 168 Q432 173 427 173 L410 173 Q405 173 405 178"/>
+  </g>
+  <polygon points="405,191 401.7,184.5 408.3,184.5" style="fill: var(--figure-accent)"/>
+  <text x="366" y="180" font-size="13" text-anchor="end" style="fill: var(--figure-accent)">rank 1</text>
+
+  <!-- Row 1: after rank 1 [l, o, w, er] -->
+  <g fill="none" stroke-width="1.5">
+    <rect x="194" y="192" width="44" height="24" rx="5" stroke="currentColor"/>
+    <rect x="248" y="192" width="44" height="24" rx="5" stroke="currentColor"/>
+    <rect x="302" y="192" width="44" height="24" rx="5" stroke="currentColor"/>
+    <rect x="356" y="192" width="98" height="24" rx="5" style="stroke: var(--figure-accent)"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="216" y="208.5">l</text>
+    <text x="270" y="208.5">o</text>
+    <text x="324" y="208.5">w</text>
+    <text x="405" y="208.5">er</text>
+  </g>
+
+  <!-- Rank 2 merge arrows: (l, o) -> lo -->
+  <g fill="none" stroke-width="1.5" style="stroke: var(--figure-straw)">
+    <path d="M216 216 L216 224 Q216 229 221 229 L238 229 Q243 229 243 234 L243 242"/>
+    <path d="M270 216 L270 224 Q270 229 265 229 L248 229 Q243 229 243 234"/>
+  </g>
+  <polygon points="243,247 239.7,240.5 246.3,240.5" style="fill: var(--figure-straw)"/>
+  <text x="284" y="236" font-size="13" text-anchor="start" style="fill: var(--figure-straw)">rank 2</text>
+
+  <!-- Row 2: final tokens [lo, w, er] -->
+  <g fill="none" stroke-width="1.5">
+    <rect x="194" y="248" width="98" height="24" rx="5" style="stroke: var(--figure-straw)"/>
+    <rect x="302" y="248" width="44" height="24" rx="5" stroke="currentColor"/>
+    <rect x="356" y="248" width="98" height="24" rx="5" style="stroke: var(--figure-accent)"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="243" y="264.5">lo</text>
+    <text x="324" y="264.5">w</text>
+    <text x="405" y="264.5">er</text>
+  </g>
+</svg>

@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 230">
+  <title>Causal and right-padding additive attention mask</title>
+  <desc>A 4x4 score mask for length 3 with key 3 padded. Allowed cells hold 0, future and pad cells hold minus infinity, and (q3, k3) holds 0.</desc>
+  <!-- Geometry: columns k0..k3 at x = 84, 134, 184, 234 (width 44); rows q0..q3 at y = 60, 92, 124, 156 (height 26). -->
+
+  <!-- Top brackets for real vs padding keys -->
+  <g fill="none" stroke="currentColor" stroke-width="1">
+    <path d="M84 30 v-4 H228 v4"/>
+    <path d="M234 30 v-4 H278 v4"/>
+  </g>
+  <g font-size="13" text-anchor="middle">
+    <text x="156" y="18.5">real keys</text>
+    <text x="256" y="18.5" style="fill: var(--figure-muted)">pad</text>
+  </g>
+
+  <!-- Column and row axis labels -->
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="106" y="49.5">k0</text>
+    <text x="156" y="49.5">k1</text>
+    <text x="206" y="49.5">k2</text>
+    <text x="256" y="49.5">k3</text>
+  </g>
+  <g font-size="13" text-anchor="end" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="74" y="77.5">q0</text>
+    <text x="74" y="109.5">q1</text>
+    <text x="74" y="141.5">q2</text>
+    <text x="74" y="173.5">q3</text>
+  </g>
+
+  <!-- Allowed cells: 0 (softmax role fill) -->
+  <g stroke="currentColor" stroke-width="1" style="fill: var(--figure-softmax)">
+    <rect x="84" y="60" width="44" height="26" rx="3"/>
+    <rect x="84" y="92" width="44" height="26" rx="3"/>
+    <rect x="134" y="92" width="44" height="26" rx="3"/>
+    <rect x="84" y="124" width="44" height="26" rx="3"/>
+    <rect x="134" y="124" width="44" height="26" rx="3"/>
+    <rect x="184" y="124" width="44" height="26" rx="3"/>
+    <rect x="84" y="156" width="44" height="26" rx="3"/>
+    <rect x="134" y="156" width="44" height="26" rx="3"/>
+    <rect x="184" y="156" width="44" height="26" rx="3"/>
+  </g>
+
+  <!-- Disallowed cells: -inf (causal upper triangle + padding column k3) -->
+  <g stroke="currentColor" stroke-width="1" stroke-dasharray="3 2" style="fill: var(--figure-embed)">
+    <rect x="134" y="60" width="44" height="26" rx="3"/>
+    <rect x="184" y="60" width="44" height="26" rx="3"/>
+    <rect x="234" y="60" width="44" height="26" rx="3"/>
+    <rect x="184" y="92" width="44" height="26" rx="3"/>
+    <rect x="234" y="92" width="44" height="26" rx="3"/>
+    <rect x="234" y="124" width="44" height="26" rx="3"/>
+  </g>
+
+  <!-- Diagonal safeguard cell (q3, k3): 0 (norm role fill) -->
+  <rect x="234" y="156" width="44" height="26" rx="3" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-norm)"/>
+
+  <!-- Cell values -->
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <!-- Row q0 -->
+    <text x="106" y="77.5">0</text>
+    <text x="156" y="77.5" style="fill: var(--figure-muted)">−∞</text>
+    <text x="206" y="77.5" style="fill: var(--figure-muted)">−∞</text>
+    <text x="256" y="77.5" style="fill: var(--figure-muted)">−∞</text>
+    <!-- Row q1 -->
+    <text x="106" y="109.5">0</text>
+    <text x="156" y="109.5">0</text>
+    <text x="206" y="109.5" style="fill: var(--figure-muted)">−∞</text>
+    <text x="256" y="109.5" style="fill: var(--figure-muted)">−∞</text>
+    <!-- Row q2 -->
+    <text x="106" y="141.5">0</text>
+    <text x="156" y="141.5">0</text>
+    <text x="206" y="141.5">0</text>
+    <text x="256" y="141.5" style="fill: var(--figure-muted)">−∞</text>
+    <!-- Row q3 -->
+    <text x="106" y="173.5">0</text>
+    <text x="156" y="173.5">0</text>
+    <text x="206" y="173.5">0</text>
+    <text x="256" y="173.5" font-weight="600">0</text>
+  </g>
+
+  <!-- Right-side callouts -->
+  <g fill="none" stroke-width="1" style="stroke: var(--figure-muted)">
+    <line x1="284" y1="73" x2="302" y2="73"/>
+    <line x1="284" y1="137" x2="302" y2="137"/>
+  </g>
+  <line x1="302" y1="169" x2="288" y2="169" fill="none" stroke-width="1.5" style="stroke: var(--figure-accent)"/>
+  <polygon points="282,169 288.5,165.7 288.5,172.3" style="fill: var(--figure-accent)"/>
+  <g font-size="13" text-anchor="start">
+    <text x="308" y="77.5" style="fill: var(--figure-muted)">future keys: −∞</text>
+    <text x="308" y="141.5" style="fill: var(--figure-muted)">pad key k3: −∞</text>
+    <text x="308" y="173.5" style="fill: var(--figure-accent)">diag 0 (no NaN)</text>
+  </g>
+
+  <!-- Legend -->
+  <g stroke="currentColor" stroke-width="1">
+    <rect x="84" y="204" width="14" height="12" rx="2" style="fill: var(--figure-softmax)"/>
+    <rect x="196" y="204" width="14" height="12" rx="2" stroke-dasharray="3 2" style="fill: var(--figure-embed)"/>
+    <rect x="308" y="204" width="14" height="12" rx="2" stroke-width="1.5" style="fill: var(--figure-norm)"/>
+  </g>
+  <g font-size="13" text-anchor="start">
+    <text x="104" y="214.5">0 (attend)</text>
+    <text x="216" y="214.5">−∞ (mask)</text>
+    <text x="328" y="214.5">0 (self diag)</text>
+  </g>
+</svg>

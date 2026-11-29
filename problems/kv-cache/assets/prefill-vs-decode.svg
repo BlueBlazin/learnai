@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 250">
+  <title>Prefill causal grid versus single-token decode with KV cache</title>
+  <desc>Left shows a 4x4 causal prefill grid writing K and V to cache. Right shows one decode query at RoPE pos 4 reading cached keys plus new key 4.</desc>
+
+  <!-- Left panel: Prefill (T = 4) -->
+  <text x="114" y="20" font-size="13" text-anchor="middle">Prefill (T = 4)</text>
+
+  <!-- Column headers 0..3 -->
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="75" y="42">k0</text>
+    <text x="101" y="42">k1</text>
+    <text x="127" y="42">k2</text>
+    <text x="153" y="42">k3</text>
+  </g>
+  <!-- Row headers q0..q3 -->
+  <g font-size="13" text-anchor="end" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="54" y="67.5">q0</text>
+    <text x="54" y="93.5">q1</text>
+    <text x="54" y="119.5">q2</text>
+    <text x="54" y="145.5">q3</text>
+  </g>
+
+  <!-- 4x4 lower-triangular attention grid (x=62..166, y=50..154, cell 26x26) -->
+  <g stroke="currentColor" stroke-width="1" style="fill: var(--figure-attn)">
+    <!-- Row 0 -->
+    <rect x="62" y="50" width="26" height="26"/>
+    <!-- Row 1 -->
+    <rect x="62" y="76" width="26" height="26"/>
+    <rect x="88" y="76" width="26" height="26"/>
+    <!-- Row 2 -->
+    <rect x="62" y="102" width="26" height="26"/>
+    <rect x="88" y="102" width="26" height="26"/>
+    <rect x="114" y="102" width="26" height="26"/>
+    <!-- Row 3 -->
+    <rect x="62" y="128" width="26" height="26"/>
+    <rect x="88" y="128" width="26" height="26"/>
+    <rect x="114" y="128" width="26" height="26"/>
+    <rect x="140" y="128" width="26" height="26"/>
+  </g>
+  <!-- Masked upper triangle -->
+  <g fill="none" stroke-width="1" stroke-dasharray="2 2" style="stroke: var(--figure-faint)">
+    <rect x="88" y="50" width="26" height="26"/>
+    <rect x="114" y="50" width="26" height="26"/>
+    <rect x="140" y="50" width="26" height="26"/>
+    <rect x="114" y="76" width="26" height="26"/>
+    <rect x="140" y="76" width="26" height="26"/>
+    <rect x="140" y="102" width="26" height="26"/>
+  </g>
+
+  <!-- Write arrow to cache -->
+  <line x1="114" y1="158" x2="114" y2="177.5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="114,183 110.7,176.5 117.3,176.5"/>
+  <text x="124" y="174" font-size="13" style="fill: var(--figure-muted)">write</text>
+
+  <!-- Prefill KV cache row -->
+  <text x="54" y="202.5" font-size="13" text-anchor="end" style="font-family: var(--figure-mono)">K,V</text>
+  <g stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)">
+    <rect x="62" y="185" width="26" height="26"/>
+    <rect x="88" y="185" width="26" height="26"/>
+    <rect x="114" y="185" width="26" height="26"/>
+    <rect x="140" y="185" width="26" height="26"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="75" y="202.5">0</text>
+    <text x="101" y="202.5">1</text>
+    <text x="127" y="202.5">2</text>
+    <text x="153" y="202.5">3</text>
+  </g>
+  <text x="114" y="236" font-size="13" text-anchor="middle">O(T²) prefill</text>
+
+  <!-- Center divider -->
+  <line x1="214" y1="12" x2="214" y2="240" fill="none" stroke-width="1" stroke-dasharray="3 3" style="stroke: var(--figure-faint)"/>
+
+  <!-- Right panel: Decode step (pos = 4) -->
+  <text x="348" y="20" font-size="13" text-anchor="middle">Decode step (pos = 4)</text>
+  <text x="412" y="42" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">RoPE pos = 4</text>
+
+  <!-- Column headers 0..4 (cells width 32: x=276, 308, 340, 372, 404; centers 292, 324, 356, 388, 420) -->
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="292" y="68">0</text>
+    <text x="324" y="68">1</text>
+    <text x="356" y="68">2</text>
+    <text x="388" y="68">3</text>
+  </g>
+  <text x="420" y="68" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">4</text>
+
+  <!-- Single 1x5 query attention row -->
+  <text x="268" y="93.5" font-size="13" text-anchor="end" style="font-family: var(--figure-mono); fill: var(--figure-accent)">q4</text>
+  <g stroke="currentColor" stroke-width="1" style="fill: var(--figure-attn)">
+    <rect x="276" y="76" width="32" height="26"/>
+    <rect x="308" y="76" width="32" height="26"/>
+    <rect x="340" y="76" width="32" height="26"/>
+    <rect x="372" y="76" width="32" height="26"/>
+  </g>
+  <rect x="404" y="76" width="32" height="26" stroke-width="1.5" style="fill: var(--figure-attn); stroke: var(--figure-accent)"/>
+
+  <!-- Read arrows from cache and new K[4] -->
+  <line x1="324" y1="181" x2="324" y2="109.5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="324,104 320.7,110.5 327.3,110.5"/>
+  <text x="314" y="148" font-size="13" text-anchor="end" style="fill: var(--figure-muted)">cached</text>
+
+  <line x1="420" y1="181" x2="420" y2="109.5" fill="none" stroke-width="1.5" style="stroke: var(--figure-accent)"/>
+  <polygon points="420,104 416.7,110.5 423.3,110.5" style="fill: var(--figure-accent)"/>
+  <text x="410" y="148" font-size="13" text-anchor="end" style="font-family: var(--figure-mono); fill: var(--figure-accent)">new K[4]</text>
+
+  <!-- Decode KV cache row (cached 0..3 + appended 4) -->
+  <text x="268" y="202.5" font-size="13" text-anchor="end" style="font-family: var(--figure-mono)">K,V</text>
+  <g stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)">
+    <rect x="276" y="185" width="32" height="26"/>
+    <rect x="308" y="185" width="32" height="26"/>
+    <rect x="340" y="185" width="32" height="26"/>
+    <rect x="372" y="185" width="32" height="26"/>
+  </g>
+  <rect x="404" y="185" width="32" height="26" stroke-width="1.5" stroke-dasharray="4 2" style="fill: var(--figure-cache); stroke: var(--figure-accent)"/>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="292" y="202.5">0</text>
+    <text x="324" y="202.5">1</text>
+    <text x="356" y="202.5">2</text>
+    <text x="388" y="202.5">3</text>
+  </g>
+  <text x="420" y="202.5" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">4</text>
+
+  <text x="356" y="236" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">O(T) per step</text>
+</svg>
