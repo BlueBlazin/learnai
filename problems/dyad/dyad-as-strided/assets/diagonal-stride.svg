@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 176">
+  <title>One step along a diagonal is one step along each of two axes</title>
+  <desc>Twelve storage cells of a 3 by 4 tensor with cells 0, 5, and 10 marked. Each step along the diagonal moves 4 cells for the row and 1 cell for the column.</desc>
+  <!-- Geometry: 12 cells, width 34, gap 2, x = 25 + 36 i. Cell p holds the number p. -->
+  <text x="25" y="22" font-size="13" style="font-family: var(--figure-mono)">x.diagonal()</text>
+  <text x="455" y="22" font-size="13" text-anchor="end" style="fill: var(--figure-muted)">storage of x</text>
+  <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+    <rect x="61" y="40" width="34" height="26" rx="4"/>
+    <rect x="97" y="40" width="34" height="26" rx="4"/>
+    <rect x="133" y="40" width="34" height="26" rx="4"/>
+    <rect x="169" y="40" width="34" height="26" rx="4"/>
+    <rect x="241" y="40" width="34" height="26" rx="4"/>
+    <rect x="277" y="40" width="34" height="26" rx="4"/>
+    <rect x="313" y="40" width="34" height="26" rx="4"/>
+    <rect x="349" y="40" width="34" height="26" rx="4"/>
+    <rect x="421" y="40" width="34" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="25" y="40" width="34" height="26" rx="4"/>
+    <rect x="205" y="40" width="34" height="26" rx="4"/>
+    <rect x="385" y="40" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="42" y="57.5">0</text>
+    <text x="78" y="57.5" style="fill: var(--figure-muted)">1</text>
+    <text x="114" y="57.5" style="fill: var(--figure-muted)">2</text>
+    <text x="150" y="57.5" style="fill: var(--figure-muted)">3</text>
+    <text x="186" y="57.5" style="fill: var(--figure-muted)">4</text>
+    <text x="222" y="57.5">5</text>
+    <text x="258" y="57.5" style="fill: var(--figure-muted)">6</text>
+    <text x="294" y="57.5" style="fill: var(--figure-muted)">7</text>
+    <text x="330" y="57.5" style="fill: var(--figure-muted)">8</text>
+    <text x="366" y="57.5" style="fill: var(--figure-muted)">9</text>
+    <text x="402" y="57.5">10</text>
+    <text x="438" y="57.5" style="fill: var(--figure-muted)">11</text>
+  </g>
+  <!-- The two parts of each step: one row down is 4 cells, one column right is 1 cell. -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <path d="M42 72 V84 H183 V72"/>
+    <path d="M189 72 V84 H222 V78"/>
+    <path d="M222 72 V84 H363 V72"/>
+    <path d="M369 72 V84 H402 V78"/>
+  </g>
+  <polygon points="222,70 218.7,76.5 225.3,76.5"/>
+  <polygon points="402,70 398.7,76.5 405.3,76.5"/>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="114.0" y="101">+4</text>
+    <text x="208.0" y="101">+1</text>
+    <text x="294.0" y="101">+4</text>
+    <text x="388.0" y="101">+1</text>
+  </g>
+  <g font-size="13" style="font-family: var(--figure-mono)">
+    <text x="25" y="130" style="fill: var(--figure-muted)">offset</text>
+    <text x="88" y="130">0</text>
+    <text x="25" y="148" style="fill: var(--figure-muted)">shape</text>
+    <text x="88" y="148">(3,)</text>
+    <text x="25" y="166" style="fill: var(--figure-muted)">strides</text>
+    <text x="88" y="166">(5,)</text>
+    <text x="200" y="166" style="fill: var(--figure-accent)">4 + 1</text>
+  </g>
+</svg>

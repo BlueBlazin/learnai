@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 132">
+  <title>Three overlapping windows over seven cells</title>
+  <desc>Seven storage cells with three windows of three cells drawn beneath them, two cells apart. Cells 2 and 4 each lie in two windows.</desc>
+  <!-- Geometry: 7 cells, width 34, gap 2, x = 25 + 36 i. Cell p holds the number p. -->
+  <text x="25" y="22" font-size="13" style="font-family: var(--figure-mono)">w = x.unfold(0, 3, 2)</text>
+  <text x="455" y="22" font-size="13" text-anchor="end" style="fill: var(--figure-muted)">storage of x</text>
+  <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+    <rect x="25" y="40" width="34" height="26" rx="4"/>
+    <rect x="61" y="40" width="34" height="26" rx="4"/>
+    <rect x="133" y="40" width="34" height="26" rx="4"/>
+    <rect x="205" y="40" width="34" height="26" rx="4"/>
+    <rect x="241" y="40" width="34" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="97" y="40" width="34" height="26" rx="4"/>
+    <rect x="169" y="40" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="42" y="57.5" style="fill: var(--figure-muted)">0</text>
+    <text x="78" y="57.5" style="fill: var(--figure-muted)">1</text>
+    <text x="114" y="57.5">2</text>
+    <text x="150" y="57.5" style="fill: var(--figure-muted)">3</text>
+    <text x="186" y="57.5">4</text>
+    <text x="222" y="57.5" style="fill: var(--figure-muted)">5</text>
+    <text x="258" y="57.5" style="fill: var(--figure-muted)">6</text>
+  </g>
+  <!-- One bracket per window, each on its own line because they overlap. -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <path d="M25 76 V82 H131 V76"/>
+    <path d="M97 94 V100 H203 V94"/>
+    <path d="M169 112 V118 H275 V112"/>
+  </g>
+  <g font-size="13" style="font-family: var(--figure-mono)">
+    <text x="139" y="86">w[0]</text>
+    <text x="211" y="104">w[1]</text>
+    <text x="283" y="122">w[2]</text>
+  </g>
+</svg>

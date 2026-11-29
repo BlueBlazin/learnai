@@ -1,0 +1,16 @@
+id = "dyad-contiguity"
+title = "Contiguity and the Strided Copy"
+track = "dyad"
+order = 40
+difficulty = "medium"
+level = 3
+frameworks = ["python"]
+judges = ["numeric", "property", "cost"]
+tags = ["contiguity", "strides", "kernels", "devices", "from-scratch"]
+prerequisites = ["dyad-permute-squeeze"]
+requires = "cpu"
+entry = ["strided_positions", "PythonDevice", "Tensor", "zeros", "full", "ones", "arange"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

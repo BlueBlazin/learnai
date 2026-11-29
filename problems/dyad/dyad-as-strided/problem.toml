@@ -1,0 +1,16 @@
+id = "dyad-as-strided"
+title = "Every View Is `as_strided`"
+track = "dyad"
+order = 50
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["as-strided", "diagonal", "unfold", "views", "from-scratch"]
+prerequisites = ["dyad-contiguity"]
+requires = "cpu"
+entry = ["Tensor"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

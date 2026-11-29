@@ -278,12 +278,20 @@ _LOGICAL = ("logical_and", "logical_or", "logical_xor")
 def strided_positions(view):
     """Yield the storage position of every element of ``view`` in row-major order.
 
-    This is the odometer. The last axis is the fastest wheel: a run of ``n`` positions
-    ``step`` apart. When it finishes, the axis to its left advances by one stride. An
-    axis that reaches its size resets to zero (its stride is taken back ``size`` times)
-    and carries into the next axis to the left. Stride 0 needs no special case: the
-    wheel turns and the position stays.
+    ``view`` is a ``View``; its buffer is not used. The position of the element at
+    index ``(i0, ..., ik)`` is ``offset + sum(i_d * strides[d])``, and the indices
+    run with the last one fastest. A shape with a 0 in it yields nothing, and a 0-d
+    view yields its offset once. A stride may be 0, and then one position is yielded
+    more than once. The kernels of every later lesson walk their operands with this
+    function.
     """
+    # This is the odometer. The last axis is the fastest wheel: a run of n positions
+    # `step` apart, which `range` produces without a Python-level loop. When the run
+    # ends, the axis to its left advances by one stride. An axis that reaches its size
+    # resets to zero (its stride is taken back `size` times) and carries into the next
+    # axis to the left. On the outer axes a stride of 0 needs no special case: the
+    # wheel turns and the position stays. `range` refuses a step of 0, so the run of
+    # the last axis is then one position repeated.
     _, offset, shape, strides = view
     if 0 in shape:
         return
@@ -340,12 +348,18 @@ class PythonDevice(Device):
     # ---- dyad-contiguity: the strided loop ----
 
     def fill(self, dst, value):
+        """See ``Device.fill``. Only the cells that ``dst`` covers change."""
         out = dst.buffer
         value = _PYTHON_TYPE[out.typecode](value)
         for position in strided_positions(dst):
             out[position] = value
 
     def copy(self, dst, src):
+        """See ``Device.copy``. Each view is walked by its own offset and strides.
+
+        The cast is the one ``write`` applies. Only the cells that ``dst`` covers
+        change.
+        """
         out, data = dst.buffer, src.buffer
         cast = _PYTHON_TYPE[out.typecode]
         for po, ps in zip(strided_positions(dst), strided_positions(src)):
@@ -889,11 +903,11 @@ class Tensor:
         return View(self._storage.buffer, self._offset, self.shape, self._strides)
 
     def is_contiguous(self):
-        """Whether row-major order visits storage positions offset, offset + 1, and so on.
+        """Whether the tensor is laid out in row-major order, by PyTorch's test.
 
         Each stride must equal the product of the sizes to its right. Axes of size 1
-        are skipped because their stride is never used, and an empty tensor is
-        contiguous.
+        are skipped because their stride is never used, and a tensor with no elements
+        is contiguous. The offset plays no part.
         """
         if self.numel() == 0:
             return True
@@ -907,19 +921,31 @@ class Tensor:
         return True
 
     def clone(self):
-        """A copy with its own storage, laid out contiguously."""
+        """A copy of this tensor that owns its storage.
+
+        The result has the shape, dtype, device, and elements of ``self``, over a new
+        storage of exactly ``numel()`` cells: offset 0, contiguous strides, ``_base``
+        ``None``. One call of the device's ``copy`` kernel moves the elements.
+        """
         out = zeros(self.shape, dtype=self.dtype, device=self._storage.device)
         self._storage.device.copy(out._operand(), self._operand())
         return out
 
     def contiguous(self):
-        """``self`` when it is already contiguous, otherwise a contiguous copy."""
+        """``self`` itself when it is already contiguous, otherwise ``clone()``."""
         return self if self.is_contiguous() else self.clone()
 
     # ---- dyad-as-strided ----
 
     def as_strided(self, size, stride, storage_offset=None):
-        """A view with the given shape, strides, and offset. Every other view is one of these."""
+        """A view of the storage with shape ``size``, strides ``stride``, and the given offset.
+
+        ``size`` and ``stride`` are sequences of equal length. ``storage_offset`` is
+        a position in the storage, not relative to ``self``, and ``None`` means the
+        offset of ``self``. Nothing of the record of ``self`` is used beyond that.
+        Raises ``RuntimeError`` when the lengths differ, when a stride is negative,
+        and when the view has elements and its last one lies beyond the storage.
+        """
         size, stride = tuple(size), tuple(stride)
         offset = self._offset if storage_offset is None else storage_offset
         if len(size) != len(stride):
@@ -942,7 +968,15 @@ class Tensor:
         return self._make_view(size, stride, offset)
 
     def diagonal(self, offset=0, dim1=0, dim2=1):
-        """The diagonal of axes ``dim1`` and ``dim2``, as a new last axis."""
+        """The diagonal of axes ``dim1`` and ``dim2``, as a view.
+
+        Axes ``dim1`` and ``dim2`` are removed and the diagonal becomes the last axis
+        of the result. Element ``k`` of it has index ``k`` on ``dim1`` and
+        ``k + offset`` on ``dim2`` for ``offset >= 0``, and ``k - offset`` on ``dim1``
+        and ``k`` on ``dim2`` for ``offset < 0``. An ``offset`` past the corner gives
+        a diagonal of length 0 at the offset of ``self``. Out of range axes raise
+        ``IndexError``, and ``dim1`` equal to ``dim2`` raises ``RuntimeError``.
+        """
         dim1, dim2 = _normalize_dim(dim1, self.ndim), _normalize_dim(dim2, self.ndim)
         if dim1 == dim2:
             raise RuntimeError(f"diagonal dimensions cannot be identical {dim1}, {dim2}")
@@ -963,9 +997,13 @@ class Tensor:
         )
 
     def unfold(self, dim, size, step):
-        """Sliding windows of ``size`` elements, ``step`` apart, along ``dim``.
+        """Sliding windows of ``size`` elements, ``step`` apart, along ``dim``, as a view.
 
-        Axis ``dim`` counts the windows and a new last axis runs inside a window.
+        Axis ``dim`` of the result counts the windows that fit,
+        ``(n - size) // step + 1`` for an axis of size ``n``, and a new last axis of
+        size ``size`` runs inside a window. Raises ``RuntimeError`` when ``size``
+        exceeds ``n`` and when ``step`` is below 1, and ``IndexError`` for ``dim`` out
+        of range. A 0-d tensor counts as one axis of size 1.
         """
         dim = _normalize_dim(dim, self.ndim)
         length = self.shape[dim] if self.ndim else 1
@@ -1570,7 +1608,13 @@ def tensor(data, dtype=None, device=None):
 
 
 def zeros(*size, dtype=None, device=None):
-    """A tensor of zeros. A new buffer is all zero, so every result starts as one of these."""
+    """A tensor of zeros with shape ``size``: separate ints or one tuple or list.
+
+    The dtype is float32 unless ``dtype`` is given. ``device`` is ``None``, a
+    registered name, or a ``Device``. The result owns a new storage of exactly its
+    elements. A newly allocated buffer is already zero, so no kernel runs. A negative
+    size raises ``RuntimeError``.
+    """
     size = _unpack(size)
     if any(n < 0 for n in size):
         raise RuntimeError("zeros: Dimension size must be non-negative.")
@@ -1579,7 +1623,13 @@ def zeros(*size, dtype=None, device=None):
 
 
 def full(size, fill_value, dtype=None, device=None):
-    """A tensor of ``size`` (a tuple) filled with ``fill_value``, whose type gives the dtype."""
+    """A tensor of shape ``size`` with every element equal to ``fill_value``.
+
+    ``size`` is a tuple or a list, and anything else raises ``TypeError``. Without
+    ``dtype``, the dtype is that of the Python scalar ``fill_value``: bool, int64, or
+    float32. With ``dtype``, the value is cast to it. One call of the device's
+    ``fill`` kernel sets the elements.
+    """
     if not isinstance(size, (tuple, list)):
         raise TypeError("full(): argument 'size' must be tuple of ints")
     out = zeros(size, dtype=dtype or _scalar_dtype(fill_value), device=device)
@@ -1588,13 +1638,21 @@ def full(size, fill_value, dtype=None, device=None):
 
 
 def ones(*size, dtype=None, device=None):
+    """A tensor of ones. ``size``, ``dtype``, and ``device`` are those of ``zeros``.
+
+    The elements are set as ``full`` sets them. A negative size raises ``RuntimeError``.
+    """
     return full(_unpack(size), 1, dtype=dtype or float32, device=device)
 
 
 def arange(start, end=None, step=1, dtype=None, device=None):
-    """Values from ``start`` up to but not including ``end``, ``step`` apart.
+    """A 1-d tensor of ``start``, ``start + step``, ... up to but not including ``end``.
 
-    The dtype is int64 when all three are ints and float32 otherwise.
+    ``arange(end)`` counts from 0. There are ``ceil((end - start) / step)`` elements,
+    and ``step`` may be negative. Without ``dtype``, the dtype is int64 when
+    ``start``, ``end``, and ``step`` are all ints and float32 otherwise. A step of 0
+    raises ``RuntimeError``, and so does an ``end`` on the wrong side of ``start``
+    for the sign of ``step``.
     """
     if end is None:
         start, end = 0, start

@@ -1,0 +1,469 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 180">
+  <title>The odometer walks a view that is not contiguous</title>
+  <desc>Eight frames follow the positions of a view with offset 1, shape (2, 3), and strides (2, 4) over twelve cells. Each visited cell is copied into a new storage.</desc>
+  <!-- Geometry: 12 storage cells and 6 cells of the copy, width 34, gap 2, x = 25 + 36 i. Cell p of the storage holds the number p. -->
+  <!-- Outside the step groups: the record of the view and the names of the two storages. -->
+  <text x="25" y="22" font-size="13" style="font-family: var(--figure-mono)">v: offset 1, shape (2, 3), strides (2, 4)</text>
+  <text x="455" y="22" font-size="13" text-anchor="end" style="fill: var(--figure-muted)">storage of x</text>
+  <text x="253" y="113.5" font-size="13" style="fill: var(--figure-muted)">storage of v.clone()</text>
+  <g id="step-1">
+    <desc>The walk starts at index (0, 0), whose position is the offset, 1.</desc>
+    <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+      <rect x="25" y="40" width="34" height="26" rx="4"/>
+      <rect x="97" y="40" width="34" height="26" rx="4"/>
+      <rect x="169" y="40" width="34" height="26" rx="4"/>
+      <rect x="241" y="40" width="34" height="26" rx="4"/>
+      <rect x="313" y="40" width="34" height="26" rx="4"/>
+      <rect x="385" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+      <rect x="61" y="40" width="34" height="26" rx="4"/>
+      <rect x="133" y="40" width="34" height="26" rx="4"/>
+      <rect x="205" y="40" width="34" height="26" rx="4"/>
+      <rect x="277" y="40" width="34" height="26" rx="4"/>
+      <rect x="349" y="40" width="34" height="26" rx="4"/>
+      <rect x="421" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g fill="none" stroke-width="2.5" style="stroke: var(--figure-accent)">
+      <rect x="61" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+      <text x="42" y="57.5" style="fill: var(--figure-muted)">0</text>
+      <text x="78" y="57.5">1</text>
+      <text x="114" y="57.5" style="fill: var(--figure-muted)">2</text>
+      <text x="150" y="57.5">3</text>
+      <text x="186" y="57.5" style="fill: var(--figure-muted)">4</text>
+      <text x="222" y="57.5">5</text>
+      <text x="258" y="57.5" style="fill: var(--figure-muted)">6</text>
+      <text x="294" y="57.5">7</text>
+      <text x="330" y="57.5" style="fill: var(--figure-muted)">8</text>
+      <text x="366" y="57.5">9</text>
+      <text x="402" y="57.5" style="fill: var(--figure-muted)">10</text>
+      <text x="438" y="57.5">11</text>
+    </g>
+    <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+      <rect x="61" y="96" width="34" height="26" rx="4"/>
+      <rect x="97" y="96" width="34" height="26" rx="4"/>
+      <rect x="133" y="96" width="34" height="26" rx="4"/>
+      <rect x="169" y="96" width="34" height="26" rx="4"/>
+      <rect x="205" y="96" width="34" height="26" rx="4"/>
+    </g>
+    <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+      <rect x="25" y="96" width="34" height="26" rx="4"/>
+    </g>
+    <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+      <text x="42" y="113.5">1</text>
+    </g>
+    <g font-size="13" style="font-family: var(--figure-mono)">
+      <text x="25" y="152" style="fill: var(--figure-muted)">index</text>
+      <text x="110" y="152">(0, 0)</text>
+      <text x="25" y="170" style="fill: var(--figure-muted)">position</text>
+      <text x="110" y="170">1</text>
+      <text x="214" y="170" style="fill: var(--figure-accent)">offset</text>
+    </g>
+  </g>
+  <g id="step-2">
+    <desc>The last axis advances by one, so the position grows by its stride, 4.</desc>
+    <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+      <rect x="25" y="40" width="34" height="26" rx="4"/>
+      <rect x="97" y="40" width="34" height="26" rx="4"/>
+      <rect x="169" y="40" width="34" height="26" rx="4"/>
+      <rect x="241" y="40" width="34" height="26" rx="4"/>
+      <rect x="313" y="40" width="34" height="26" rx="4"/>
+      <rect x="385" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+      <rect x="61" y="40" width="34" height="26" rx="4"/>
+      <rect x="133" y="40" width="34" height="26" rx="4"/>
+      <rect x="205" y="40" width="34" height="26" rx="4"/>
+      <rect x="277" y="40" width="34" height="26" rx="4"/>
+      <rect x="349" y="40" width="34" height="26" rx="4"/>
+      <rect x="421" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g fill="none" stroke-width="2.5" style="stroke: var(--figure-accent)">
+      <rect x="205" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+      <text x="42" y="57.5" style="fill: var(--figure-muted)">0</text>
+      <text x="78" y="57.5">1</text>
+      <text x="114" y="57.5" style="fill: var(--figure-muted)">2</text>
+      <text x="150" y="57.5">3</text>
+      <text x="186" y="57.5" style="fill: var(--figure-muted)">4</text>
+      <text x="222" y="57.5">5</text>
+      <text x="258" y="57.5" style="fill: var(--figure-muted)">6</text>
+      <text x="294" y="57.5">7</text>
+      <text x="330" y="57.5" style="fill: var(--figure-muted)">8</text>
+      <text x="366" y="57.5">9</text>
+      <text x="402" y="57.5" style="fill: var(--figure-muted)">10</text>
+      <text x="438" y="57.5">11</text>
+    </g>
+    <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+      <rect x="97" y="96" width="34" height="26" rx="4"/>
+      <rect x="133" y="96" width="34" height="26" rx="4"/>
+      <rect x="169" y="96" width="34" height="26" rx="4"/>
+      <rect x="205" y="96" width="34" height="26" rx="4"/>
+    </g>
+    <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+      <rect x="25" y="96" width="34" height="26" rx="4"/>
+      <rect x="61" y="96" width="34" height="26" rx="4"/>
+    </g>
+    <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+      <text x="42" y="113.5">1</text>
+      <text x="78" y="113.5">5</text>
+    </g>
+    <g font-size="13" style="font-family: var(--figure-mono)">
+      <text x="25" y="152" style="fill: var(--figure-muted)">index</text>
+      <text x="110" y="152">(0, 1)</text>
+      <text x="25" y="170" style="fill: var(--figure-muted)">position</text>
+      <text x="110" y="170">5</text>
+      <text x="214" y="170" style="fill: var(--figure-accent)">1 + 4</text>
+    </g>
+  </g>
+  <g id="step-3">
+    <desc>The last axis advances again, to position 9.</desc>
+    <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+      <rect x="25" y="40" width="34" height="26" rx="4"/>
+      <rect x="97" y="40" width="34" height="26" rx="4"/>
+      <rect x="169" y="40" width="34" height="26" rx="4"/>
+      <rect x="241" y="40" width="34" height="26" rx="4"/>
+      <rect x="313" y="40" width="34" height="26" rx="4"/>
+      <rect x="385" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+      <rect x="61" y="40" width="34" height="26" rx="4"/>
+      <rect x="133" y="40" width="34" height="26" rx="4"/>
+      <rect x="205" y="40" width="34" height="26" rx="4"/>
+      <rect x="277" y="40" width="34" height="26" rx="4"/>
+      <rect x="349" y="40" width="34" height="26" rx="4"/>
+      <rect x="421" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g fill="none" stroke-width="2.5" style="stroke: var(--figure-accent)">
+      <rect x="349" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+      <text x="42" y="57.5" style="fill: var(--figure-muted)">0</text>
+      <text x="78" y="57.5">1</text>
+      <text x="114" y="57.5" style="fill: var(--figure-muted)">2</text>
+      <text x="150" y="57.5">3</text>
+      <text x="186" y="57.5" style="fill: var(--figure-muted)">4</text>
+      <text x="222" y="57.5">5</text>
+      <text x="258" y="57.5" style="fill: var(--figure-muted)">6</text>
+      <text x="294" y="57.5">7</text>
+      <text x="330" y="57.5" style="fill: var(--figure-muted)">8</text>
+      <text x="366" y="57.5">9</text>
+      <text x="402" y="57.5" style="fill: var(--figure-muted)">10</text>
+      <text x="438" y="57.5">11</text>
+    </g>
+    <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+      <rect x="133" y="96" width="34" height="26" rx="4"/>
+      <rect x="169" y="96" width="34" height="26" rx="4"/>
+      <rect x="205" y="96" width="34" height="26" rx="4"/>
+    </g>
+    <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+      <rect x="25" y="96" width="34" height="26" rx="4"/>
+      <rect x="61" y="96" width="34" height="26" rx="4"/>
+      <rect x="97" y="96" width="34" height="26" rx="4"/>
+    </g>
+    <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+      <text x="42" y="113.5">1</text>
+      <text x="78" y="113.5">5</text>
+      <text x="114" y="113.5">9</text>
+    </g>
+    <g font-size="13" style="font-family: var(--figure-mono)">
+      <text x="25" y="152" style="fill: var(--figure-muted)">index</text>
+      <text x="110" y="152">(0, 2)</text>
+      <text x="25" y="170" style="fill: var(--figure-muted)">position</text>
+      <text x="110" y="170">9</text>
+      <text x="214" y="170" style="fill: var(--figure-accent)">5 + 4</text>
+    </g>
+  </g>
+  <g id="step-4">
+    <desc>The last axis reaches index 3, which is its size, so position 13 is not an element and is not read.</desc>
+    <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+      <rect x="25" y="40" width="34" height="26" rx="4"/>
+      <rect x="97" y="40" width="34" height="26" rx="4"/>
+      <rect x="169" y="40" width="34" height="26" rx="4"/>
+      <rect x="241" y="40" width="34" height="26" rx="4"/>
+      <rect x="313" y="40" width="34" height="26" rx="4"/>
+      <rect x="385" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+      <rect x="61" y="40" width="34" height="26" rx="4"/>
+      <rect x="133" y="40" width="34" height="26" rx="4"/>
+      <rect x="205" y="40" width="34" height="26" rx="4"/>
+      <rect x="277" y="40" width="34" height="26" rx="4"/>
+      <rect x="349" y="40" width="34" height="26" rx="4"/>
+      <rect x="421" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+      <text x="42" y="57.5" style="fill: var(--figure-muted)">0</text>
+      <text x="78" y="57.5">1</text>
+      <text x="114" y="57.5" style="fill: var(--figure-muted)">2</text>
+      <text x="150" y="57.5">3</text>
+      <text x="186" y="57.5" style="fill: var(--figure-muted)">4</text>
+      <text x="222" y="57.5">5</text>
+      <text x="258" y="57.5" style="fill: var(--figure-muted)">6</text>
+      <text x="294" y="57.5">7</text>
+      <text x="330" y="57.5" style="fill: var(--figure-muted)">8</text>
+      <text x="366" y="57.5">9</text>
+      <text x="402" y="57.5" style="fill: var(--figure-muted)">10</text>
+      <text x="438" y="57.5">11</text>
+    </g>
+    <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+      <rect x="133" y="96" width="34" height="26" rx="4"/>
+      <rect x="169" y="96" width="34" height="26" rx="4"/>
+      <rect x="205" y="96" width="34" height="26" rx="4"/>
+    </g>
+    <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+      <rect x="25" y="96" width="34" height="26" rx="4"/>
+      <rect x="61" y="96" width="34" height="26" rx="4"/>
+      <rect x="97" y="96" width="34" height="26" rx="4"/>
+    </g>
+    <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+      <text x="42" y="113.5">1</text>
+      <text x="78" y="113.5">5</text>
+      <text x="114" y="113.5">9</text>
+    </g>
+    <g font-size="13" style="font-family: var(--figure-mono)">
+      <text x="25" y="152" style="fill: var(--figure-muted)">index</text>
+      <text x="110" y="152">(0, 3)</text>
+      <text x="25" y="170" style="fill: var(--figure-muted)">position</text>
+      <text x="110" y="170">13</text>
+      <text x="214" y="170" style="fill: var(--figure-accent)">9 + 4</text>
+    </g>
+  </g>
+  <g id="step-5">
+    <desc>The reset takes back 3 strides of 4, and the carry adds the stride of axis 0, which is 2.</desc>
+    <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+      <rect x="25" y="40" width="34" height="26" rx="4"/>
+      <rect x="97" y="40" width="34" height="26" rx="4"/>
+      <rect x="169" y="40" width="34" height="26" rx="4"/>
+      <rect x="241" y="40" width="34" height="26" rx="4"/>
+      <rect x="313" y="40" width="34" height="26" rx="4"/>
+      <rect x="385" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+      <rect x="61" y="40" width="34" height="26" rx="4"/>
+      <rect x="133" y="40" width="34" height="26" rx="4"/>
+      <rect x="205" y="40" width="34" height="26" rx="4"/>
+      <rect x="277" y="40" width="34" height="26" rx="4"/>
+      <rect x="349" y="40" width="34" height="26" rx="4"/>
+      <rect x="421" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g fill="none" stroke-width="2.5" style="stroke: var(--figure-accent)">
+      <rect x="133" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+      <text x="42" y="57.5" style="fill: var(--figure-muted)">0</text>
+      <text x="78" y="57.5">1</text>
+      <text x="114" y="57.5" style="fill: var(--figure-muted)">2</text>
+      <text x="150" y="57.5">3</text>
+      <text x="186" y="57.5" style="fill: var(--figure-muted)">4</text>
+      <text x="222" y="57.5">5</text>
+      <text x="258" y="57.5" style="fill: var(--figure-muted)">6</text>
+      <text x="294" y="57.5">7</text>
+      <text x="330" y="57.5" style="fill: var(--figure-muted)">8</text>
+      <text x="366" y="57.5">9</text>
+      <text x="402" y="57.5" style="fill: var(--figure-muted)">10</text>
+      <text x="438" y="57.5">11</text>
+    </g>
+    <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+      <rect x="169" y="96" width="34" height="26" rx="4"/>
+      <rect x="205" y="96" width="34" height="26" rx="4"/>
+    </g>
+    <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+      <rect x="25" y="96" width="34" height="26" rx="4"/>
+      <rect x="61" y="96" width="34" height="26" rx="4"/>
+      <rect x="97" y="96" width="34" height="26" rx="4"/>
+      <rect x="133" y="96" width="34" height="26" rx="4"/>
+    </g>
+    <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+      <text x="42" y="113.5">1</text>
+      <text x="78" y="113.5">5</text>
+      <text x="114" y="113.5">9</text>
+      <text x="150" y="113.5">3</text>
+    </g>
+    <g font-size="13" style="font-family: var(--figure-mono)">
+      <text x="25" y="152" style="fill: var(--figure-muted)">index</text>
+      <text x="110" y="152">(1, 0)</text>
+      <text x="25" y="170" style="fill: var(--figure-muted)">position</text>
+      <text x="110" y="170">3</text>
+      <text x="214" y="170" style="fill: var(--figure-accent)">13 − 3·4 + 2</text>
+    </g>
+  </g>
+  <g id="step-6">
+    <desc>The last axis advances as before, now from position 3.</desc>
+    <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+      <rect x="25" y="40" width="34" height="26" rx="4"/>
+      <rect x="97" y="40" width="34" height="26" rx="4"/>
+      <rect x="169" y="40" width="34" height="26" rx="4"/>
+      <rect x="241" y="40" width="34" height="26" rx="4"/>
+      <rect x="313" y="40" width="34" height="26" rx="4"/>
+      <rect x="385" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+      <rect x="61" y="40" width="34" height="26" rx="4"/>
+      <rect x="133" y="40" width="34" height="26" rx="4"/>
+      <rect x="205" y="40" width="34" height="26" rx="4"/>
+      <rect x="277" y="40" width="34" height="26" rx="4"/>
+      <rect x="349" y="40" width="34" height="26" rx="4"/>
+      <rect x="421" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g fill="none" stroke-width="2.5" style="stroke: var(--figure-accent)">
+      <rect x="277" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+      <text x="42" y="57.5" style="fill: var(--figure-muted)">0</text>
+      <text x="78" y="57.5">1</text>
+      <text x="114" y="57.5" style="fill: var(--figure-muted)">2</text>
+      <text x="150" y="57.5">3</text>
+      <text x="186" y="57.5" style="fill: var(--figure-muted)">4</text>
+      <text x="222" y="57.5">5</text>
+      <text x="258" y="57.5" style="fill: var(--figure-muted)">6</text>
+      <text x="294" y="57.5">7</text>
+      <text x="330" y="57.5" style="fill: var(--figure-muted)">8</text>
+      <text x="366" y="57.5">9</text>
+      <text x="402" y="57.5" style="fill: var(--figure-muted)">10</text>
+      <text x="438" y="57.5">11</text>
+    </g>
+    <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+      <rect x="205" y="96" width="34" height="26" rx="4"/>
+    </g>
+    <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+      <rect x="25" y="96" width="34" height="26" rx="4"/>
+      <rect x="61" y="96" width="34" height="26" rx="4"/>
+      <rect x="97" y="96" width="34" height="26" rx="4"/>
+      <rect x="133" y="96" width="34" height="26" rx="4"/>
+      <rect x="169" y="96" width="34" height="26" rx="4"/>
+    </g>
+    <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+      <text x="42" y="113.5">1</text>
+      <text x="78" y="113.5">5</text>
+      <text x="114" y="113.5">9</text>
+      <text x="150" y="113.5">3</text>
+      <text x="186" y="113.5">7</text>
+    </g>
+    <g font-size="13" style="font-family: var(--figure-mono)">
+      <text x="25" y="152" style="fill: var(--figure-muted)">index</text>
+      <text x="110" y="152">(1, 1)</text>
+      <text x="25" y="170" style="fill: var(--figure-muted)">position</text>
+      <text x="110" y="170">7</text>
+      <text x="214" y="170" style="fill: var(--figure-accent)">3 + 4</text>
+    </g>
+  </g>
+  <g id="step-7">
+    <desc>Position 11 is the last element of the view.</desc>
+    <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+      <rect x="25" y="40" width="34" height="26" rx="4"/>
+      <rect x="97" y="40" width="34" height="26" rx="4"/>
+      <rect x="169" y="40" width="34" height="26" rx="4"/>
+      <rect x="241" y="40" width="34" height="26" rx="4"/>
+      <rect x="313" y="40" width="34" height="26" rx="4"/>
+      <rect x="385" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+      <rect x="61" y="40" width="34" height="26" rx="4"/>
+      <rect x="133" y="40" width="34" height="26" rx="4"/>
+      <rect x="205" y="40" width="34" height="26" rx="4"/>
+      <rect x="277" y="40" width="34" height="26" rx="4"/>
+      <rect x="349" y="40" width="34" height="26" rx="4"/>
+      <rect x="421" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g fill="none" stroke-width="2.5" style="stroke: var(--figure-accent)">
+      <rect x="421" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+      <text x="42" y="57.5" style="fill: var(--figure-muted)">0</text>
+      <text x="78" y="57.5">1</text>
+      <text x="114" y="57.5" style="fill: var(--figure-muted)">2</text>
+      <text x="150" y="57.5">3</text>
+      <text x="186" y="57.5" style="fill: var(--figure-muted)">4</text>
+      <text x="222" y="57.5">5</text>
+      <text x="258" y="57.5" style="fill: var(--figure-muted)">6</text>
+      <text x="294" y="57.5">7</text>
+      <text x="330" y="57.5" style="fill: var(--figure-muted)">8</text>
+      <text x="366" y="57.5">9</text>
+      <text x="402" y="57.5" style="fill: var(--figure-muted)">10</text>
+      <text x="438" y="57.5">11</text>
+    </g>
+    <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+      <rect x="25" y="96" width="34" height="26" rx="4"/>
+      <rect x="61" y="96" width="34" height="26" rx="4"/>
+      <rect x="97" y="96" width="34" height="26" rx="4"/>
+      <rect x="133" y="96" width="34" height="26" rx="4"/>
+      <rect x="169" y="96" width="34" height="26" rx="4"/>
+      <rect x="205" y="96" width="34" height="26" rx="4"/>
+    </g>
+    <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+      <text x="42" y="113.5">1</text>
+      <text x="78" y="113.5">5</text>
+      <text x="114" y="113.5">9</text>
+      <text x="150" y="113.5">3</text>
+      <text x="186" y="113.5">7</text>
+      <text x="222" y="113.5">11</text>
+    </g>
+    <g font-size="13" style="font-family: var(--figure-mono)">
+      <text x="25" y="152" style="fill: var(--figure-muted)">index</text>
+      <text x="110" y="152">(1, 2)</text>
+      <text x="25" y="170" style="fill: var(--figure-muted)">position</text>
+      <text x="110" y="170">11</text>
+      <text x="214" y="170" style="fill: var(--figure-accent)">7 + 4</text>
+    </g>
+  </g>
+  <g id="step-8">
+    <desc>The next carry takes axis 0 to index 2, its size, and no axis is left to carry into, so the walk ends.</desc>
+    <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+      <rect x="25" y="40" width="34" height="26" rx="4"/>
+      <rect x="97" y="40" width="34" height="26" rx="4"/>
+      <rect x="169" y="40" width="34" height="26" rx="4"/>
+      <rect x="241" y="40" width="34" height="26" rx="4"/>
+      <rect x="313" y="40" width="34" height="26" rx="4"/>
+      <rect x="385" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+      <rect x="61" y="40" width="34" height="26" rx="4"/>
+      <rect x="133" y="40" width="34" height="26" rx="4"/>
+      <rect x="205" y="40" width="34" height="26" rx="4"/>
+      <rect x="277" y="40" width="34" height="26" rx="4"/>
+      <rect x="349" y="40" width="34" height="26" rx="4"/>
+      <rect x="421" y="40" width="34" height="26" rx="4"/>
+    </g>
+    <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+      <text x="42" y="57.5" style="fill: var(--figure-muted)">0</text>
+      <text x="78" y="57.5">1</text>
+      <text x="114" y="57.5" style="fill: var(--figure-muted)">2</text>
+      <text x="150" y="57.5">3</text>
+      <text x="186" y="57.5" style="fill: var(--figure-muted)">4</text>
+      <text x="222" y="57.5">5</text>
+      <text x="258" y="57.5" style="fill: var(--figure-muted)">6</text>
+      <text x="294" y="57.5">7</text>
+      <text x="330" y="57.5" style="fill: var(--figure-muted)">8</text>
+      <text x="366" y="57.5">9</text>
+      <text x="402" y="57.5" style="fill: var(--figure-muted)">10</text>
+      <text x="438" y="57.5">11</text>
+    </g>
+    <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+      <rect x="25" y="96" width="34" height="26" rx="4"/>
+      <rect x="61" y="96" width="34" height="26" rx="4"/>
+      <rect x="97" y="96" width="34" height="26" rx="4"/>
+      <rect x="133" y="96" width="34" height="26" rx="4"/>
+      <rect x="169" y="96" width="34" height="26" rx="4"/>
+      <rect x="205" y="96" width="34" height="26" rx="4"/>
+    </g>
+    <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+      <text x="42" y="113.5">1</text>
+      <text x="78" y="113.5">5</text>
+      <text x="114" y="113.5">9</text>
+      <text x="150" y="113.5">3</text>
+      <text x="186" y="113.5">7</text>
+      <text x="222" y="113.5">11</text>
+    </g>
+    <g font-size="13" style="font-family: var(--figure-mono)">
+      <text x="25" y="152" style="fill: var(--figure-muted)">index</text>
+      <text x="110" y="152">(2, 0)</text>
+      <text x="25" y="170" style="fill: var(--figure-muted)">position</text>
+      <text x="110" y="170">5</text>
+      <text x="214" y="170" style="fill: var(--figure-accent)">15 − 3·4 + 2</text>
+    </g>
+  </g>
+</svg>

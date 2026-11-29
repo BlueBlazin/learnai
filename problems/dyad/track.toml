@@ -6,4 +6,6 @@ core = [
     "dyad-storage-and-strides",
     "dyad-index-views",
     "dyad-permute-squeeze",
+    "dyad-contiguity",
+    "dyad-as-strided",
 ]

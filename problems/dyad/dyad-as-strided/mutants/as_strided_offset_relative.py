@@ -1,0 +1,26 @@
+# BUG: storage_offset is counted from the tensor's own offset; it is a position in the storage.
+import math
+
+
+class Tensor:
+    def as_strided(self, size, stride, storage_offset=None):
+        size, stride = tuple(size), tuple(stride)
+        offset = self._offset + (storage_offset or 0)
+        if len(size) != len(stride):
+            raise RuntimeError(
+                f"mismatch in length of strides and shape: {len(stride)} and {len(size)}"
+            )
+        if any(s < 0 for s in stride):
+            raise RuntimeError(
+                "as_strided: Negative strides are not supported at the moment, "
+                f"got strides: {list(stride)}"
+            )
+        if math.prod(size) > 0:
+            last = offset + sum((n - 1) * s for n, s in zip(size, stride))
+            if last >= self._storage.size:
+                raise RuntimeError(
+                    f"setStorage: sizes {list(size)}, strides {list(stride)}, storage offset "
+                    f"{offset} requiring a storage size of {last + 1} are out of bounds for "
+                    f"storage of size {self._storage.size}"
+                )
+        return self._make_view(size, stride, offset)
