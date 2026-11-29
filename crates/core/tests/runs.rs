@@ -100,6 +100,7 @@ fn happy_run_maps_every_event_and_stores_nothing() {
         env,
         requires,
         requires_met,
+        ..
     } = events
         .iter()
         .find(|e| matches!(e, RunEvent::Start { .. }))

@@ -1,4 +1,4 @@
-import type { Area, ProblemSummary, Track } from "@/lib/api";
+import { type Area, isDone, type ProblemSummary, type Track } from "@/lib/api";
 import { romanNumeral } from "@/lib/format";
 import { moduleColor } from "@/lib/module-colors";
 import { sceneUrl } from "@/lib/scenes";
@@ -86,6 +86,8 @@ export const IMPLICIT_AREA_ID = "all";
 const IMPLICIT_AREA_TITLE = "Curriculum";
 
 const isSolved = (problem: ProblemSummary) => problem.status === "solved";
+/** Nothing left to do: solved, or a chain lesson whose piece was adopted. Counts use `isSolved`. */
+const isFinished = (problem: ProblemSummary) => isDone(problem.status);
 
 function buildModule(
   track: Track,
@@ -238,7 +240,7 @@ export function areaRoute(area: CurriculumArea): RouteEntry[] {
 
 /** The first core problem on the area's route that is not solved. Null when the core is finished. */
 export function nextCore(area: CurriculumArea): RouteEntry | null {
-  return areaRoute(area).find((entry) => !isSolved(entry.problem)) ?? null;
+  return areaRoute(area).find((entry) => !isFinished(entry.problem)) ?? null;
 }
 
 /**
@@ -252,7 +254,7 @@ export function nextInArea(
   const core = nextCore(area);
   if (core) return { problem: core.problem, module: core.module };
   for (const module of area.modules) {
-    const entry = module.further.find((candidate) => !isSolved(candidate.problem));
+    const entry = module.further.find((candidate) => !isFinished(candidate.problem));
     if (entry) return { problem: entry.problem, module };
   }
   return null;

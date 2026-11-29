@@ -228,6 +228,8 @@ struct RunScratchArgs {
     code: String,
     #[serde(default)]
     solution_code: Option<String>,
+    #[serde(default)]
+    problem_id: Option<String>,
 }
 
 /// Parses the request body: a JSON object of camelCase arguments. An empty body counts
@@ -280,6 +282,10 @@ fn dispatch(bridge: &Bridge, command: &str, body: &[u8]) -> Result<Value, ApiErr
         "reset_solution" => {
             let a: SolutionArgs = args(body)?;
             reply(core.reset_solution(&a.id, a.framework)?)
+        }
+        "adopt_piece" => {
+            let a: SolutionArgs = args(body)?;
+            reply(core.adopt_piece(&a.id, a.framework)?)
         }
         "start_run" => {
             let a: StartRunArgs = args(body)?;
@@ -428,7 +434,12 @@ fn dispatch(bridge: &Bridge, command: &str, body: &[u8]) -> Result<Value, ApiErr
         }
         "run_scratch" => {
             let a: RunScratchArgs = args(body)?;
-            reply(core.run_scratch(a.framework, &a.code, a.solution_code.as_deref())?)
+            reply(core.run_scratch(
+                a.framework,
+                &a.code,
+                a.solution_code.as_deref(),
+                a.problem_id.as_deref(),
+            )?)
         }
         other => Err(ApiError::new(
             StatusCode::NOT_FOUND,

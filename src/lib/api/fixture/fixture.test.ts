@@ -263,7 +263,7 @@ describe("FixtureBackend", () => {
     }
   });
 
-  it("serves tracks with a scene, a color, and a hard-coded core, and one area over all of them", async () => {
+  it("serves tracks with a scene, a color, and a hard-coded core, and one area over all but the chain module", async () => {
     const backend = new FixtureBackend({ speed: 0 });
     const [tracks, areas, problems] = await Promise.all([
       backend.listTracks(),
@@ -271,8 +271,14 @@ describe("FixtureBackend", () => {
       backend.listProblems(),
     ]);
     expect(areas).toHaveLength(1);
-    expect(areas[0]?.modules).toEqual(tracks.map((track) => track.id));
-    expect(tracks.map((track) => track.scene)).toEqual([
+    // The chain module is in no area yet and has no scene or color: a loose module.
+    const loose = tracks.filter((track) => !areas[0]?.modules.includes(track.id));
+    expect(loose.map((track) => [track.id, track.scene, track.color])).toEqual([
+      ["counting", undefined, undefined],
+    ]);
+    const inArea = tracks.filter((track) => !loose.includes(track));
+    expect(areas[0]?.modules).toEqual(inArea.map((track) => track.id));
+    expect(inArea.map((track) => track.scene)).toEqual([
       "trailhead",
       "crossing",
       "forest",
@@ -289,7 +295,7 @@ describe("FixtureBackend", () => {
       "cape",
       "summit",
     ]);
-    for (const track of tracks) expect(track.color).toMatch(/^#[0-9a-f]{6}$/);
+    for (const track of inArea) expect(track.color).toMatch(/^#[0-9a-f]{6}$/);
     // Every core entry is a problem of its own track, listed once, and no prerequisite follows
     // the problem that needs it.
     const byId = new Map(problems.map((problem) => [problem.id, problem]));
@@ -304,7 +310,7 @@ describe("FixtureBackend", () => {
         if (at !== -1) expect(at, `${prerequisite} before ${id}`).toBeLessThan(position);
       }
     });
-    expect(all).toHaveLength(75);
+    expect(all).toHaveLength(75 + 4);
   });
 
   it("serves statement figures as data URLs and refuses anything else", async () => {
@@ -1003,5 +1009,205 @@ describe("FixtureBackend skills", () => {
     expect(scratch.error).toBeNull();
     expect(scratch.stdout).toBe("ok\n");
     expect(scratch.value).toContain("x.shape");
+  });
+});
+
+describe("FixtureBackend chain lessons", () => {
+  const python = "python" as const;
+
+  function submit(backend: FixtureBackend, problemId: string, review = false): Promise<RunEvent[]> {
+    return new Promise((resolve, reject) => {
+      const events: RunEvent[] = [];
+      backend
+        .startRun({ problemId, framework: python, mode: "submit", target: "local", review }, (event) => {
+          events.push(event);
+          if (event.type === "end") resolve(events);
+        })
+        .catch(reject);
+    });
+  }
+
+  const endOf = (events: RunEvent[]) => {
+    const end = events.at(-1);
+    if (end?.type !== "end") throw new Error("no end event");
+    return end;
+  };
+
+  it("places each lesson in its chain and leaves other problems without one", async () => {
+    const backend = new FixtureBackend({ speed: 0 });
+    const problems = await backend.listProblems();
+    const lessons = problems.filter((problem) => problem.chain);
+    expect(lessons.map((lesson) => [lesson.id, lesson.chain?.position, lesson.chain?.previous])).toEqual([
+      ["tally-count", 1, null],
+      ["tally-total", 2, "tally-count"],
+      ["tally-mean", 3, "tally-total"],
+      ["tally-spread", 4, "tally-mean"],
+    ]);
+    for (const lesson of lessons) expect(lesson.chain?.length).toBe(4);
+    expect(lessons.map((lesson) => lesson.status)).toEqual(["solved", "todo", "attempted", "adopted"]);
+    expect(problems.find((problem) => problem.id === "stable-softmax")?.chain).toBeUndefined();
+  });
+
+  it("starts a lesson from the learner's own file when the previous lesson is solved", async () => {
+    const backend = new FixtureBackend({ speed: 0 });
+    const own = await backend.readSolution("tally-count", python);
+    expect(own.seed).toBeUndefined();
+    expect(own.code).toContain("for _ in self.values:");
+
+    const seeded = await backend.readSolution("tally-total", python);
+    expect(seeded.seed).toEqual({ origin: "own", previous: "tally-count", notes: [], error: null });
+    expect(seeded.isStarter).toBe(true);
+    // The learner's own `count`, and this lesson's stub merged in at the end of the class.
+    expect(seeded.code).toContain("for _ in self.values:");
+    expect(seeded.code).toMatch(/def total\(self\):\n {8}"""[^"]+"""\n {8}raise NotImplementedError\n$/);
+    // Kept: an edit is told from it, and writing it back is the start again.
+    await backend.writeSolution("tally-total", python, `${seeded.code}# mine\n`);
+    expect((await backend.readSolution("tally-total", python)).isStarter).toBe(false);
+    expect((await backend.getProblem("tally-total")).status).toBe("attempted");
+    await backend.writeSolution("tally-total", python, seeded.code);
+    expect((await backend.readSolution("tally-total", python)).isStarter).toBe(true);
+  });
+
+  it("starts a lesson from the course's version while the previous lesson is not solved", async () => {
+    const backend = new FixtureBackend({ speed: 0 });
+    const mean = await backend.readSolution("tally-mean", python);
+    expect(mean.seed).toEqual({ origin: "course", previous: "tally-total", notes: [], error: null });
+    // The saved file is the learner's work on top of that start.
+    expect(mean.isStarter).toBe(false);
+    // Reset seeds again from the previous lesson as it stands now: still the course's.
+    const reset = await backend.resetSolution("tally-mean", python);
+    expect(reset.isStarter).toBe(true);
+    expect(reset.seed?.origin).toBe("course");
+    expect(reset.code).toContain("return len(self.values)");
+    expect(reset.code).toMatch(/def mean\(self\):\n {8}"""[^"]+"""\n {8}raise NotImplementedError/);
+  });
+
+  it("adds one regression row per earlier lesson to a submit, and a failed row fails the run", async () => {
+    const backend = new FixtureBackend({ speed: 0 });
+    const events = await submit(backend, "tally-mean");
+    const start = events.find((event) => event.type === "start");
+    if (start?.type !== "start") throw new Error("no start event");
+    expect(start.chain).toBe("tally");
+    const rows = start.cases.filter((info) => info.regression);
+    expect(rows.map((row) => [row.id, row.name, row.public])).toEqual([
+      ["regression:tally-count", "earlier lesson: Count", false],
+      ["regression:tally-total", "earlier lesson: Total", false],
+    ]);
+    // The rows come after the lesson's own cases.
+    expect(start.cases.slice(-2)).toEqual(rows);
+
+    const results = events.flatMap((event) => (event.type === "caseEnd" ? [event.result] : []));
+    const count = results.find((result) => result.id === "regression:tally-count");
+    expect(count?.status).toBe("pass");
+    expect(count?.regression).toEqual({ lesson: "tally-count", total: 2, passed: 2 });
+    const total = results.find((result) => result.id === "regression:tally-total");
+    expect(total?.status).toBe("fail");
+    expect(total?.regression?.failedCase?.name).toBe("adds three values");
+    expect(total?.message).toMatch(/^adds three values: total\(\) of/);
+    expect(total?.detail).toContain("expected  6.5");
+
+    // The lesson's own cases all passed; the row alone makes it a wrong answer.
+    const end = endOf(events);
+    expect(end.verdict).toBe("wrong_answer");
+    expect(end.passed).toBe(end.total - 1);
+    const stored = await backend.getSubmission(end.submissionId ?? -1);
+    expect(stored.cases.at(-1)?.regressionOf).toBe("tally-total");
+    expect(stored.cases.at(-1)?.regression?.failedCase?.name).toBe("adds three values");
+    expect(stored.cases[0]?.regressionOf).toBeUndefined();
+
+    // A run has no rows.
+    const ran = await new Promise<RunEvent[]>((resolve, reject) => {
+      const seen: RunEvent[] = [];
+      backend
+        .startRun({ problemId: "tally-mean", framework: python, mode: "run", target: "local" }, (event) => {
+          seen.push(event);
+          if (event.type === "end") resolve(seen);
+        })
+        .catch(reject);
+    });
+    const ranStart = ran.find((event) => event.type === "start");
+    expect(ranStart?.type === "start" && ranStart.cases.some((info) => info.regression)).toBe(false);
+  });
+
+  it("seeds a stored submission with a failed regression row", async () => {
+    const backend = new FixtureBackend({ speed: 0 });
+    const [latest] = await backend.listSubmissions("tally-mean");
+    expect(latest?.verdict).toBe("wrong_answer");
+    const stored = await backend.getSubmission(latest?.id ?? -1);
+    expect(stored.cases.filter((c) => c.regressionOf).map((c) => [c.regressionOf, c.status])).toEqual([
+      ["tally-count", "pass"],
+      ["tally-total", "fail"],
+    ]);
+  });
+
+  it("shows an adopted lesson apart from a solved one, and counts it nowhere a solve counts", async () => {
+    const backend = new FixtureBackend({ speed: 0 });
+    const spread = await backend.getProblem("tally-spread");
+    expect(spread.status).toBe("adopted");
+    expect(spread.solvedFrameworks).toEqual([]);
+    expect(spread.editorialUnlocked).toBe(true);
+    const [submission] = await backend.listSubmissions("tally-spread");
+    expect(submission?.verdict).toBe("accepted");
+    expect(submission?.adopted).toBe(true);
+    const track = (await backend.listTracks()).find((candidate) => candidate.id === "counting");
+    expect([track?.problemCount, track?.solvedCount]).toEqual([4, 1]);
+    // No review of a lesson that was not solved.
+    expect((await backend.listReviews()).some((review) => review.problemId === "tally-spread")).toBe(false);
+
+    // Reset clears the adoption; an accepted submit of the learner's own file is a solve.
+    const stats = await backend.getStats();
+    await backend.resetSolution("tally-spread", python);
+    await backend.writeSolution(
+      "tally-spread",
+      python,
+      (await backend.getReference("tally-spread", python)).concat("# mine\n"),
+    );
+    const end = endOf(await submit(backend, "tally-spread"));
+    expect(end.verdict).toBe("accepted");
+    expect((await backend.getSubmission(end.submissionId ?? -1)).adopted).toBeUndefined();
+    expect((await backend.getProblem("tally-spread")).status).toBe("solved");
+    expect((await backend.getStats()).solved).toBe(stats.solved + 1);
+  });
+
+  it("adopts a lesson's piece once the editorial is open, keeping the rest of the file", async () => {
+    const backend = new FixtureBackend({ speed: 0 });
+    await expect(backend.adoptPiece("stable-softmax", "torch")).rejects.toThrow("is not a lesson of a chain");
+    await expect(backend.adoptPiece("tally-total", python)).rejects.toThrow("is locked");
+    await backend.unlockEditorial("tally-total");
+
+    const before = await backend.readSolution("tally-total", python);
+    const adopted = await backend.adoptPiece("tally-total", python);
+    expect(adopted.replaced).toEqual(["Tally.total"]);
+    expect(adopted.inserted).toEqual([]);
+    expect(adopted.file.code).toContain("return math.fsum(self.values)");
+    // The learner's own `count` is still there, and the stub is gone.
+    expect(adopted.file.code).toContain("for _ in self.values:");
+    expect(adopted.file.code).not.toContain("raise NotImplementedError");
+    expect(adopted.file.isStarter).toBe(false);
+    expect(adopted.file.seed).toEqual(before.seed);
+    expect((await backend.readSolution("tally-total", python)).code).toBe(adopted.file.code);
+    expect((await backend.getProblem("tally-total")).status).toBe("attempted");
+
+    // Accepted after adopting: adopted, and the next lesson can start from it.
+    const end = endOf(await submit(backend, "tally-total"));
+    expect(end.verdict).toBe("accepted");
+    expect((await backend.getSubmission(end.submissionId ?? -1)).adopted).toBe(true);
+    expect((await backend.getProblem("tally-total")).status).toBe("adopted");
+    const next = await backend.resetSolution("tally-mean", python);
+    expect(next.seed?.origin).toBe("own");
+    expect(next.code).toContain("return math.fsum(self.values)");
+    expect(next.code).toContain("for _ in self.values:");
+  });
+
+  it("starts a review of a lesson from the accepted file with its piece blanked", async () => {
+    const backend = new FixtureBackend({ speed: 0 });
+    const review = await backend.startReview("tally-count", python);
+    expect(review.seed?.origin).toBe("blanked");
+    expect(review.isStarter).toBe(true);
+    // Both methods of the lesson are stubs again; nothing of the learner's loop is left.
+    expect(review.code.match(/raise NotImplementedError/g)).toHaveLength(2);
+    expect(review.code).not.toContain("for _ in self.values:");
+    // The saved solution is untouched.
+    expect((await backend.readSolution("tally-count", python)).code).toContain("for _ in self.values:");
   });
 });

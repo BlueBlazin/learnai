@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { IconButton } from "@/components/app/icon-button";
 import { EmptyState, ErrorState, LoadingLines } from "@/components/app/states";
+import type { AdoptControl } from "@/components/problem/adopt-piece";
 import { EditorialPanel } from "@/components/problem/editorial-panel";
 import { HintList } from "@/components/problem/hint-list";
 import { ProblemHeader } from "@/components/problem/problem-header";
@@ -58,7 +59,13 @@ export function StatementPane({
   next,
   onNavigate,
   reviewing = false,
+  adopt,
+  lessonTitle,
 }: {
+  /** The title of a chain lesson by problem id, for the rows of earlier lessons in a submission. */
+  lessonTitle?: (id: string) => string | undefined;
+  /** For a chain lesson: the action of its editorial that takes the reference's version of the lesson's part. */
+  adopt?: AdoptControl;
   /** A review of this problem is in progress. */
   reviewing?: boolean;
   problem: ProblemDetail;
@@ -199,6 +206,8 @@ export function StatementPane({
                   justSolved={justSolved}
                   revealing={unlock.isPending}
                   onReveal={() => unlock.mutate()}
+                  chain={problem.chain}
+                  adopt={adopt}
                 />
               </>
             )}
@@ -219,6 +228,8 @@ export function StatementPane({
                 onBack={() => onOpenSubmission(null)}
                 onRetry={() => void submission.refetch()}
                 codeHidden={reviewing}
+                chainLesson={problem.chain !== undefined}
+                lessonTitle={lessonTitle}
               />
             ) : submissions.error ? (
               <ErrorState error={submissions.error} onRetry={() => void submissions.refetch()} />

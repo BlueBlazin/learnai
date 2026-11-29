@@ -7,6 +7,9 @@
 //! (file-name order); the later listings are dropped and reported. An area left with no
 //! modules is dropped and reported.
 //!
+//! Areas are listed by their optional `order` (default 0), then by file name, so a new
+//! area can come after the existing ones whatever it is called.
+//!
 //! Area files are few and small, so they are read on every call rather than cached.
 
 use std::collections::{HashMap, HashSet};
@@ -26,6 +29,8 @@ pub struct AreaMeta {
     pub title: String,
     /// One-sentence description.
     pub description: String,
+    /// Position among areas; areas with the same order are listed by file name.
+    pub order: i64,
     /// Ids of existing tracks, in order. Never empty; no track is in two areas.
     pub modules: Vec<String>,
 }
@@ -37,11 +42,14 @@ struct AreaToml {
     #[serde(default)]
     description: String,
     #[serde(default)]
+    order: i64,
+    #[serde(default)]
     modules: Vec<String>,
 }
 
-/// Loads every `areas/*.toml` under `root`, sorted by file name, validated against
-/// `catalog`. Returns the usable areas and everything that was skipped.
+/// Loads every `areas/*.toml` under `root`, validated against `catalog`, sorted by
+/// `order` and then by file name. Returns the usable areas and everything that was
+/// skipped.
 pub fn load_areas(root: &Path, catalog: &Catalog) -> (Vec<AreaMeta>, Vec<CatalogIssue>) {
     let mut areas = Vec::new();
     let mut issues = Vec::new();
@@ -64,6 +72,8 @@ pub fn load_areas(root: &Path, catalog: &Catalog) -> (Vec<AreaMeta>, Vec<Catalog
             Err(message) => issues.push(issue(&file, message)),
         }
     }
+    // Stable: areas with the same order stay in file-name order.
+    areas.sort_by_key(|area| area.order);
     (areas, issues)
 }
 
@@ -129,6 +139,7 @@ fn parse_area(
         id: raw.id,
         title: raw.title,
         description: raw.description,
+        order: raw.order,
         modules,
     })
 }

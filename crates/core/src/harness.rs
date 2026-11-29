@@ -28,6 +28,12 @@ pub struct HarnessJob {
     /// The harness judges it like any other file; a remote target keeps it apart from
     /// the saved solution.
     pub review: bool,
+    /// Problem directories the judge reads besides `problem_dir`: the earlier lessons
+    /// of a chain lesson, whose cases a submit also runs. A remote target mirrors them.
+    pub support: Vec<PathBuf>,
+    /// The local `libraries/` directory, when the problem is a chain lesson or imports
+    /// a chain's library. A remote target mirrors it.
+    pub libraries: Option<PathBuf>,
 }
 
 impl HarnessJob {
@@ -167,6 +173,8 @@ mod tests {
             case: None,
             extras,
             review: false,
+            support: Vec::new(),
+            libraries: None,
         }
     }
 

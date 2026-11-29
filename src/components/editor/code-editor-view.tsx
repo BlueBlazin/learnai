@@ -74,6 +74,13 @@ export interface CodeEditorProps {
    * diagnostics from the language server. Without it the editor is plain.
    */
   document?: EditorDocument;
+  /**
+   * Where the editor opens: the cursor on line `cursor`, scrolled so that line
+   * `top` is the first one showing (both 1-based). Read once, when the editor
+   * is created; a long library file opens on the function to write instead of
+   * on line 1.
+   */
+  openAt?: { top: number; cursor: number } | null;
   className?: string;
 }
 
@@ -84,9 +91,12 @@ export function CodeEditorView({
   readOnly = false,
   label,
   document: file,
+  openAt,
   className,
 }: CodeEditorProps) {
   const host = useRef<HTMLDivElement>(null);
+  const openAtRef = useRef(openAt);
+  openAtRef.current = openAt;
   const [view, setView] = useState<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -148,6 +158,17 @@ export function CodeEditorView({
         ],
       }),
     });
+    const start = openAtRef.current;
+    if (start) {
+      const lines = editor.state.doc.lines;
+      const cursorLine = editor.state.doc.line(Math.min(Math.max(start.cursor, 1), lines));
+      const topLine = editor.state.doc.line(Math.min(Math.max(start.top, 1), lines));
+      editor.dispatch({
+        // The end of the line: on a stub, after `raise NotImplementedError`.
+        selection: { anchor: cursorLine.to },
+        effects: EditorView.scrollIntoView(topLine.from, { y: "start", yMargin: 12 }),
+      });
+    }
     setView(editor);
     // The mono face is bundled but loads on first use. CodeMirror caches character
     // and line metrics, so measure again once the real font is in.

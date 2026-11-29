@@ -85,6 +85,59 @@ fn areas_are_sorted_by_file_name() {
 }
 
 #[test]
+fn an_order_puts_an_area_after_the_ones_without_one() {
+    let root = TestRoot::new();
+    let core = root.core("happy");
+    // By file name `a-new` would come first; its order puts it last. Areas without an
+    // order have order 0 and stay in file-name order among themselves.
+    write_area(
+        root.path(),
+        "a-new.toml",
+        "id = \"a-new\"\ntitle = \"New\"\norder = 30\nmodules = [\"advanced\"]\n",
+    );
+    write_area(
+        root.path(),
+        "m-old.toml",
+        "id = \"m-old\"\ntitle = \"Old\"\nmodules = [\"basics\"]\n",
+    );
+    let ids = || -> Vec<String> {
+        core.list_areas()
+            .expect("areas")
+            .into_iter()
+            .map(|a| a.id)
+            .collect()
+    };
+    assert_eq!(ids(), ["m-old", "a-new"]);
+
+    // A negative order comes before the default, and equal orders fall back to the
+    // file name.
+    write_area(
+        root.path(),
+        "z-early.toml",
+        "id = \"z-early\"\ntitle = \"Early\"\norder = -1\nmodules = [\"orphan\"]\n",
+    );
+    fs::write(
+        root.path().join("problems/orphan/track.toml"),
+        "id = \"orphan\"\ntitle = \"Orphan\"\norder = 30\n",
+    )
+    .expect("write");
+    assert_eq!(ids(), ["z-early", "m-old", "a-new"]);
+
+    // An order that is not an integer rejects the file, like any malformed field.
+    write_area(
+        root.path(),
+        "m-old.toml",
+        "id = \"m-old\"\ntitle = \"Old\"\norder = \"last\"\nmodules = [\"basics\"]\n",
+    );
+    assert_eq!(ids(), ["z-early", "a-new"]);
+    assert!(
+        core.catalog_issues()
+            .iter()
+            .any(|issue| issue.path.ends_with("m-old.toml"))
+    );
+}
+
+#[test]
 fn an_unknown_module_is_dropped_and_reported() {
     let root = TestRoot::new();
     let core = root.core("happy");

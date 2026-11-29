@@ -1,18 +1,19 @@
-import type { ProblemSummary } from "@/lib/api";
+import { isDone, type ProblemSummary } from "@/lib/api";
 
 /**
- * For each problem with prerequisites that are not solved yet: those
- * prerequisites, in the order the problem lists them. Solved problems are left
- * out (there is nothing left to recommend), as are unknown ids.
+ * For each problem with prerequisites that are not done yet: those
+ * prerequisites, in the order the problem lists them. Problems that are done
+ * (solved, or a chain lesson whose piece was adopted) are left out (there is
+ * nothing left to recommend), as are unknown ids.
  */
 export function unmetPrerequisites(problems: ProblemSummary[]): Map<string, ProblemSummary[]> {
   const byId = new Map(problems.map((problem) => [problem.id, problem]));
   const unmet = new Map<string, ProblemSummary[]>();
   for (const problem of problems) {
-    if (problem.status === "solved" || problem.prerequisites.length === 0) continue;
+    if (isDone(problem.status) || problem.prerequisites.length === 0) continue;
     const open = problem.prerequisites.flatMap((id) => {
       const prerequisite = byId.get(id);
-      return prerequisite && prerequisite.status !== "solved" ? [prerequisite] : [];
+      return prerequisite && !isDone(prerequisite.status) ? [prerequisite] : [];
     });
     if (open.length > 0) unmet.set(problem.id, open);
   }

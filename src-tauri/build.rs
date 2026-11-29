@@ -9,6 +9,7 @@ const COMMANDS: &[&str] = &[
     "read_solution",
     "write_solution",
     "reset_solution",
+    "adopt_piece",
     "start_run",
     "cancel_run",
     "list_submissions",

@@ -90,6 +90,7 @@ pub fn run() {
             commands::read_solution,
             commands::write_solution,
             commands::reset_solution,
+            commands::adopt_piece,
             commands::start_run,
             commands::cancel_run,
             commands::list_submissions,

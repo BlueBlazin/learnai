@@ -123,6 +123,9 @@ describe("HttpBackend first load", () => {
     await expect(backend.getTrackPrimer("foundations")).resolves.toBe("# Primer");
     await expect(backend.runScratch("torch", "1 + 2")).resolves.toEqual(scratch);
     await expect(backend.runScratch("torch", "f(1)", "def f(x): return x")).resolves.toEqual(scratch);
+    await expect(backend.runScratch("python", "import dyad", undefined, "dyad-index-views")).resolves.toEqual(
+      scratch,
+    );
     const posts = fetchMock.mock.calls
       .filter(([url]) => url.includes("/api/"))
       .map(([url, init]) => [url, JSON.parse(String(init?.body))]);
@@ -133,7 +136,50 @@ describe("HttpBackend first load", () => {
         "http://bridge/api/run_scratch",
         { framework: "torch", code: "f(1)", solutionCode: "def f(x): return x" },
       ],
+      [
+        "http://bridge/api/run_scratch",
+        { framework: "python", code: "import dyad", problemId: "dyad-index-views" },
+      ],
     ]);
+  });
+
+  it("posts adopt_piece and passes the result through", async () => {
+    const result = {
+      file: {
+        code: "class Tally: ...\n",
+        isStarter: false,
+        path: "/w/tally-total/python.py",
+        seed: { origin: "own", previous: "tally-count", notes: [], error: null },
+      },
+      replaced: ["Tally.total"],
+      inserted: [],
+      notes: [],
+    };
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => ok(result));
+    vi.stubGlobal("fetch", fetchMock);
+    const backend = new HttpBackend("http://bridge");
+
+    await expect(backend.adoptPiece("tally-total", "python")).resolves.toEqual(result);
+    const posts = fetchMock.mock.calls
+      .filter(([url]) => url.includes("/api/"))
+      .map(([url, init]) => [url, JSON.parse(String(init?.body))]);
+    expect(posts).toEqual([["http://bridge/api/adopt_piece", { id: "tally-total", framework: "python" }]]);
+  });
+
+  it("reports why adopt_piece was refused", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.includes("/api/")
+          ? new Response(JSON.stringify({ error: "the editorial for `tally-total` is locked" }), {
+              status: 403,
+            })
+          : ok(null),
+      ),
+    );
+    await expect(new HttpBackend("http://bridge").adoptPiece("tally-total", "python")).rejects.toThrow(
+      "the editorial for `tally-total` is locked",
+    );
   });
 
   it("posts get_problem_asset with the contract's argument names", async () => {

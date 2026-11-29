@@ -35,6 +35,8 @@ export class TauriBackend implements Backend {
     call<void>("write_solution", { id, framework, code });
   resetSolution = (id: string, framework: Framework) =>
     call<Awaited<ReturnType<Backend["resetSolution"]>>>("reset_solution", { id, framework });
+  adoptPiece = (id: string, framework: Framework) =>
+    call<Awaited<ReturnType<Backend["adoptPiece"]>>>("adopt_piece", { id, framework });
 
   startRun(args: StartRunArgs, onEvent: (event: RunEvent) => void): Promise<string> {
     const channel = new Channel<RunEvent>();
@@ -130,10 +132,11 @@ export class TauriBackend implements Backend {
       expr,
       member: member ?? null,
     });
-  runScratch = (framework: Framework, code: string, solutionCode?: string) =>
+  runScratch = (framework: Framework, code: string, solutionCode?: string, problemId?: string) =>
     call<Awaited<ReturnType<Backend["runScratch"]>>>("run_scratch", {
       framework,
       code,
       solutionCode: solutionCode ?? null,
+      problemId: problemId ?? null,
     });
 }

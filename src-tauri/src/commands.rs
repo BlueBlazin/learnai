@@ -5,10 +5,10 @@
 //! thread pool rather than on the main thread or an async worker.
 
 use learnai_core::{
-    Area, AssetEvent, AssetList, CatalogIssue, Core, EditorDocs, EditorEvent, EditorStatus,
-    EnvStatus, Framework, InstallEvent, ProblemDetail, ProblemSummary, Review, ReviewAction,
-    RunEvent, RunMode, ScratchResult, Settings, Skill, SolutionFile, SshHost, Stats, Submission,
-    SubmissionDetail, TargetCheckEvent, TargetInfo, Track,
+    AdoptResult, Area, AssetEvent, AssetList, CatalogIssue, Core, EditorDocs, EditorEvent,
+    EditorStatus, EnvStatus, Framework, InstallEvent, ProblemDetail, ProblemSummary, Review,
+    ReviewAction, RunEvent, RunMode, ScratchResult, Settings, Skill, SolutionFile, SshHost, Stats,
+    Submission, SubmissionDetail, TargetCheckEvent, TargetInfo, Track,
 };
 use tauri::State;
 use tauri::ipc::Channel;
@@ -103,6 +103,19 @@ pub async fn reset_solution(
 ) -> CommandResult<SolutionFile> {
     with_core(state, "reset_solution", move |core| {
         core.reset_solution(&id, framework)
+    })
+    .await
+}
+
+/// Replaces a chain lesson's part of the learner's file with the reference's.
+#[tauri::command]
+pub async fn adopt_piece(
+    state: State<'_, AppState>,
+    id: String,
+    framework: Framework,
+) -> CommandResult<AdoptResult> {
+    with_core(state, "adopt_piece", move |core| {
+        core.adopt_piece(&id, framework)
     })
     .await
 }
@@ -521,9 +534,15 @@ pub async fn run_scratch(
     framework: Framework,
     code: String,
     solution_code: Option<String>,
+    problem_id: Option<String>,
 ) -> CommandResult<ScratchResult> {
     with_core(state, "run_scratch", move |core| {
-        core.run_scratch(framework, &code, solution_code.as_deref())
+        core.run_scratch(
+            framework,
+            &code,
+            solution_code.as_deref(),
+            problem_id.as_deref(),
+        )
     })
     .await
 }

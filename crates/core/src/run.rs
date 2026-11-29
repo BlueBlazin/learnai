@@ -19,7 +19,7 @@ use crate::model::{
 use crate::protocol::{HarnessEvent, StdoutLine, parse_stdout_line, stringify_env};
 use crate::review::{Clock, Recorded, format_time, record_accepted};
 use crate::sink::SharedSink;
-use crate::store::{NewSubmission, Store};
+use crate::store::{NewSubmission, SeedKind, Store};
 use crate::stream::{Message, spawn_reader};
 use crate::target::{LaunchFailure, Target};
 
@@ -73,6 +73,9 @@ pub(crate) struct RunPlan {
     /// The problem's review attempts, removed once an accepted review submit resolves
     /// the review. The run is a review run exactly when `job.review` is set.
     pub review_dir: std::path::PathBuf,
+    /// The judged file came after the learner adopted the reference's version of a
+    /// chain lesson's piece: an accepted submit is stored as adopted, not as a solve.
+    pub adopted: bool,
 }
 
 /// Active runs, by run id.
@@ -340,6 +343,7 @@ impl Run {
                         env,
                         requires,
                         requires_met,
+                        chain,
                     }) => {
                         self.announced.clone_from(&cases);
                         if !started {
@@ -355,6 +359,7 @@ impl Run {
                             env: stringify_env(env),
                             requires,
                             requires_met,
+                            chain,
                         });
                     }
                     StdoutLine::Event(HarnessEvent::CaseStart { id }) => {
@@ -412,6 +417,10 @@ impl Run {
     /// Applies a stored accepted submit to the problem's review schedule. A failure
     /// here is logged and never changes the verdict.
     fn schedule_review(&self, now: chrono::DateTime<chrono::Utc>) {
+        // An adopted lesson was not solved, so there is nothing to solve again.
+        if self.plan.adopted {
+            return;
+        }
         let recorded = record_accepted(
             &self.plan.store,
             &self.plan.problem_id,
@@ -427,6 +436,17 @@ impl Run {
                     self.log(
                         LogStream::Stderr,
                         format!("Could not remove the review attempt: {e}"),
+                    );
+                }
+                // A chain lesson's next review is blanked anew from the accepted file.
+                if let Err(e) = self
+                    .plan
+                    .store
+                    .delete_seed(&self.plan.problem_id, SeedKind::Review)
+                {
+                    self.log(
+                        LogStream::Stderr,
+                        format!("Could not forget the review attempt's start: {e}"),
                     );
                 }
             }
@@ -496,6 +516,7 @@ impl Run {
                 cases: &self.results,
                 metrics: &metrics,
                 review: self.plan.job.review,
+                adopted: self.plan.adopted,
             });
             match stored {
                 Ok(id) => Some(id),

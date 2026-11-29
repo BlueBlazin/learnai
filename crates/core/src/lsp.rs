@@ -299,6 +299,9 @@ pub(crate) struct ServerContext {
     pub root_uri: String,
     /// The virtual environment imports are resolved against.
     pub venv: PathBuf,
+    /// Directories searched for modules before the environment: the libraries that
+    /// problems import (`libraries/<chain>/`), so `import dyad` resolves in the editor.
+    pub extra_paths: Vec<PathBuf>,
 }
 
 impl ServerContext {
@@ -318,11 +321,23 @@ impl ServerContext {
         for rule in RULES {
             rules.insert((*rule).to_owned(), json!("error"));
         }
+        let mut environment = serde_json::Map::new();
+        environment.insert("python".to_owned(), json!(self.venv.to_string_lossy()));
+        // Left out when there is nothing to add, so a root without provided libraries
+        // sends exactly what it always has.
+        if !self.extra_paths.is_empty() {
+            let paths: Vec<_> = self
+                .extra_paths
+                .iter()
+                .map(|path| path.to_string_lossy())
+                .collect();
+            environment.insert("extra-paths".to_owned(), json!(paths));
+        }
         json!({
             "diagnosticMode": "openFilesOnly",
             "completions": { "autoImport": false },
             "configuration": {
-                "environment": { "python": self.venv.to_string_lossy() },
+                "environment": environment,
                 "rules": rules,
             },
         })
@@ -525,7 +540,14 @@ impl LanguageServer {
     /// Events flow to `sink` from background threads and end with exactly one terminal
     /// state. When the server is not installed that state is `notInstalled`, emitted
     /// before this returns, and nothing is started or downloaded.
-    pub fn start(&self, sink: SharedSink<EditorEvent>) -> Result<String> {
+    ///
+    /// `extra_paths` are directories the server also resolves imports against (the
+    /// libraries that problems import).
+    pub fn start(
+        &self,
+        sink: SharedSink<EditorEvent>,
+        extra_paths: Vec<PathBuf>,
+    ) -> Result<String> {
         let _starting = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
         self.stop(None, EditorStopReason::Replaced);
 
@@ -551,6 +573,7 @@ impl LanguageServer {
         let context = Arc::new(ServerContext {
             root_uri: file_uri(&workspace),
             venv: self.venv.clone(),
+            extra_paths,
         });
         let (tx, rx) = mpsc::channel();
         let writer: Writer = Arc::new(Mutex::new(None));
@@ -1016,7 +1039,27 @@ mod tests {
         ServerContext {
             root_uri: "file:///r/workspace".to_owned(),
             venv: PathBuf::from("/r/python/.venv"),
+            extra_paths: Vec::new(),
         }
+    }
+
+    #[test]
+    fn provided_libraries_are_extra_search_paths() {
+        let options = context().initialization_options();
+        assert!(
+            options["configuration"]["environment"]
+                .get("extra-paths")
+                .is_none()
+        );
+
+        let with_libraries = ServerContext {
+            extra_paths: vec![PathBuf::from("/r/libraries/dyad")],
+            ..context()
+        };
+        assert_eq!(
+            with_libraries.initialization_options()["configuration"]["environment"],
+            json!({"python": "/r/python/.venv", "extra-paths": ["/r/libraries/dyad"]})
+        );
     }
 
     #[test]

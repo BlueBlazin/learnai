@@ -5,12 +5,15 @@ import { EmptyState, ErrorState, LoadingLines } from "@/components/app/states";
 import { CodeBlock } from "@/components/prose/code-block";
 import { Prose } from "@/components/prose/prose";
 import { Button } from "@/components/ui/button";
-import type { Framework } from "@/lib/api";
+import type { ChainPlace, Framework } from "@/lib/api";
 import { FRAMEWORK_LABEL } from "@/lib/labels";
+import { type AdoptControl, AdoptPiece } from "./adopt-piece";
 
 /**
  * The editorial and reference solution. Locked until the problem is solved;
- * revealing it early is allowed but takes a deliberate confirmation.
+ * revealing it early is allowed but takes a deliberate confirmation. For a
+ * chain lesson the open editorial ends with one action: taking the reference's
+ * version of the lesson's part (`adopt`).
  */
 export function EditorialPanel({
   unlocked,
@@ -21,7 +24,13 @@ export function EditorialPanel({
   justSolved = false,
   revealing = false,
   onReveal,
+  chain,
+  adopt,
 }: {
+  /** The lesson's place in its chain, for a chain lesson. */
+  chain?: ChainPlace;
+  /** Offered under the reference when the problem is a chain lesson. */
+  adopt?: AdoptControl;
   unlocked: boolean;
   editorial: string | null;
   /** The reference solution for `framework`; undefined while loading. */
@@ -80,6 +89,7 @@ export function EditorialPanel({
           )}
         </Section>
       ) : null}
+      {chain && adopt ? <AdoptPiece chain={chain} adopt={adopt} /> : null}
     </div>
   );
 }

@@ -25,7 +25,13 @@ export function SubmissionView({
   onBack,
   onRetry,
   codeHidden = false,
+  chainLesson = false,
+  lessonTitle,
 }: {
+  /** The title of a chain lesson by problem id, for the rows of earlier lessons. */
+  lessonTitle?: (id: string) => string | undefined;
+  /** The problem is a chain lesson: its reviews start from the learner's file, not a blank starter. */
+  chainLesson?: boolean;
   /** A review is in progress: show the outcome, not the code. */
   codeHidden?: boolean;
   /** Undefined while loading. */
@@ -62,7 +68,15 @@ export function SubmissionView({
             <MetaItem label="Submitted">{formatDateTime(submission.createdAt)}</MetaItem>
             <MetaItem label="Framework">{FRAMEWORK_LABEL[submission.framework]}</MetaItem>
             <MetaItem label="Ran on">{hostOf(submission.target) ?? "This computer"}</MetaItem>
-            {submission.review ? <MetaItem label="Attempt">Review, from the blank starter</MetaItem> : null}
+            {submission.review ? (
+              <MetaItem label="Attempt">
+                {chainLesson
+                  ? "Review, from your file with this lesson's part blanked"
+                  : "Review, from the blank starter"}
+              </MetaItem>
+            ) : submission.adopted ? (
+              <MetaItem label="Attempt">After adopting the reference's version of this lesson</MetaItem>
+            ) : null}
           </MetaList>
           <MetricList metrics={submission.metrics} />
           {codeHidden ? (
@@ -71,8 +85,15 @@ export function SubmissionView({
             <>
               <CaseList
                 ended
-                cases={submission.cases.map(({ name, public: isPublic, stage, ...result }) => ({
-                  info: { id: result.id, name, public: isPublic, ...(stage ? { stage } : {}) },
+                lessonTitle={lessonTitle}
+                cases={submission.cases.map(({ name, public: isPublic, stage, regressionOf, ...result }) => ({
+                  info: {
+                    id: result.id,
+                    name,
+                    public: isPublic,
+                    ...(stage ? { stage } : {}),
+                    ...(regressionOf ? { regression: regressionOf } : {}),
+                  },
                   state: "done" as const,
                   result,
                 }))}

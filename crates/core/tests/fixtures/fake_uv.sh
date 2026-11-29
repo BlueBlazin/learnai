@@ -7,6 +7,7 @@
 #   uv run --project P [--extra X]... -- learnai assets list --json              prints a listing
 #   uv run --project P [--extra X]... -- learnai assets fetch NAME... --json     fake download
 #   uv run --project P [--extra X]... -- learnai doctor --json                   prints a report
+#   uv run --project P --no-sync -- learnai chain seed|adopt|blank LESSON ... --json  a fake merge
 # Every invocation is appended to P/.fake-uv.log. `sync` fails if P/.fail-sync exists.
 #
 # Markers beside P (in the content root, where a remote sync does not delete them) change
@@ -14,6 +15,12 @@
 # makes the doctor report an NVIDIA GPU, and `.fetch-scenario` is read when P has none.
 # `run` is inexact, like the real one: it adds the extras it is given to P/.fake-venv and
 # removes nothing (`--no-sync` leaves the environment alone).
+#
+# `learnai chain` reads the learner's file from standard input and prints one JSON document
+# whose `text` is that file followed by a line naming the action and the lesson
+# (`# seed: stubs of LESSON`, `# adopt: LESSON`, `# blank: LESSON`), so a test can see
+# what a file was built from. Each call is appended to $LEARNAI_ROOT/.fake-chain.log. The
+# marker $LEARNAI_ROOT/.fail-chain makes every action fail the way the real one does.
 #
 # Model assets live in $LEARNAI_ROOT/.learnai/models. The catalog declares two:
 # `tiny` (used by add-two) and `other`. An asset is present when its directory holds
@@ -137,6 +144,24 @@ case "$subcommand" in
           ;;
         *) echo "fake uv: cannot run learnai assets $action" >&2; exit 2 ;;
       esac
+    elif [ "$1" = learnai ] && [ "$2" = chain ]; then
+      action=$3 lesson=$4
+      echo "$action $lesson" >> "$LEARNAI_ROOT/.fake-chain.log"
+      if [ -e "$LEARNAI_ROOT/.fail-chain" ]; then
+        cat > /dev/null
+        echo "{\"ok\": false, \"command\": \"$action\", \"error\": \"the file does not parse: invalid syntax (line 3)\"}"
+        echo "learnai chain: the file does not parse: invalid syntax (line 3)" >&2
+        exit 1
+      fi
+      case "$action" in
+        seed) tail="# seed: stubs of $lesson" extra='"base":true,"parsed":true,"added":["Tally.total"],"notes":["a note from the merge"]' ;;
+        adopt) tail="# adopt: $lesson" extra='"replaced":["Tally.total"],"inserted":["Tally.helper"],"notes":[]' ;;
+        blank) tail="# blank: $lesson" extra='"blanked":["Tally.total"],"inserted":[],"skipped":[],"notes":[]' ;;
+        *) echo "fake uv: cannot run learnai chain $action" >&2; exit 2 ;;
+      esac
+      # The file as a JSON string: backslash, quote, newline, and tab escaped.
+      text=$( (cat; printf '%s\n' "$tail") | perl -0777 -pe 's/\\/\\\\/g; s/"/\\"/g; s/\n/\\n/g; s/\t/\\t/g')
+      printf '{"ok":true,"command":"%s","chain":"tally","lesson":"%s","text":"%s",%s}\n' "$action" "$lesson" "$text" "$extra"
     elif [ "$1" = learnai ] && [ "$2" = doctor ]; then
       if [ -e "$project/../.fail-doctor" ]; then
         echo "ModuleNotFoundError: No module named 'learnai'" >&2

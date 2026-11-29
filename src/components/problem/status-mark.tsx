@@ -6,11 +6,13 @@ const TONE: Record<ProblemStatus, string> = {
   todo: "text-faint",
   attempted: "text-warn",
   solved: "text-pass",
+  adopted: "text-muted-foreground",
 };
 
 /**
- * Progress on a problem as a shape: an empty ring, a half-filled ring, or a
- * filled disc with a check. The shapes differ, so the hue is reinforcement only.
+ * Progress on a problem as a shape: an empty ring, a half-filled ring, a
+ * filled disc with a check, or for a chain lesson whose piece was adopted a
+ * ring with a check. The shapes differ, so the hue is reinforcement only.
  */
 export function StatusMark({
   status,
@@ -40,6 +42,16 @@ export function StatusMark({
           <>
             <circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
             {status === "attempted" ? <path d="M7 1.5a5.5 5.5 0 0 0 0 11Z" fill="currentColor" /> : null}
+            {status === "adopted" ? (
+              <path
+                d="M4.4 7.2 6.3 9 9.7 5.2"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            ) : null}
           </>
         )}
       </svg>

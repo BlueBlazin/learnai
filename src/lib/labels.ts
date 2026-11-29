@@ -43,6 +43,7 @@ export const STATUS_LABEL: Record<ProblemStatus, string> = {
   todo: "Not started",
   attempted: "Attempted",
   solved: "Solved",
+  adopted: "Adopted",
 };
 
 export const CORE_FILTER_LABEL: Record<CoreFilter, string> = {

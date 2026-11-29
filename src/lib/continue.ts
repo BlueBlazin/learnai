@@ -1,4 +1,4 @@
-import type { ProblemSummary, Submission, Track } from "@/lib/api";
+import { isDone, type ProblemSummary, type Submission, type Track } from "@/lib/api";
 import { type Curriculum, curriculumOrder, nextInArea, type Place, placeOf } from "@/lib/curriculum";
 import { nextUnsolved } from "@/lib/filters";
 
@@ -32,7 +32,7 @@ export function pickContinue(
   const byId = new Map(problems.map((problem) => [problem.id, problem]));
   for (const submission of submissions) {
     const problem = byId.get(submission.problemId);
-    if (problem && problem.status !== "solved") return placed({ problem, lastSubmission: submission });
+    if (problem && !isDone(problem.status)) return placed({ problem, lastSubmission: submission });
   }
   const area = curriculum.areas[0];
   const inArea = area ? nextInArea(area) : null;

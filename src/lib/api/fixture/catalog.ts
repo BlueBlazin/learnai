@@ -7,6 +7,7 @@ import type {
   ProblemSummary,
   Requires,
 } from "../types";
+import { CHAIN_PROBLEMS, CHAIN_TRACK } from "./chain";
 import { FIXTURE_TRACKS, type FixtureTrack } from "./tracks";
 
 /** How a simulated run of non-starter code ends for a problem. */
@@ -591,5 +592,7 @@ export function buildCatalog(): { tracks: FixtureTrack[]; problems: FixtureProbl
     const lastOrder = authored.reduce((max, problem) => Math.max(max, problem.meta.order), 0);
     problems.push(...authored, ...fillerProblems(track, lastOrder));
   }
-  return { tracks: FIXTURE_TRACKS, problems };
+  // The chain module comes last and belongs to no area, like a module that is still being written.
+  problems.push(...CHAIN_PROBLEMS);
+  return { tracks: [...FIXTURE_TRACKS, CHAIN_TRACK], problems };
 }

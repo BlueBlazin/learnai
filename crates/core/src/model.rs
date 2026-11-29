@@ -131,6 +131,9 @@ wire_enum! {
         Attempted => "attempted",
         /// At least one framework has an accepted submit.
         Solved => "solved",
+        /// A chain lesson whose only accepted submits came after the learner took the
+        /// reference's version of the lesson's piece. Done for the chain, not a solve.
+        Adopted => "adopted",
     }
 }
 
@@ -331,6 +334,28 @@ pub struct ProblemSummary {
     /// Names of the model assets the problem declares.
     #[serde(default)]
     pub assets: Vec<String>,
+    /// Where the problem sits in its chain; absent unless it is a chain lesson.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chain: Option<ChainPlace>,
+}
+
+/// A chain lesson's place in its chain (`docs/PROBLEM_AUTHORING.md` section 21).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainPlace {
+    /// The chain's id.
+    pub id: String,
+    /// The lesson's position in the chain, from 1.
+    pub position: u32,
+    /// How many lessons the chain has, including those not written yet.
+    pub length: u32,
+    /// The id of the lesson before this one; `None` for the first lesson and when that
+    /// lesson has no problem directory yet.
+    pub previous: Option<String>,
+    /// The names the learner writes in this lesson.
+    pub pieces: Vec<String>,
+    /// Names of earlier lessons that this lesson changes.
+    pub extends: Vec<String>,
 }
 
 /// Everything the problem screen needs.
@@ -364,6 +389,53 @@ pub struct SolutionFile {
     pub is_starter: bool,
     /// Absolute path of the workspace file (it may not exist yet).
     pub path: String,
+    /// What a chain lesson's file was started from; absent for every other problem and
+    /// for a chain lesson's file that core did not start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<SolutionSeed>,
+}
+
+wire_enum! {
+    /// What the file of a chain lesson was started from.
+    SeedOrigin {
+        /// The learner's accepted file of the previous lesson, with this lesson's stubs
+        /// merged in.
+        Own => "own",
+        /// The lesson's starter: the course's library up to here, with the stubs.
+        Course => "course",
+        /// A review: the learner's accepted file of this lesson with its piece blanked.
+        Blanked => "blanked",
+    }
+}
+
+/// How the file of a chain lesson was started.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SolutionSeed {
+    /// What it was started from.
+    pub origin: SeedOrigin,
+    /// The lesson before this one, if there is one in the catalog.
+    pub previous: Option<String>,
+    /// What the merge wants the learner to know (a class that had to be added whole).
+    #[serde(default)]
+    pub notes: Vec<String>,
+    /// Why the learner's own file could not be used, when `origin` is `course` for
+    /// that reason.
+    pub error: Option<String>,
+}
+
+/// What `adopt_piece` did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdoptResult {
+    /// The learner's file after the replacement, as saved.
+    pub file: SolutionFile,
+    /// Names whose definitions were replaced by the reference's.
+    pub replaced: Vec<String>,
+    /// Names the file lacked, inserted from the reference.
+    pub inserted: Vec<String>,
+    /// What the merge wants the learner to know.
+    pub notes: Vec<String>,
 }
 
 /// A named measurement reported by a judge.
@@ -419,6 +491,10 @@ pub struct CaseInfo {
     /// The stage the case belongs to (capstones); absent for unstaged problems.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<String>,
+    /// For a regression row of a chain lesson: the id of the earlier lesson whose cases
+    /// the row stands for. Absent for the lesson's own cases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regression: Option<String>,
 }
 
 impl CaseInfo {
@@ -430,6 +506,7 @@ impl CaseInfo {
             public,
             requires: None,
             stage: None,
+            regression: None,
         }
     }
 }
@@ -478,6 +555,39 @@ pub struct MissingAsset {
     pub size_mb: f64,
 }
 
+/// The case of an earlier lesson that a regression row stopped at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FailedCase {
+    /// Case id within the earlier lesson.
+    pub id: String,
+    /// Its display name.
+    #[serde(default)]
+    pub name: String,
+}
+
+/// What a regression row of a chain lesson found: the cases of one earlier lesson, run
+/// against the same file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Regression {
+    /// The earlier lesson's problem id.
+    pub lesson: String,
+    /// How many of its cases this machine can run.
+    #[serde(default)]
+    pub total: u32,
+    /// How many passed before the row stopped.
+    #[serde(default)]
+    pub passed: u32,
+    /// The first case that did not pass. The harness writes `failed_case`.
+    #[serde(
+        default,
+        alias = "failed_case",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub failed_case: Option<FailedCase>,
+}
+
 /// The result of one case.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -504,6 +614,14 @@ pub struct CaseResult {
         skip_serializing_if = "Option::is_none"
     )]
     pub skip: Option<Skip>,
+    /// For a regression row of a chain lesson: what the earlier lesson's cases found.
+    /// Absent for ordinary cases, and when the judge was killed before it could say.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub regression: Option<Regression>,
 }
 
 /// Which output stream a diagnostic line came from.
@@ -539,6 +657,9 @@ pub enum RunEvent {
         requires: Requires,
         /// Whether this machine has it.
         requires_met: bool,
+        /// The chain's id when the problem is a chain lesson.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chain: Option<String>,
     },
     /// A case began.
     CaseStart {
@@ -617,6 +738,10 @@ pub struct Submission {
     /// Whether this was a review attempt, judged from the review file.
     #[serde(default)]
     pub review: bool,
+    /// Whether the file came after the learner adopted the reference's version of the
+    /// lesson's piece (chain lessons). Such a submit is never a solve.
+    #[serde(default)]
+    pub adopted: bool,
 }
 
 /// A case result as stored with a submission: the result plus the case's display name
@@ -637,6 +762,10 @@ pub struct StoredCase {
     /// The stage the case belongs to, if the problem has stages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<String>,
+    /// For a regression row: the earlier lesson's id, as the run announced it. Kept
+    /// apart from `regression` (the row's findings), which a killed judge never sends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regression_of: Option<String>,
 }
 
 fn default_public() -> bool {
@@ -650,6 +779,7 @@ impl StoredCase {
             name: info.map_or_else(|| result.id.clone(), |i| i.name.clone()),
             public: info.is_none_or(|i| i.public),
             stage: info.and_then(|i| i.stage.clone()),
+            regression_of: info.and_then(|i| i.regression.clone()),
             result,
         }
     }
@@ -1243,6 +1373,7 @@ mod tests {
                 stdout: String::new(),
                 metrics: vec![],
                 skip: None,
+                regression: None,
             },
         };
         assert_eq!(
@@ -1276,6 +1407,7 @@ mod tests {
             stdout: String::new(),
             metrics: vec![],
             skip: None,
+            regression: None,
         };
         let info = CaseInfo::new("c1", "Hidden case 1", false);
         let stored = StoredCase::new(result.clone(), Some(&info));
@@ -1376,10 +1508,105 @@ mod tests {
                 env: BTreeMap::new(),
                 requires: Requires::Cuda,
                 requires_met: false,
+                chain: None,
             }),
             json!({"type": "start", "env": {}, "requires": "cuda", "requiresMet": false,
                    "cases": [{"id": "c1", "name": "On CUDA", "public": true, "requires": "cuda"}]})
         );
+    }
+
+    #[test]
+    fn regression_rows_match_the_contract_and_old_rows_still_read() {
+        // What the harness writes for a failed row (snake_case inside `regression`).
+        let result: CaseResult = serde_json::from_value(json!({
+            "id": "regression:lesson-one", "status": "fail", "durationMs": 41.2,
+            "message": "reads through strides: expected 4, got 2", "detail": "d",
+            "stdout": "", "metrics": [],
+            "regression": {"lesson": "lesson-one", "total": 9, "passed": 3,
+                           "failed_case": {"id": "strided_read", "name": "reads through strides"}}
+        }))
+        .expect("a regression row");
+        let regression = result.regression.clone().expect("regression");
+        assert_eq!((regression.total, regression.passed), (9, 3));
+        assert_eq!(
+            regression.failed_case,
+            Some(FailedCase {
+                id: "strided_read".into(),
+                name: "reads through strides".into()
+            })
+        );
+        // On the wire to the front end it is camelCase like everything else.
+        let info = CaseInfo {
+            regression: Some("lesson-one".into()),
+            ..CaseInfo::new("regression:lesson-one", "earlier lesson: One", false)
+        };
+        let stored = json!(StoredCase::new(result, Some(&info)));
+        assert_eq!(stored["regressionOf"], "lesson-one");
+        assert_eq!(stored["regression"]["failedCase"]["id"], "strided_read");
+        assert_eq!(
+            json!(RunEvent::Start {
+                cases: vec![info],
+                env: BTreeMap::new(),
+                requires: Requires::Cpu,
+                requires_met: true,
+                chain: Some("tally".into()),
+            }),
+            json!({"type": "start", "env": {}, "requires": "cpu", "requiresMet": true,
+                   "chain": "tally",
+                   "cases": [{"id": "regression:lesson-one", "name": "earlier lesson: One",
+                              "public": false, "regression": "lesson-one"}]})
+        );
+
+        // A row stored before regression existed, and one whose `regression` this build
+        // cannot read, are ordinary cases.
+        let old: StoredCase = serde_json::from_value(json!({
+            "id": "c1", "status": "pass", "durationMs": 1.0, "message": null, "detail": null,
+            "stdout": "", "metrics": [], "name": "Basic", "public": true
+        }))
+        .expect("an old row");
+        assert_eq!((old.regression_of, old.result.regression), (None, None));
+        let odd: CaseResult = serde_json::from_value(json!({
+            "id": "c1", "status": "pass", "durationMs": 1.0, "message": null, "detail": null,
+            "stdout": "", "metrics": [], "regression": "not an object"
+        }))
+        .expect("an odd row");
+        assert_eq!(odd.regression, None);
+    }
+
+    #[test]
+    fn chain_fields_are_left_out_when_absent() {
+        let file = SolutionFile {
+            code: "x".into(),
+            is_starter: true,
+            path: "/w/p/python.py".into(),
+            seed: None,
+        };
+        assert_eq!(
+            json!(file),
+            json!({"code": "x", "isStarter": true, "path": "/w/p/python.py"})
+        );
+        let seeded = SolutionFile {
+            seed: Some(SolutionSeed {
+                origin: SeedOrigin::Own,
+                previous: Some("lesson-one".into()),
+                notes: vec![],
+                error: None,
+            }),
+            ..file
+        };
+        assert_eq!(
+            json!(seeded)["seed"],
+            json!({"origin": "own", "previous": "lesson-one", "notes": [], "error": null})
+        );
+        assert_eq!(json!(ProblemStatus::Adopted), json!("adopted"));
+        // A submission stored before adoption existed reads as not adopted.
+        let old: Submission = serde_json::from_value(json!({
+            "id": 1, "problemId": "p", "framework": "python", "mode": "submit",
+            "verdict": "accepted", "passed": 1, "total": 1, "durationMs": 1.0,
+            "target": "local", "createdAt": "2026-11-14T10:00:00.000Z"
+        }))
+        .expect("an old submission");
+        assert!(!old.adopted);
     }
 
     #[test]
@@ -1609,6 +1836,7 @@ mod tests {
             stdout: String::new(),
             metrics: vec![],
             skip: None,
+            regression: None,
         };
         let stored = json!(StoredCase::new(result.clone(), Some(&staged)));
         assert_eq!(stored["stage"], "1: Tokenizer");

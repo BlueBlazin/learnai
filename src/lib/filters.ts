@@ -1,5 +1,5 @@
 import type { Difficulty, Framework, JudgeKind, ProblemStatus, ProblemSummary, Track } from "@/lib/api";
-import { DIFFICULTIES, FRAMEWORKS, JUDGES, STATUSES } from "@/lib/api";
+import { DIFFICULTIES, FRAMEWORKS, isDone, JUDGES, STATUSES } from "@/lib/api";
 
 export interface LibraryFilters {
   q: string;
@@ -129,10 +129,10 @@ export function groupByTrack(problems: ProblemSummary[], tracks: Track[]): Track
     });
 }
 
-/** The next problem to work on: the first unsolved one in catalog order. */
+/** The next problem to work on: the first one in catalog order that is not done. */
 export function nextUnsolved(problems: ProblemSummary[], tracks: Track[]): ProblemSummary | null {
   for (const group of groupByTrack(problems, tracks)) {
-    const candidate = group.problems.find((problem) => problem.status !== "solved");
+    const candidate = group.problems.find((problem) => !isDone(problem.status));
     if (candidate) return candidate;
   }
   return null;

@@ -19,6 +19,7 @@ import { HardwareNotice } from "@/components/workbench/hardware-notice";
 import { PaneToolbar } from "@/components/workbench/pane-toolbar";
 import { PanelToggle } from "@/components/workbench/panel-toggle";
 import { ScratchpadPanel } from "@/components/workbench/scratchpad-panel";
+import { SeedNote } from "@/components/workbench/seed-note";
 import { StatementPane } from "@/components/workbench/statement-pane";
 import { SuggestionsStatus } from "@/components/workbench/suggestions-status";
 import { useCollapsiblePanel } from "@/hooks/use-collapsible-panel";
@@ -27,8 +28,9 @@ import { useEarnedSkills } from "@/hooks/use-earned-skills";
 import { useGo } from "@/hooks/use-go";
 import { usePanelShortcuts } from "@/hooks/use-panel-shortcuts";
 import { useRunShortcuts } from "@/hooks/use-run-shortcuts";
-import type { Review, ReviewAction, RunMode } from "@/lib/api";
+import { isDone, type Review, type ReviewAction, type RunMode } from "@/lib/api";
 import {
+  useAdoptPiece,
   useAssets,
   useEnvStatus,
   useProblem,
@@ -42,6 +44,7 @@ import { useAssetFetch } from "@/lib/api/use-asset-fetch";
 import { useEnvInstall } from "@/lib/api/use-env-install";
 import { useRun } from "@/lib/api/use-run";
 import { useSolutionEditor } from "@/lib/api/use-solution-editor";
+import { firstStub, lessonName, seedSummary } from "@/lib/chain";
 import { neighbors } from "@/lib/continue";
 import { placeOf } from "@/lib/curriculum";
 import { editorSession, useEditorSession } from "@/lib/editor";
@@ -285,6 +288,37 @@ function ProblemScreen({ problemId }: { problemId: string }) {
     go(routes.problem(problemId, { tab: "editorial" }), { replace: true });
   }, [acceptedRun, editorialUnlocked, go, problemId, showStatement]);
 
+  // A chain lesson: its editorial can replace the lesson's part of the file with the
+  // reference's. The core works on the file on disk, so pending edits are saved first.
+  const adoptPiece = useAdoptPiece(problemId, framework);
+  const { mutate: runAdopt } = adoptPiece;
+  const adopt = useMemo(
+    () => ({
+      run: () => void flush().then(() => runAdopt()),
+      pending: adoptPiece.isPending,
+      result: adoptPiece.data ?? null,
+      error: adoptPiece.error,
+    }),
+    [adoptPiece.data, adoptPiece.error, adoptPiece.isPending, flush, runAdopt],
+  );
+
+  // A chain lesson's file is long and mostly the library so far: open it on the first
+  // function this lesson asks for. Decided once, from the file as it was first read.
+  const chain = problem.data?.chain;
+  const stubNames = useMemo(() => (chain ? [...chain.pieces, ...chain.extends] : null), [chain]);
+  const fileRead = editor.code !== undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the first read decides; later edits do not move the editor.
+  const openAt = useMemo(
+    () => (fileRead && stubNames && editor.isStarter ? firstStub(editor.code ?? "", stubNames) : null),
+    [fileRead, stubNames],
+  );
+
+  // Rows of earlier lessons in the results go by the lesson's title.
+  const lessonTitle = useCallback(
+    (id: string) => problems.data?.find((candidate) => candidate.id === id)?.title,
+    [problems.data],
+  );
+
   const endReview = async (action: ReviewAction) => {
     // A snoozed attempt is kept for tomorrow; the other two discard it.
     if (action === "snooze") await flush();
@@ -342,6 +376,19 @@ function ProblemScreen({ problemId }: { problemId: string }) {
   }
 
   const detail = problem.data;
+  // How a chain lesson's file was started, and what starting it again would do.
+  const seed = seedSummary(editor.seed, detail.chain);
+  const previousLesson = detail.chain?.previous
+    ? problems.data?.find((candidate) => candidate.id === detail.chain?.previous)
+    : undefined;
+  const previousName = lessonName(
+    detail.chain && detail.chain.position > 1 ? detail.chain.position - 1 : null,
+  );
+  const resetDescription = !detail.chain?.previous
+    ? undefined
+    : previousLesson && isDone(previousLesson.status)
+      ? `Your file for this lesson will be discarded and started again from your latest accepted solution to ${previousName}, with this lesson's stubs added. If you adopted the reference's version of this lesson, that is cleared too. Submitted code stays in your submission history.`
+      : `Your file for this lesson will be discarded and started again from the course's version of the library, because ${previousName} is not solved yet. If you adopted the reference's version of this lesson, that is cleared too. Submitted code stays in your submission history.`;
   // The declared models, with their state where the listing knows them.
   const models: NoticeAsset[] = (assets.data?.assets ?? []).filter((asset) => declared.includes(asset.name));
   // A run that skipped cases for a model names it itself, even if the listing has not loaded.
@@ -397,6 +444,8 @@ function ProblemScreen({ problemId }: { problemId: string }) {
             next={around.next}
             onNavigate={(target) => go(routes.problem(target.id))}
             reviewing={reviewing}
+            adopt={detail.chain ? adopt : undefined}
+            lessonTitle={lessonTitle}
           />
         </ResizablePanel>
         <ResizableHandle />
@@ -444,6 +493,8 @@ function ProblemScreen({ problemId }: { problemId: string }) {
                 onSubmit={onSubmit}
                 remote={host !== null}
                 review={reviewing}
+                resetDescription={resetDescription}
+                openAt={openAt}
                 targetPicker={
                   <TargetPicker
                     targets={targets.data ?? []}
@@ -454,6 +505,13 @@ function ProblemScreen({ problemId }: { problemId: string }) {
                 }
                 notices={
                   <>
+                    {seed ? (
+                      <SeedNote
+                        summary={seed}
+                        previousTitle={previousLesson?.title}
+                        notes={editor.seed?.notes}
+                      />
+                    ) : null}
                     {reviewing && review ? (
                       <ReviewStrip
                         review={review}
@@ -507,6 +565,7 @@ function ProblemScreen({ problemId }: { problemId: string }) {
                 <TabsContent value="results">
                   <ResultsPanel
                     run={run.state}
+                    lessonTitle={lessonTitle}
                     onCancel={run.cancel}
                     idleHint={
                       reviewing
@@ -539,7 +598,7 @@ function ProblemScreen({ problemId }: { problemId: string }) {
                   />
                 </TabsContent>
                 <TabsContent value="scratchpad">
-                  <ScratchpadPanel framework={framework} solutionCode={editor.code} />
+                  <ScratchpadPanel framework={framework} solutionCode={editor.code} problemId={problemId} />
                 </TabsContent>
               </Tabs>
             </ResizablePanel>

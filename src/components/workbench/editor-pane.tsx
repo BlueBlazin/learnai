@@ -47,7 +47,17 @@ export function EditorPane({
   targetPicker,
   remote = false,
   review = false,
+  resetDescription,
+  openAt,
 }: {
+  /**
+   * What the reset confirmation says will happen, when it is not the usual
+   * "replaced with the starter": a chain lesson is started again from the
+   * previous lesson.
+   */
+  resetDescription?: string;
+  /** Where the editor opens (1-based lines): a chain lesson opens on its first stub. */
+  openAt?: { top: number; cursor: number } | null;
   /**
    * The editor holds a review attempt: the strip under the toolbar (passed in
    * `notices`) owns starting over, so the reset control is not shown here.
@@ -103,12 +113,18 @@ export function EditorPane({
           {review ? null : (
             <ConfirmDialog
               trigger={
-                <IconButton label="Reset to starter code" disabled={!ready || editor.isStarter || busy}>
+                <IconButton
+                  label={resetDescription ? "Start this file again" : "Reset to starter code"}
+                  disabled={!ready || editor.isStarter || busy}
+                >
                   <RotateCcw />
                 </IconButton>
               }
-              title="Reset to the starter code?"
-              description={`Your ${FRAMEWORK_LABEL[framework]} solution for this problem will be replaced with the starter. Submitted code stays in your submission history.`}
+              title={resetDescription ? "Start this file again?" : "Reset to the starter code?"}
+              description={
+                resetDescription ??
+                `Your ${FRAMEWORK_LABEL[framework]} solution for this problem will be replaced with the starter. Submitted code stays in your submission history.`
+              }
               confirmLabel="Reset code"
               destructive
               onConfirm={() => void editor.reset()}
@@ -154,6 +170,7 @@ export function EditorPane({
             onChange={editor.setCode}
             label={`${review ? "Review attempt" : "Solution"}, ${FRAMEWORK_LABEL[framework]}`}
             document={{ problemId, framework, review }}
+            openAt={openAt}
           />
         )}
       </div>

@@ -415,6 +415,24 @@ impl<'a> Session<'a> {
         Ok(dest)
     }
 
+    /// Copies the local `libraries/` directory (the chains' libraries and manifests)
+    /// to `<root>/libraries/`. A chain lesson cannot be judged without its manifest,
+    /// and a problem that imports a chain's library needs the library file.
+    pub fn sync_libraries(&self, libraries: &Path) -> Result<(), StepFailure> {
+        if !libraries.is_dir() {
+            return Ok(());
+        }
+        let dest = format!("{}/libraries", self.root);
+        self.mkdir(std::slice::from_ref(&dest))?;
+        self.rsync(
+            directory_contents(libraries),
+            &format!("{dest}/"),
+            true,
+            &["__pycache__", "*.pyc"],
+            "Copying the libraries",
+        )
+    }
+
     /// Copies the solution file to `<root>/workspace/<id>/<framework>.py` (a review
     /// attempt to `<root>/workspace/<id>/review/<framework>.py`, so it never replaces
     /// the saved solution there either) and returns the remote path.
@@ -616,6 +634,15 @@ impl SshTarget {
         session.sync_python(&self.local_root)?;
         progress(format!("Copying the problem and your solution to {alias}"));
         let problem = session.sync_problem(&job.problem_dir)?;
+        // A chain lesson's submit also judges the earlier lessons, each from its own
+        // problem directory, and needs the chain's manifest; a problem that imports a
+        // chain's library needs the library file.
+        for earlier in &job.support {
+            session.sync_problem(earlier)?;
+        }
+        if let Some(libraries) = &job.libraries {
+            session.sync_libraries(libraries)?;
+        }
         let solution = session.sync_solution(job)?;
 
         // The framework's own extra is all a run needs. `uv run` only adds packages, so

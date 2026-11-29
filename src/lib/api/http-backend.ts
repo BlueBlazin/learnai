@@ -165,6 +165,8 @@ export class HttpBackend implements Backend {
   };
   resetSolution = (id: string, framework: Framework) =>
     this.call<Awaited<ReturnType<Backend["resetSolution"]>>>("reset_solution", { id, framework });
+  adoptPiece = (id: string, framework: Framework) =>
+    this.call<Awaited<ReturnType<Backend["adoptPiece"]>>>("adopt_piece", { id, framework });
 
   async startRun(args: StartRunArgs, onEvent: (event: RunEvent) => void): Promise<string> {
     const { runId } = await this.call<{ runId: string }>("start_run", { ...args });
@@ -327,9 +329,11 @@ export class HttpBackend implements Backend {
       "editor_docs",
       member === undefined ? { source, expr } : { source, expr, member },
     );
-  runScratch = (framework: Framework, code: string, solutionCode?: string) =>
-    this.call<Awaited<ReturnType<Backend["runScratch"]>>>(
-      "run_scratch",
-      solutionCode === undefined ? { framework, code } : { framework, code, solutionCode },
-    );
+  runScratch = (framework: Framework, code: string, solutionCode?: string, problemId?: string) =>
+    this.call<Awaited<ReturnType<Backend["runScratch"]>>>("run_scratch", {
+      framework,
+      code,
+      ...(solutionCode === undefined ? {} : { solutionCode }),
+      ...(problemId === undefined ? {} : { problemId }),
+    });
 }

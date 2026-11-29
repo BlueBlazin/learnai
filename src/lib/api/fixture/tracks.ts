@@ -4,10 +4,10 @@ export interface FixtureTrack {
   title: string;
   description: string;
   order: number;
-  /** Slug of the bundled illustration. */
-  scene: string;
-  /** The module's color as lowercase `#rrggbb`. */
-  color: string;
+  /** Slug of the bundled illustration. Absent for a module that has none yet. */
+  scene?: string;
+  /** The module's color as lowercase `#rrggbb`. Absent for a module that has none yet. */
+  color?: string;
   /** Ids of the module's core problems, in study order. */
   core: string[];
   /** Optional primer Markdown, mirroring `problems/<track>/primer.md`. */

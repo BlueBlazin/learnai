@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { backend } from "./index";
 import { keys, useSolution } from "./queries";
-import type { Framework, SolutionFile } from "./types";
+import type { Framework, SolutionFile, SolutionSeed } from "./types";
 
 export type SaveState = "saved" | "unsaved" | "saving" | "error";
 
@@ -21,14 +21,20 @@ export interface SolutionEditor {
   /** Undefined until the file has been read. */
   code: string | undefined;
   path: string | undefined;
+  /** True while the document is what the file started as: the starter, or a chain lesson's seed. */
   isStarter: boolean;
+  /** What a chain lesson's file was started from; undefined for every other problem. */
+  seed: SolutionSeed | undefined;
   loading: boolean;
   error: Error | null;
   saveState: SaveState;
   setCode: (code: string) => void;
   /** Writes any pending edit now. Await this before starting a run. */
   flush: () => Promise<void>;
-  /** Back to the starter: discards the saved solution, or in a review the attempt. */
+  /**
+   * Back to the start: discards the saved solution, or in a review the attempt.
+   * A chain lesson is seeded again from the previous lesson as it stands now.
+   */
   reset: () => Promise<void>;
   /** Drops an edit that has not been written yet, when the file it belongs to is going away. */
   discard: () => void;
@@ -69,6 +75,8 @@ export function useSolutionEditor(
     try {
       if (write.review) await backend.writeReviewSolution(write.problemId, write.framework, write.code);
       else await backend.writeSolution(write.problemId, write.framework, write.code);
+      // Whether the text is still the file's start is the core's to say; until the
+      // next read, a saved edit counts as a change.
       client.setQueryData<SolutionFile>(queryKey, (old) =>
         old ? { ...old, code: write.code, isStarter: false } : old,
       );
@@ -141,6 +149,7 @@ export function useSolutionEditor(
   return {
     code,
     path: query.data?.path,
+    seed: query.data?.seed,
     isStarter: query.data ? query.data.isStarter && code === query.data.code : true,
     loading: query.isPending && framework !== null,
     error: query.error,

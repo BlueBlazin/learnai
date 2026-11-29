@@ -4,6 +4,10 @@
 //! A review attempt is a second file next to the saved solution, never a replacement
 //! for it. It exists from the learner's first edit (or an explicit restart) until the
 //! review is resolved; with no file the review starts from the starter.
+//!
+//! What a file starts as is the starter for most problems. For a chain lesson it is a
+//! seed that core computes (see `Core::read_solution`), so the readers here also come
+//! in a form that takes the start text from the caller.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -11,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::catalog::ProblemMeta;
 use crate::error::{CoreError, Result};
-use crate::model::{Framework, SolutionFile};
+use crate::model::{Framework, SolutionFile, SolutionSeed};
 
 /// Reads and writes solution files under a content root.
 #[derive(Debug, Clone)]
@@ -49,16 +53,28 @@ impl Workspace {
 
     /// Reads the solution, falling back to the starter when nothing has been saved.
     pub fn read(&self, problem: &ProblemMeta, framework: Framework) -> Result<SolutionFile> {
-        let starter = problem.starter(framework)?;
+        self.read_from(problem, framework, problem.starter(framework)?, None)
+    }
+
+    /// Reads the solution of a file that starts as `start` (the starter, or the seed of
+    /// a chain lesson), falling back to `start` when nothing has been saved.
+    pub fn read_from(
+        &self,
+        problem: &ProblemMeta,
+        framework: Framework,
+        start: String,
+        seed: Option<SolutionSeed>,
+    ) -> Result<SolutionFile> {
         let saved = self.saved(&problem.id, framework)?;
-        let is_starter = saved.as_ref().is_none_or(|code| *code == starter);
+        let is_starter = saved.as_ref().is_none_or(|code| *code == start);
         Ok(SolutionFile {
-            code: saved.unwrap_or(starter),
+            code: saved.unwrap_or(start),
             is_starter,
             path: self
                 .path(&problem.id, framework)
                 .to_string_lossy()
                 .into_owned(),
+            seed,
         })
     }
 
@@ -70,6 +86,12 @@ impl Workspace {
 
     /// Discards the saved solution and returns the starter.
     pub fn reset(&self, problem: &ProblemMeta, framework: Framework) -> Result<SolutionFile> {
+        self.remove(problem, framework)?;
+        self.read(problem, framework)
+    }
+
+    /// Discards the saved solution, if there is one.
+    pub fn remove(&self, problem: &ProblemMeta, framework: Framework) -> Result<()> {
         problem.require_framework(framework)?;
         let path = self.path(&problem.id, framework);
         match fs::remove_file(&path) {
@@ -81,7 +103,7 @@ impl Workspace {
             // Tidy up the problem directory when this was its last file; ignore "not empty".
             let _ = fs::remove_dir(parent);
         }
-        self.read(problem, framework)
+        Ok(())
     }
 
     /// The directory holding a problem's review attempts.
@@ -96,18 +118,30 @@ impl Workspace {
 
     /// Reads the review attempt, falling back to the starter when there is none.
     pub fn read_review(&self, problem: &ProblemMeta, framework: Framework) -> Result<SolutionFile> {
-        let starter = problem.starter(framework)?;
+        self.read_review_from(problem, framework, problem.starter(framework)?, None)
+    }
+
+    /// Reads the review attempt of a file that starts as `start`, falling back to
+    /// `start` when there is none.
+    pub fn read_review_from(
+        &self,
+        problem: &ProblemMeta,
+        framework: Framework,
+        start: String,
+        seed: Option<SolutionSeed>,
+    ) -> Result<SolutionFile> {
         let path = self.review_path(&problem.id, framework);
         let saved = match fs::read_to_string(&path) {
             Ok(code) => Some(code),
             Err(e) if e.kind() == ErrorKind::NotFound => None,
             Err(e) => return Err(CoreError::io("read", &path, e)),
         };
-        let is_starter = saved.as_ref().is_none_or(|code| *code == starter);
+        let is_starter = saved.as_ref().is_none_or(|code| *code == start);
         Ok(SolutionFile {
-            code: saved.unwrap_or(starter),
+            code: saved.unwrap_or(start),
             is_starter,
             path: path.to_string_lossy().into_owned(),
+            seed,
         })
     }
 
@@ -129,14 +163,19 @@ impl Workspace {
         problem: &ProblemMeta,
         framework: Framework,
     ) -> Result<SolutionFile> {
+        self.remove_review(problem, framework)?;
+        self.read_review(problem, framework)
+    }
+
+    /// Discards the review attempt for one framework, if there is one.
+    pub fn remove_review(&self, problem: &ProblemMeta, framework: Framework) -> Result<()> {
         problem.require_framework(framework)?;
         let path = self.review_path(&problem.id, framework);
         match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => return Err(CoreError::io("remove", &path, e)),
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(CoreError::io("remove", &path, e)),
         }
-        self.read_review(problem, framework)
     }
 
     /// Removes every review attempt of a problem, so its next review starts from the
@@ -152,14 +191,22 @@ impl Workspace {
 
     /// Whether any framework's saved solution differs from its starter.
     pub fn is_modified(&self, problem: &ProblemMeta) -> bool {
+        self.is_modified_from(problem, |framework| problem.starter(framework).ok())
+    }
+
+    /// Whether any framework's saved solution differs from what `start` says the file
+    /// started as. `start` is asked only for a framework that has a saved file.
+    pub fn is_modified_from(
+        &self,
+        problem: &ProblemMeta,
+        start: impl Fn(Framework) -> Option<String>,
+    ) -> bool {
         problem
             .frameworks
             .iter()
             .any(|&framework| match self.saved(&problem.id, framework) {
-                // A saved file with an unreadable starter still counts as the user's work.
-                Ok(Some(saved)) => problem
-                    .starter(framework)
-                    .map_or(true, |starter| starter != saved),
+                // A saved file with an unreadable start still counts as the user's work.
+                Ok(Some(saved)) => start(framework).is_none_or(|start| start != saved),
                 _ => false,
             })
     }

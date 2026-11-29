@@ -10,6 +10,13 @@ import type {
   Verdict,
 } from "../types";
 import { type FixtureProblem, hash, type Scenario } from "./catalog";
+import { regressionOf } from "./chain";
+
+/** An earlier lesson of a chain, whose cases a submit of a later lesson also runs. */
+export interface EarlierLesson {
+  id: string;
+  title: string;
+}
 
 /** What the machine has at the moment of a run: decides which cases are skipped. */
 export interface RunContext {
@@ -17,6 +24,10 @@ export interface RunContext {
   missingAssets: MissingAsset[];
   /** Hardware present on the machine. */
   hardware: readonly Requires[];
+  /** For a chain lesson: the lessons before it, in order. A submit gets one row for each. */
+  earlier?: EarlierLesson[];
+  /** For a chain lesson: the chain's id, announced with `start`. */
+  chain?: string;
 }
 
 const EVERYTHING: RunContext = { missingAssets: [], hardware: ["cpu", "mlx-gpu", "cuda"] };
@@ -55,6 +66,8 @@ export interface RunPlan {
   requiresMet: boolean;
   /** The problem's assets that are not downloaded. */
   missingAssets: MissingAsset[];
+  /** The chain's id when the problem is a chain lesson. */
+  chain?: string;
 }
 
 const SCENARIOS: Scenario[] = [
@@ -215,7 +228,16 @@ export function buildPlan(
     requires,
     requiresMet,
     missingAssets: context.missingAssets,
+    ...(context.chain ? { chain: context.chain } : {}),
   };
+  // A submit of a chain lesson also judges every earlier lesson: one row for each.
+  const rows = mode === "submit" ? (context.earlier ?? []) : [];
+  const rowInfo = (lesson: EarlierLesson): CaseInfo => ({
+    id: `regression:${lesson.id}`,
+    name: `earlier lesson: ${lesson.title}`,
+    public: false,
+    regression: lesson.id,
+  });
 
   if (scenario === "harness_error") {
     plan.logs.push({
@@ -236,7 +258,7 @@ export function buildPlan(
       ].join("\n"),
     });
     plan.abort = "import_error";
-    plan.cases = infos.map((info) => ({
+    plan.cases = [...infos, ...rows.map(rowInfo)].map((info) => ({
       info,
       result: { ...pass(info.id, 0), status: "skipped" },
       simulatedMs: 0,
@@ -333,6 +355,27 @@ export function buildPlan(
     }
     return planned(pass(info.id, durationMs));
   });
+
+  for (const lesson of rows) {
+    const info = rowInfo(lesson);
+    const { total, failure } = regressionOf(lesson.id, code);
+    const durationMs = Math.round((6 + hash(`${info.id}:row`) * 30) * 10) / 10;
+    const result: CaseResult = failure
+      ? {
+          ...pass(info.id, durationMs),
+          status: "fail",
+          message: `${failure.case}: ${failure.message}`,
+          detail: failure.detail,
+          regression: {
+            lesson: lesson.id,
+            total,
+            passed: 0,
+            failedCase: { id: failure.case.replace(/\W+/g, "_"), name: failure.case },
+          },
+        }
+      : { ...pass(info.id, durationMs), regression: { lesson: lesson.id, total, passed: total } };
+    plan.cases.push({ info, result, simulatedMs: 160 + Math.round(hash(`${info.id}:sim`) * 240) });
+  }
 
   const allPassed = plan.cases.every((c) => c.result.status === "pass");
   plan.metrics = allPassed ? caseMetrics(problem, false) : [];
@@ -438,6 +481,7 @@ export async function* simulateRun(
     env: plan.env,
     requires: plan.requires,
     requiresMet: plan.requiresMet,
+    ...(plan.chain ? { chain: plan.chain } : {}),
   };
   for (const log of plan.logs) yield { type: "log", ...log };
   if (plan.abort) return yield end(plan.abort);

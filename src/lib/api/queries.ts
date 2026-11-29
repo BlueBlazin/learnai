@@ -186,6 +186,22 @@ export function useUnlockEditorial(id: string) {
 }
 
 /**
+ * Replaces a chain lesson's part of the learner's file with the reference's.
+ * The file the core saved becomes the editor's document, and the problem's
+ * status is read again (an untouched lesson is now attempted).
+ */
+export function useAdoptPiece(id: string, framework: Framework | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => backend.adoptPiece(id, framework as Framework),
+    onSuccess: (result) => {
+      if (framework) client.setQueryData(keys.solution(id, framework), result.file);
+      return invalidateProgress(client, id);
+    },
+  });
+}
+
+/**
  * Model assets and their state on disk. `enabled` false skips the listing for
  * screens that turn out not to need it (a problem that declares no asset).
  */

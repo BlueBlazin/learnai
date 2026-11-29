@@ -2,6 +2,7 @@ import { AppLink } from "@/components/app/app-link";
 import { MetaItem, MetaList } from "@/components/app/meta-list";
 import { ModuleSwatch } from "@/components/curriculum/module-swatch";
 import type { ProblemDetail, ProblemSummary } from "@/lib/api";
+import { lessonPlace } from "@/lib/chain";
 import type { Place } from "@/lib/curriculum";
 import { REQUIRES_LABEL } from "@/lib/labels";
 import { routes } from "@/lib/routes";
@@ -15,7 +16,8 @@ import { StatusMark } from "./status-mark";
  * The title block of a statement, set like the head of a paper: the module
  * the problem belongs to (a link to the module's page) and whether it is one of
  * the module's core problems or a further one, its title, and a ruled strip of
- * facts.
+ * facts. A lesson of a chain says where it sits in the chain instead ("Lesson 2
+ * of 16"): its file continues the one before it.
  */
 export function ProblemHeader({
   problem,
@@ -46,9 +48,15 @@ export function ProblemHeader({
               </AppLink>
             </span>
             <span className="tabular whitespace-nowrap">
-              {place.entry.core ? `Core ${place.entry.position} of ${place.module.core.length}` : "Further"}
+              {problem.chain
+                ? lessonPlace(problem.chain)
+                : place.entry.core
+                  ? `Core ${place.entry.position} of ${place.module.core.length}`
+                  : "Further"}
             </span>
           </>
+        ) : problem.chain ? (
+          <span className="tabular whitespace-nowrap">{lessonPlace(problem.chain)}</span>
         ) : null}
         {problem.status !== "todo" ? <StatusMark status={problem.status} showLabel /> : null}
       </p>

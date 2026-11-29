@@ -91,6 +91,14 @@ pub enum CoreError {
     #[error("{0}")]
     InvalidArgument(String),
 
+    /// A chain operation was asked of a problem that is not a lesson of a chain.
+    #[error("`{0}` is not a lesson of a chain")]
+    NotAChainLesson(String),
+
+    /// A `learnai chain` command failed; the text is its reason.
+    #[error("{0}")]
+    Chain(String),
+
     /// A file-system operation failed.
     #[error("{context}: {source}")]
     Io {
@@ -149,6 +157,7 @@ impl CoreError {
                 | CoreError::InstallInProgress
                 | CoreError::FetchInProgress
                 | CoreError::InvalidArgument(_)
+                | CoreError::NotAChainLesson(_)
                 | CoreError::NoActiveReview(_)
                 | CoreError::ReviewsDisabled
                 | CoreError::EditorDisabled

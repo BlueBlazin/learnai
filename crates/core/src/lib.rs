@@ -12,6 +12,7 @@
 //! - [`skills`]: skills under `skills/` and when each was earned
 //! - [`assets`]: statement figures served as `data:` URLs
 //! - [`solutions`]: the user's files under `workspace/`
+//! - `chain`: the merges of chain lessons (`learnai chain seed`, `adopt`, `blank`)
 //! - [`store`]: SQLite state (submissions, editorial unlocks, settings)
 //! - [`progress`]: status derivation and streak math
 //! - [`review`]: spaced re-solve (the schedule math and the injectable clock)
@@ -29,6 +30,7 @@ pub mod app;
 pub mod areas;
 pub mod assets;
 pub mod catalog;
+mod chain;
 mod docs;
 pub mod env;
 pub mod error;

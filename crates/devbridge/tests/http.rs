@@ -1525,4 +1525,220 @@ async fn track_primer_and_scratchpad_over_http() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // With `problemId` the request names the problem directory, so the snippet can
+    // import the problem's libraries. This fake answers with what it was told.
+    fs::write(
+        &fake_python,
+        "#!/bin/sh\ndir=$(sed -n 's/.*\"problemDir\":\"\\([^\"]*\\)\".*/\\1/p')\n\
+         printf '{\"stdout\":\"\",\"value\":\"%s|%s\",\"error\":null,\"durationMs\":1}\\n' \"$dir\" \"$LEARNAI_ROOT\"\n",
+    )
+    .expect("write fake python");
+    let root = bridge.root.path().to_string_lossy().into_owned();
+    let scratch = bridge
+        .call(
+            "run_scratch",
+            json!({"framework": "torch", "code": "1", "problemId": "add-two"}),
+        )
+        .await;
+    assert_eq!(
+        scratch["value"],
+        json!(format!("{root}/problems/basics/add-two|{root}"))
+    );
+    let scratch = bridge
+        .call("run_scratch", json!({"framework": "torch", "code": "1"}))
+        .await;
+    assert_eq!(scratch["value"], json!(format!("|{root}")));
+    let (status, _) = bridge
+        .post(
+            "run_scratch",
+            json!({"framework": "torch", "code": "1", "problemId": "nope"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// Adds the chain `tally` with two lessons to a bridge's content root.
+fn write_chain(root: &Path) {
+    fs::create_dir_all(root.join("libraries/tally")).expect("mkdir");
+    fs::write(
+        root.join("libraries/tally/chain.toml"),
+        "id = \"tally\"\nmodule = \"tally\"\n\n\
+         [[lesson]]\nid = \"tally-count\"\npieces = [\"Tally\", \"Tally.count\"]\n\n\
+         [[lesson]]\nid = \"tally-total\"\npieces = [\"Tally.total\"]\nextends = [\"tally\"]\n",
+    )
+    .expect("write manifest");
+    fs::create_dir_all(root.join("problems/counting")).expect("mkdir");
+    fs::write(
+        root.join("problems/counting/track.toml"),
+        "id = \"counting\"\ntitle = \"Counting\"\norder = 30\n",
+    )
+    .expect("write track");
+    for (id, title) in [("tally-count", "Count"), ("tally-total", "Total")] {
+        let dir = root.join("problems/counting").join(id);
+        fs::create_dir_all(dir.join("starter")).expect("mkdir");
+        fs::write(
+            dir.join("problem.toml"),
+            format!(
+                "id = \"{id}\"\ntitle = \"{title}\"\ntrack = \"counting\"\n\
+                 difficulty = \"easy\"\nlevel = 1\nframeworks = [\"python\"]\n\
+                 judges = [\"numeric\"]\nentry = [\"Tally\"]\nchain = \"tally\"\n"
+            ),
+        )
+        .expect("write problem.toml");
+        fs::write(dir.join("statement.md"), format!("# {title}\n")).expect("write statement");
+        fs::write(
+            dir.join("starter/python.py"),
+            format!("# scenario: chain\n# starter of {id}\n"),
+        )
+        .expect("write starter");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chain_lessons_over_http() {
+    let bridge = Bridge::start().await;
+    write_chain(bridge.root.path());
+    let python = |id: &str| json!({"id": id, "framework": "python"});
+
+    // The lesson's place travels with the problem; other problems carry no `chain`.
+    let second = bridge
+        .call("get_problem", json!({"id": "tally-total"}))
+        .await;
+    assert_eq!(
+        second["chain"],
+        json!({"id": "tally", "position": 2, "length": 2, "previous": "tally-count",
+               "pieces": ["Tally.total"], "extends": ["tally"]})
+    );
+    let add = bridge.call("get_problem", json!({"id": "add-two"})).await;
+    assert!(add.get("chain").is_none(), "{add}");
+
+    // Unsolved previous lesson: the course's version, and the file says so.
+    let file = bridge.call("read_solution", python("tally-total")).await;
+    assert_eq!(
+        file["code"],
+        "# scenario: chain\n# starter of tally-total\n"
+    );
+    assert_eq!(
+        file["seed"],
+        json!({"origin": "course", "previous": "tally-count", "notes": [], "error": null})
+    );
+    let first = bridge.call("read_solution", python("tally-count")).await;
+    assert!(first.get("seed").is_none(), "{first}");
+
+    // Solve the first lesson; the second then starts from that file.
+    let start = |id: &'static str| json!({"problemId": id, "framework": "python", "mode": "submit", "target": "local"});
+    let run = bridge.call("start_run", start("tally-count")).await;
+    let run_id = run["runId"].as_str().expect("run id");
+    let events = bridge.events(&format!("/api/runs/{run_id}/events")).await;
+    assert_eq!(events.last().expect("end")["verdict"], "accepted");
+    let file = bridge.call("read_solution", python("tally-total")).await;
+    assert_eq!(
+        file["code"],
+        "# scenario: chain\n# starter of tally-count\n# seed: stubs of tally-total\n"
+    );
+    assert_eq!(file["seed"]["origin"], "own");
+    assert_eq!(file["isStarter"], true);
+
+    // A submit of the second lesson carries the chain and one row per earlier lesson.
+    bridge
+        .call(
+            "write_solution",
+            json!({"id": "tally-total", "framework": "python", "code": "# scenario: chain-fail\n"}),
+        )
+        .await;
+    let run = bridge.call("start_run", start("tally-total")).await;
+    let run_id = run["runId"].as_str().expect("run id");
+    let events = bridge.events(&format!("/api/runs/{run_id}/events")).await;
+    let started = events
+        .iter()
+        .find(|event| event["type"] == "start")
+        .expect("start");
+    assert_eq!(started["chain"], "tally");
+    assert_eq!(
+        started["cases"][3],
+        json!({"id": "regression:tally-count", "name": "earlier lesson: Count",
+               "public": false, "regression": "tally-count"})
+    );
+    let row = events
+        .iter()
+        .find(|event| {
+            event["type"] == "caseEnd" && event["result"]["id"] == "regression:tally-count"
+        })
+        .expect("the row");
+    assert_eq!(
+        row["result"]["regression"],
+        json!({"lesson": "tally-count", "total": 3, "passed": 1,
+               "failedCase": {"id": "repeats", "name": "counts repeats"}})
+    );
+    let end = events.last().expect("end");
+    assert_eq!(end["verdict"], "wrong_answer");
+    let stored = bridge
+        .call("get_submission", json!({"id": end["submissionId"]}))
+        .await;
+    assert_eq!(stored["adopted"], false);
+    assert_eq!(stored["cases"][3]["regressionOf"], "tally-count");
+    assert_eq!(
+        stored["cases"][3]["regression"]["failedCase"]["name"],
+        "counts repeats"
+    );
+
+    // Adopting: refused while the editorial is locked and for a problem outside a chain.
+    let (status, body) = bridge.post("adopt_piece", python("tally-total")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = bridge
+        .post(
+            "adopt_piece",
+            json!({"id": "add-two", "framework": "torch"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], "`add-two` is not a lesson of a chain");
+    let (status, _) = bridge
+        .post("adopt_piece", json!({"id": "nope", "framework": "python"}))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    bridge
+        .call("unlock_editorial", json!({"id": "tally-total"}))
+        .await;
+    bridge
+        .call(
+            "write_solution",
+            json!({"id": "tally-total", "framework": "python", "code": "# scenario: chain\n# mine\n"}),
+        )
+        .await;
+    let adopted = bridge.call("adopt_piece", python("tally-total")).await;
+    assert_eq!(adopted["replaced"], json!(["Tally.total"]));
+    assert_eq!(adopted["inserted"], json!(["Tally.helper"]));
+    assert_eq!(
+        adopted["file"]["code"],
+        "# scenario: chain\n# mine\n# adopt: tally-total\n"
+    );
+    assert_eq!(adopted["file"]["seed"]["origin"], "own");
+
+    // An accepted submit of the adopted file: adopted, not solved.
+    let run = bridge.call("start_run", start("tally-total")).await;
+    let run_id = run["runId"].as_str().expect("run id");
+    let events = bridge.events(&format!("/api/runs/{run_id}/events")).await;
+    let end = events.last().expect("end");
+    assert_eq!(end["verdict"], "accepted");
+    let stored = bridge
+        .call("get_submission", json!({"id": end["submissionId"]}))
+        .await;
+    assert_eq!(stored["adopted"], true);
+    let problem = bridge
+        .call("get_problem", json!({"id": "tally-total"}))
+        .await;
+    assert_eq!(problem["status"], "adopted");
+    assert_eq!(problem["solvedFrameworks"], json!([]));
+
+    // Reset seeds the file again and clears the adoption.
+    let reset = bridge.call("reset_solution", python("tally-total")).await;
+    assert_eq!(reset["isStarter"], true);
+    assert_eq!(reset["seed"]["origin"], "own");
+    assert!(
+        !reset["code"].as_str().expect("code").contains("# adopt"),
+        "{reset}"
+    );
 }

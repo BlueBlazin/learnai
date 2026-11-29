@@ -14,6 +14,7 @@
     "allow-read-solution",
     "allow-write-solution",
     "allow-reset-solution",
+    "allow-adopt-piece",
     "allow-start-run",
     "allow-cancel-run",
     "allow-list-submissions",

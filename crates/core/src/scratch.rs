@@ -1,9 +1,7 @@
 //! Lightweight tensor scratchpad: runs a short Python snippet in a one-shot
 //! subprocess (`python -m learnai.scratch`) with a strict wall-clock timeout.
 
-use std::io::{Read, Write};
-use std::process::Stdio;
-use std::thread;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -11,7 +9,7 @@ use serde_json::json;
 use crate::error::{CoreError, Result};
 use crate::harness::CommandSpec;
 use crate::model::{Framework, ScratchResult};
-use crate::target::{LocalProcess, Process};
+use crate::target::{Captured, run_with_input};
 
 /// Maximum accepted snippet length, in bytes (64 KiB).
 pub(crate) const MAX_CODE_BYTES: usize = 64 * 1024;
@@ -27,12 +25,16 @@ pub(crate) const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Executes `code` (with optional `solution_code` preloaded) through `spec`,
 /// killing the process group if it does not exit within `timeout`.
+///
+/// With `problem_dir`, the problem's provided libraries are importable in the snippet,
+/// and the solution of a chain lesson is importable as the chain's module.
 pub(crate) fn run(
     spec: &CommandSpec,
     timeout: Duration,
     framework: Framework,
     code: &str,
     solution_code: Option<&str>,
+    problem_dir: Option<&Path>,
 ) -> Result<ScratchResult> {
     if code.len() > MAX_CODE_BYTES {
         return Err(CoreError::InvalidArgument(format!(
@@ -47,54 +49,26 @@ pub(crate) fn run(
         )));
     }
 
-    let payload = serde_json::to_vec(&json!({
+    let mut request = json!({
         "framework": framework,
         "code": code,
         "solutionCode": solution_code.unwrap_or(""),
-    }))?;
+    });
+    if let Some(dir) = problem_dir {
+        request["problemDir"] = json!(dir.to_string_lossy());
+    }
+    let payload = serde_json::to_vec(&request)?;
 
     let started = Instant::now();
-    let mut process = LocalProcess::spawn_io(spec, Stdio::piped(), Stdio::piped(), Stdio::piped())
-        .map_err(|source| CoreError::Io {
-            context: "failed to start scratchpad Python".to_owned(),
-            source,
-        })?;
-
-    let stdin_handle = process.take_stdin().map(|mut stdin| {
-        thread::Builder::new()
-            .name("scratch-stdin".to_owned())
-            .spawn(move || {
-                let _ = stdin.write_all(&payload);
-                let _ = stdin.flush();
-            })
-    });
-    let stdout_handle = process.take_stdout().map(|stdout| {
-        thread::Builder::new()
-            .name("scratch-stdout".to_owned())
-            .spawn(move || read_bounded(stdout, MAX_PIPE_BYTES))
-    });
-    let stderr_handle = process.take_stderr().map(|stderr| {
-        thread::Builder::new()
-            .name("scratch-stderr".to_owned())
-            .spawn(move || read_bounded(stderr, MAX_PIPE_BYTES))
-    });
-
-    let exited = process.wait_exit(timeout);
-    // Kill the process group (either to enforce the timeout or sweep stray children)
-    // and reap the leader so every pipe EOFs immediately.
-    process.finish(Duration::ZERO);
-
-    if let Some(Ok(handle)) = stdin_handle {
-        let _ = handle.join();
-    }
-    let stdout_bytes = stdout_handle
-        .and_then(|res| res.ok())
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default();
-    let stderr_bytes = stderr_handle
-        .and_then(|res| res.ok())
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default();
+    let Captured {
+        exited,
+        stdout: stdout_bytes,
+        stderr: stderr_bytes,
+        ..
+    } = run_with_input(spec, payload, timeout, MAX_PIPE_BYTES).map_err(|source| CoreError::Io {
+        context: "failed to start scratchpad Python".to_owned(),
+        source,
+    })?;
 
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
@@ -132,12 +106,6 @@ pub(crate) fn run(
     }
 }
 
-fn read_bounded(reader: Box<dyn Read + Send>, limit: usize) -> Vec<u8> {
-    let mut buf = Vec::new();
-    let _ = reader.take(limit as u64).read_to_end(&mut buf);
-    buf
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,12 +114,20 @@ mod tests {
     fn rejects_oversized_code_and_solution() {
         let spec = CommandSpec::default();
         let big_code = "x".repeat(MAX_CODE_BYTES + 1);
-        let err = run(&spec, TIMEOUT, Framework::Python, &big_code, None).expect_err("too big");
+        let err =
+            run(&spec, TIMEOUT, Framework::Python, &big_code, None, None).expect_err("too big");
         assert!(matches!(err, CoreError::InvalidArgument(_)));
 
         let big_solution = "y".repeat(MAX_SOLUTION_BYTES + 1);
-        let err = run(&spec, TIMEOUT, Framework::Python, "1 + 1", Some(&big_solution))
-            .expect_err("solution too big");
+        let err = run(
+            &spec,
+            TIMEOUT,
+            Framework::Python,
+            "1 + 1",
+            Some(&big_solution),
+            None,
+        )
+        .expect_err("solution too big");
         assert!(matches!(err, CoreError::InvalidArgument(_)));
     }
 
@@ -166,8 +142,15 @@ mod tests {
             ],
             ..CommandSpec::default()
         };
-        let res = run(&ok_spec, Duration::from_secs(2), Framework::Torch, "42", None)
-            .expect("ok scratch");
+        let res = run(
+            &ok_spec,
+            Duration::from_secs(2),
+            Framework::Torch,
+            "42",
+            None,
+            None,
+        )
+        .expect("ok scratch");
         assert_eq!(res.stdout, "hi\n");
         assert_eq!(res.value.as_deref(), Some("42"));
         assert_eq!(res.error, None);
@@ -184,9 +167,16 @@ mod tests {
             Framework::Python,
             "while True: pass",
             None,
+            None,
         )
         .expect("timeout result");
-        assert!(timed_out.error.as_deref().unwrap_or("").contains("timed out"));
+        assert!(
+            timed_out
+                .error
+                .as_deref()
+                .unwrap_or("")
+                .contains("timed out")
+        );
 
         let broken_spec = CommandSpec {
             program: "sh".into(),
@@ -198,6 +188,7 @@ mod tests {
             Duration::from_secs(2),
             Framework::Python,
             "x",
+            None,
             None,
         )
         .expect("broken result");

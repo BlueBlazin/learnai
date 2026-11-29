@@ -24,8 +24,11 @@ export function ResultsPanel({
   actions,
   resolution,
   note,
+  lessonTitle,
   idleHint = "Run checks your code against the public cases. Submit runs every case and records the attempt.",
 }: {
+  /** The title of a chain lesson by problem id, for the rows of earlier lessons. */
+  lessonTitle?: (id: string) => string | undefined;
   /** What the empty panel says Run and Submit do; a review words it for the review. */
   idleHint?: string;
   run: RunState;
@@ -103,7 +106,9 @@ export function ResultsPanel({
             {diagnostics}
           </OutputBlock>
         ) : null}
-        {run.cases.length > 0 ? <CaseList cases={run.cases} ended={!active} /> : null}
+        {run.cases.length > 0 ? (
+          <CaseList cases={run.cases} ended={!active} lessonTitle={lessonTitle} />
+        ) : null}
       </div>
     </ScrollArea>
   );

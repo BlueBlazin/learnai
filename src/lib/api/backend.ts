@@ -1,4 +1,5 @@
 import type {
+  AdoptResult,
   Area,
   AssetEvent,
   AssetList,
@@ -52,9 +53,19 @@ export interface Backend {
   listProblems(): Promise<ProblemSummary[]>;
   getProblem(id: string): Promise<ProblemDetail>;
 
+  /**
+   * The saved solution, or what the file starts as: the starter, or for a chain
+   * lesson its seed (`seed` says which of the two it is).
+   */
   readSolution(id: string, framework: Framework): Promise<SolutionFile>;
   writeSolution(id: string, framework: Framework, code: string): Promise<void>;
+  /** Discards the saved solution. A chain lesson is seeded again and its adoption is cleared. */
   resetSolution(id: string, framework: Framework): Promise<SolutionFile>;
+  /**
+   * Replaces a chain lesson's part of the learner's file with the reference's and
+   * saves it. Rejects unless the problem is a chain lesson with its editorial open.
+   */
+  adoptPiece(id: string, framework: Framework): Promise<AdoptResult>;
 
   /**
    * Starts a run and resolves with its id as soon as the core accepts it.
@@ -78,7 +89,7 @@ export interface Backend {
   /** Malformed tracks, problems, and areas the catalog skipped. Empty when everything loaded. */
   listCatalogIssues(): Promise<CatalogIssue[]>;
 
-  /** Areas, in file-name order. Each lists existing track ids only. */
+  /** Areas, by their `order` and then by file name. Each lists existing track ids only. */
   listAreas(): Promise<Area[]>;
 
   /** Skills with when each was earned, sorted by row, then x. */
@@ -133,9 +144,13 @@ export interface Backend {
 
   /** Active review schedules, soonest due first. Empty while reviews are turned off. */
   listReviews(): Promise<Review[]>;
-  /** Discards the review attempt and resolves with the starter. The saved solution is not touched. */
+  /**
+   * Discards the review attempt and resolves with what a review starts from: the
+   * starter, or for a chain lesson the accepted file with the lesson's piece
+   * blanked. The saved solution is not touched.
+   */
   startReview(id: string, framework: Framework): Promise<SolutionFile>;
-  /** The review attempt, or the starter when there is none. */
+  /** The review attempt, or what a review starts from when there is none. */
   readReviewSolution(id: string, framework: Framework): Promise<SolutionFile>;
   writeReviewSolution(id: string, framework: Framework, code: string): Promise<void>;
   /** Ends a review without solving it and resolves with the remaining schedules. */
@@ -169,8 +184,17 @@ export interface Backend {
    */
   editorDocs(source: string, expr: string, member?: string): Promise<EditorDocs>;
 
-  /** Runs a short snippet in the tensor scratchpad, optionally with the current solution preloaded. */
-  runScratch(framework: Framework, code: string, solutionCode?: string): Promise<ScratchResult>;
+  /**
+   * Runs a short snippet in the tensor scratchpad, optionally with the current
+   * solution preloaded. With `problemId` the libraries the problem imports are
+   * importable, and a chain lesson's solution is importable under the chain's name.
+   */
+  runScratch(
+    framework: Framework,
+    code: string,
+    solutionCode?: string,
+    problemId?: string,
+  ): Promise<ScratchResult>;
 }
 
 export const LOCAL_TARGET = "local";

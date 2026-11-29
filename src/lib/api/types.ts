@@ -9,7 +9,11 @@ export type Difficulty = "easy" | "medium" | "hard";
 export type DifficultyLevel = 1 | 2 | 3;
 export type JudgeKind = "numeric" | "property" | "statistical" | "cost" | "speed" | "simclock" | "service";
 export type Requires = "cpu" | "mlx-gpu" | "cuda";
-export type ProblemStatus = "todo" | "attempted" | "solved";
+/**
+ * `adopted`: a chain lesson whose only accepted submits came after the learner took
+ * the reference's version of the lesson's piece. Done for the chain, not a solve.
+ */
+export type ProblemStatus = "todo" | "attempted" | "solved" | "adopted";
 export type RunMode = "run" | "submit";
 export type CaseStatus = "pass" | "fail" | "error" | "timeout" | "skipped";
 export type Verdict =
@@ -98,6 +102,24 @@ export interface ProblemSummary {
   solvedFrameworks: Framework[];
   /** Names of the model assets the problem declares. */
   assets: string[];
+  /** Where the problem sits in its chain. Absent unless it is a chain lesson. */
+  chain?: ChainPlace;
+}
+
+/** A chain lesson's place in its chain: a library file that grows lesson by lesson. */
+export interface ChainPlace {
+  /** The chain's id. */
+  id: string;
+  /** The lesson's position in the chain, from 1. */
+  position: number;
+  /** How many lessons the chain has, including those not written yet. */
+  length: number;
+  /** The lesson before this one. Null for the first lesson. */
+  previous: string | null;
+  /** The names the learner writes in this lesson. */
+  pieces: string[];
+  /** Names of earlier lessons that this lesson changes. */
+  extends: string[];
 }
 
 export interface ProblemDetail extends ProblemSummary {
@@ -115,8 +137,41 @@ export interface ProblemDetail extends ProblemSummary {
 
 export interface SolutionFile {
   code: string;
+  /** True when `code` is what the file started as: the starter, or a chain lesson's seed. */
   isStarter: boolean;
   path: string;
+  /** What a chain lesson's file was started from. Absent for every other problem. */
+  seed?: SolutionSeed;
+}
+
+/**
+ * `own`: the learner's accepted file of the previous lesson, with this lesson's
+ * stubs merged in. `course`: the lesson's starter, which is the course's library
+ * up to here. `blanked`: a review, started from the learner's accepted file of
+ * this lesson with its piece blanked.
+ */
+export type SeedOrigin = "own" | "course" | "blanked";
+
+/** How the file of a chain lesson was started. */
+export interface SolutionSeed {
+  origin: SeedOrigin;
+  /** The lesson before this one, when there is one. */
+  previous: string | null;
+  /** What the merge wants the learner to know. */
+  notes: string[];
+  /** Why the learner's own file could not be used, when that is why `origin` is "course". */
+  error: string | null;
+}
+
+/** What adopting a chain lesson's piece did (`adopt_piece`). */
+export interface AdoptResult {
+  /** The learner's file after the replacement, as saved. */
+  file: SolutionFile;
+  /** Names whose definitions were replaced by the reference's. */
+  replaced: string[];
+  /** Names the file lacked, inserted from the reference. */
+  inserted: string[];
+  notes: string[];
 }
 
 export interface Metric {
@@ -136,6 +191,23 @@ export interface CaseInfo {
   requires?: Requires;
   /** The stage the case belongs to (capstones); absent for unstaged problems. */
   stage?: string;
+  /**
+   * For a regression row of a chain lesson: the id of the earlier lesson whose
+   * cases the row stands for. Absent for the lesson's own cases.
+   */
+  regression?: string;
+}
+
+/** What a regression row found: the cases of one earlier lesson, run against the same file. */
+export interface Regression {
+  /** The earlier lesson's problem id. */
+  lesson: string;
+  /** How many of its cases this machine can run. */
+  total: number;
+  /** How many passed before the row stopped. */
+  passed: number;
+  /** The first case that did not pass. */
+  failedCase?: { id: string; name: string };
 }
 
 /** Why a case was not run. */
@@ -161,6 +233,8 @@ export interface CaseResult {
   metrics: Metric[];
   /** Present when `status` is "skipped" and the judge said why. */
   skip?: Skip;
+  /** Present on a regression row, unless the judge was stopped before it could say. */
+  regression?: Regression;
 }
 
 export type RunEvent =
@@ -172,6 +246,8 @@ export type RunEvent =
       /** Hardware the problem requires to be accepted, and whether this machine has it. */
       requires: Requires;
       requiresMet: boolean;
+      /** The chain's id when the problem is a chain lesson. */
+      chain?: string;
     }
   | { type: "caseStart"; id: string }
   | { type: "caseEnd"; result: CaseResult }
@@ -300,6 +376,8 @@ export interface Submission {
   createdAt: string;
   /** A review attempt, judged from the review file. */
   review: boolean;
+  /** The file came after the learner adopted the lesson's piece: never a solve. */
+  adopted?: boolean;
 }
 
 /** A case result as stored with a submission: the result plus the case's name and visibility. */
@@ -308,6 +386,8 @@ export interface StoredCase extends CaseResult {
   public: boolean;
   /** The stage the case belongs to, when the problem has stages. */
   stage?: string;
+  /** For a regression row: the earlier lesson's id, as the run announced it. */
+  regressionOf?: string;
 }
 
 export interface SubmissionDetail extends Submission {
@@ -452,4 +532,9 @@ export const JUDGES: readonly JudgeKind[] = [
   "simclock",
   "service",
 ];
-export const STATUSES: readonly ProblemStatus[] = ["todo", "attempted", "solved"];
+export const STATUSES: readonly ProblemStatus[] = ["todo", "attempted", "solved", "adopted"];
+
+/** Whether a problem needs no more work: solved, or a chain lesson whose piece was adopted. */
+export function isDone(status: ProblemStatus): boolean {
+  return status === "solved" || status === "adopted";
+}

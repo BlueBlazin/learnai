@@ -274,11 +274,13 @@ images; the front end maps it to one.
 id = "inference-and-serving"      # must equal the file stem
 title = "Inference and serving"
 description = "One sentence."
+order = 10                                  # optional integer, default 0
 modules = ["foundations", "tokenization"]   # track ids, in order
 ```
 
-Areas are listed in file-name order. A malformed file is skipped and reported as a catalog
-issue. A module id that is not a known track is dropped and reported. A track listed by
+Areas are listed by `order`, then by file name, so an area without the key comes before
+one that has a positive `order` whatever the files are called. A malformed file is
+skipped and reported as a catalog issue. A module id that is not a known track is dropped and reported. A track listed by
 more than one area stays with the first area in file-name order; the later listing is
 dropped and reported. An area left with no modules is dropped and reported. A missing
 `areas/` directory is not an issue and yields an empty list.
@@ -563,7 +565,7 @@ type Difficulty = "easy" | "medium" | "hard";
 type DifficultyLevel = 1 | 2 | 3;   // within the difficulty: easy 3 sits just under medium 1
 type JudgeKind = "numeric" | "property" | "statistical" | "cost" | "speed" | "simclock" | "service";
 type Requires = "cpu" | "mlx-gpu" | "cuda";
-type ProblemStatus = "todo" | "attempted" | "solved";
+type ProblemStatus = "todo" | "attempted" | "solved" | "adopted";   // adopted: section 4.5
 type RunMode = "run" | "submit";
 type CaseStatus = "pass" | "fail" | "error" | "timeout" | "skipped";
 type Verdict = "accepted" | "wrong_answer" | "runtime_error" | "time_limit"
@@ -592,7 +594,13 @@ interface ProblemSummary {
   frameworks: Framework[]; judges: JudgeKind[]; tags: string[]; prerequisites: string[];
   requires: Requires; status: ProblemStatus; solvedFrameworks: Framework[];
   assets: string[];             // names of the model assets the problem declares
+  chain?: ChainPlace;           // only for a lesson of a chain (section 4.5)
 }
+
+interface ChainPlace { id: string;                    // the chain's id
+                       position: number; length: number;   // "Lesson 2 of 16"; length counts unwritten lessons
+                       previous: string | null;       // the lesson before; null for the first
+                       pieces: string[]; extends: string[]; }   // what this lesson writes and changes
 
 interface ProblemDetail extends ProblemSummary {
   statement: string;            // Markdown
@@ -604,23 +612,34 @@ interface ProblemDetail extends ProblemSummary {
   timeLimitS: number;
 }
 
-interface SolutionFile { code: string; isStarter: boolean; path: string; }
+interface SolutionFile { code: string; isStarter: boolean; path: string;
+                         seed?: SolutionSeed; }       // only for a chain lesson core started
+type SeedOrigin = "own" | "course" | "blanked";
+interface SolutionSeed { origin: SeedOrigin; previous: string | null;
+                         notes: string[]; error: string | null; }
+interface AdoptResult { file: SolutionFile; replaced: string[]; inserted: string[];
+                        notes: string[]; }
 
 interface Metric { name: string; value: number; unit?: string; limit?: number;
                    higherIsBetter?: boolean; }
 
-interface CaseInfo { id: string; name: string; public: boolean; requires?: Requires; }
+interface CaseInfo { id: string; name: string; public: boolean; requires?: Requires;
+                     regression?: string; }           // a regression row: the earlier lesson's id
+interface Regression { lesson: string; total: number; passed: number;
+                       failedCase?: { id: string; name: string }; }
 type Skip = { kind: "hardware"; requires: Requires } | { kind: "asset"; asset: string }
           | { kind: "aborted" };
 interface CaseResult { id: string; status: CaseStatus; durationMs: number;
                        message: string | null; detail: string | null;
-                       stdout: string; metrics: Metric[]; skip?: Skip; }
+                       stdout: string; metrics: Metric[]; skip?: Skip;
+                       regression?: Regression; }     // on a regression row (section 3.6)
 interface MissingAsset { name: string; repo: string; sizeMb: number; }
 
 type RunEvent =
   | { type: "preparing"; message: string }                      // environment sync, spawn
   | { type: "start"; cases: CaseInfo[]; env: Record<string, string>;
-      requires: Requires; requiresMet: boolean }
+      requires: Requires; requiresMet: boolean;
+      chain?: string }                                          // a chain lesson: the chain's id
   | { type: "caseStart"; id: string }
   | { type: "caseEnd"; result: CaseResult }
   | { type: "log"; stream: "stdout" | "stderr"; text: string }  // diagnostics
@@ -632,8 +651,10 @@ type RunEvent =
 
 interface Submission { id: number; problemId: string; framework: Framework; mode: RunMode;
                        verdict: Verdict; passed: number; total: number; skipped: number;
-                       durationMs: number; target: string; createdAt: string; }   // ISO 8601
-interface StoredCase extends CaseResult { name: string; public: boolean; }
+                       durationMs: number; target: string; createdAt: string;     // ISO 8601
+                       adopted: boolean; }            // section 4.5
+interface StoredCase extends CaseResult { name: string; public: boolean;
+                                          regressionOf?: string; }   // CaseInfo.regression, as announced
 interface SubmissionDetail extends Submission { code: string; cases: StoredCase[]; metrics: Metric[]; }
 
 interface FrameworkEnv { framework: Framework; installed: boolean; version: string | null; }
@@ -664,9 +685,10 @@ Commands (Tauri command names are snake_case; the `Backend` interface uses camel
 | `list_tracks` | | `Track[]` |
 | `list_problems` | | `ProblemSummary[]` |
 | `get_problem` | `id` | `ProblemDetail` |
-| `read_solution` | `id, framework` | `SolutionFile` (the starter if none saved) |
+| `read_solution` | `id, framework` | `SolutionFile` (the starter if none saved; for a chain lesson its seed, section 4.5) |
 | `write_solution` | `id, framework, code` | |
-| `reset_solution` | `id, framework` | `SolutionFile` |
+| `reset_solution` | `id, framework` | `SolutionFile` (a chain lesson is seeded again and its adoption cleared) |
+| `adopt_piece` | `id, framework` | `AdoptResult`; replaces a chain lesson's part of the learner's file with the reference's and saves it (section 4.5) |
 | `start_run` | `problemId, framework, mode, target` + event sink | `runId: string`; stream of `RunEvent` |
 | `cancel_run` | `runId` | |
 | `list_submissions` | `problemId?` | `Submission[]` newest first |
@@ -677,7 +699,7 @@ Commands (Tauri command names are snake_case; the `Backend` interface uses camel
 | `env_install` | `framework` + event sink | stream of `{type:"log",...}` then `{type:"done", ok}` |
 | `get_stats` | | `Stats` |
 
-| `list_areas` | | `Area[]` |
+| `list_areas` | | `Area[]`, sorted by the area file's `order`, then by file name |
 | `list_skills` | | `Skill[]`, sorted by `row`, then `x` (file-name order within a tie) |
 | `skills_earned_by` | `submissionId` | `Skill[]`: the skills that submission earned, in the same order; fails when there is no such submission |
 | `get_problem_asset` | `id, path` | `string`: a `data:` URL. `path` is relative to the problem's `assets/` directory and may not escape it; only `.svg` and `.png`, at most 1 MiB; an SVG must be UTF-8 and a PNG must have the PNG signature |
@@ -686,6 +708,7 @@ Commands (Tauri command names are snake_case; the `Backend` interface uses camel
 | `fetch_assets` | `names: string[], target?` + event sink | `jobId: string`; stream of `AssetEvent` (runs `learnai assets fetch <names> --json` with `--extra models`) |
 | `cancel_asset_fetch` | `jobId` | |
 | `remove_asset` | `name` | `AssetList`; deletes `<models dir>/<name>` after checking that `name` is a declared asset |
+| `run_scratch` | `framework, code, solutionCode?, problemId?` | `{ stdout: string; value: string \| null; error: string \| null; durationMs: number }`; runs `python -m learnai.scratch` (section 3.7) with a 5 s limit. With `problemId` the request carries that problem's `problemDir`, so its `libraries` are importable and a chain lesson's `solutionCode` is the chain's module; an unknown id fails |
 
 Rules: only `submit` runs are stored as submissions with a code snapshot; `run` results
 are ephemeral. A canceled submit, or one whose process never launched, is not stored.
@@ -695,7 +718,8 @@ config directory (it cannot live in the database, which sits under the root). Ov
 run limit: 600 s until the harness `start` event (environment sync can be slow), then
 30 s + cases x `time_limit_s`. Streak: consecutive local days with an accepted submit,
 ending today or yesterday. A problem is `solved` once any framework has an accepted submit, and
-`attempted` once a solution file differs from the starter or any submit exists.
+`attempted` once a solution file differs from the starter or any submit exists. A chain
+lesson can also be `adopted`, and its file is compared with its seed (section 4.5).
 Solutions live at `workspace/<problem id>/<framework>.py` so they can be edited in any
 editor; the app re-reads the file when the window regains focus.
 
@@ -806,8 +830,8 @@ type ReviewAction = "forgot" | "snooze" | "retire";
 | command | arguments | returns |
 |---|---|---|
 | `list_reviews` | | `Review[]`, active reviews only, soonest due first |
-| `start_review` | `id, framework` | `SolutionFile`: the review file, reset to the starter |
-| `read_review_solution` | `id, framework` | `SolutionFile` (the starter if none saved) |
+| `start_review` | `id, framework` | `SolutionFile`: the review file, reset to the starter (for a chain lesson, to the learner's file with the lesson's piece blanked: section 4.5) |
+| `read_review_solution` | `id, framework` | `SolutionFile` (the starter, or that blanked file, if none saved) |
 | `write_review_solution` | `id, framework, code` | |
 | `resolve_review` | `id, action` | `Review[]` |
 | `get_settings` | | `Settings` (`{ reviewsEnabled: boolean; editorIntelligence: boolean }`, section 4.4) |
@@ -1012,7 +1036,8 @@ Core's initialization options are ty's `diagnosticMode: "openFilesOnly"`,
 `completions.autoImport: false`, and its inline `configuration` (the content of a
 `ty.toml`, which takes precedence over any configuration file, so no file is written
 into the workspace): `environment.python` is
-the project's virtual environment, and `rules` is `all = "ignore"` plus seven rules as
+the project's virtual environment, `environment.extra-paths` lists the provided
+libraries when the catalog has any (section 4.5), and `rules` is `all = "ignore"` plus seven rules as
 errors: `unresolved-reference`, `import-not-found`, `missing-attribute`,
 `missing-argument`, `too-many-positional-arguments`, `unknown-argument`,
 `parameter-already-assigned`. ty's defaults are too noisy for this catalog; this set
@@ -1113,6 +1138,98 @@ and resolves after `done`, like `env_install`. Devbridge:
 - ty itself has been run only on macOS. In CI `tests/editor_real.rs` skips itself,
   because that job installs no Python environment. On Windows `tests/editor.rs`
   (Unix-only) does not run either, which leaves this module's unit tests.
+
+### 4.5 Chain lessons
+
+A chain is a module whose lessons build one library file (`docs/PROBLEM_AUTHORING.md`
+section 21). The Python side owns the format and the merges (section 3.7); this is
+what core adds. Everything here is in `catalog.rs`, `chain.rs`, `app.rs`, and
+`store.rs`.
+
+**Catalog.** `problem.toml` may carry `chain = "<chain>"` and `libraries = ["<chain>", ...]`.
+For every chain a problem names, core reads `libraries/<chain>/chain.toml` itself
+(cached by modification time and size, like every other catalog file): the import name
+and, per `[[lesson]]` table, the id, `pieces`, and `extends`. The order of the chain is
+the order of the tables. `ProblemSummary.chain` is the lesson's place; `previous` is
+null for the first lesson and when the lesson before has no problem directory. These
+are catalog issues, and each leaves the problems in the catalog as ordinary problems
+(no `chain`, the plain starter): a manifest that is missing or does not parse, an `id`
+that is not the directory name, a `module` that is not an identifier, a lesson listed
+twice, a chain name that is not a slug, a problem that names a chain which does not
+list it, and a problem that lists its own chain under `libraries`.
+
+**The seed.** With no saved file, a chain lesson opens on a seed instead of
+`starter/python.py`:
+
+- If the previous lesson has an accepted submit that is not a review attempt, the seed
+  is `learnai chain seed <lesson> --base -` over the code of the latest such submit
+  (adopted or not): the learner's own library with this lesson's stubs merged in.
+  `SolutionSeed.origin` is `own`.
+- Otherwise the seed is the lesson's starter (the course's library up to here, with the
+  stubs) and `origin` is `course`. The first lesson has no `seed` at all.
+- The seed is stored in the state database (table `chain_seeds`: the text, the origin,
+  the previous lesson, and the submission it was built from). `isStarter`, and the
+  `attempted` status, compare the file with the stored seed. The seed is kept for as
+  long as the file exists. While no file has been saved, a seed whose basis changed
+  (the previous lesson was solved, or solved again) is computed again, so looking at a
+  later lesson early does not pin it to the course's version.
+- If the command fails, the starter stands in and `SolutionSeed.error` carries the
+  reason; nothing is stored, so the next `read_solution` tries again.
+- `reset_solution` removes the file, the seed, and the adoption, and seeds again from
+  the previous lesson as it stands now. Each lesson keeps its own file,
+  `workspace/<lesson id>/python.py`; nothing propagates backward.
+- A run of a lesson that has no file yet, and whose seed is not the starter, first saves
+  the seed, so the judge has a file. The file still counts as unchanged.
+
+**Adopting a piece.** `adopt_piece` runs `learnai chain adopt <lesson> -` over the
+learner's current file, saves the result, and records the adoption (table
+`chain_adoptions`, one row per lesson while its file comes after an adoption). It fails
+unless the problem is a chain lesson (`400` on the devbridge) and its editorial is open
+(`403`). While the row exists, every submit of the lesson that is not a review attempt
+is stored with `adopted: true`. `reset_solution` deletes the row.
+
+`adopted` is derived from the submissions table on every call, like `solved`: a lesson
+is `solved` once it has an accepted submit with `adopted` false, and `adopted` when its
+only accepted submits have `adopted` true. An adopted lesson counts as done for seeding
+the next lesson (the seed takes the latest accepted submit either way) and opens its
+editorial. It is not a solve: it is left out of `solvedFrameworks`, of `Track.solvedCount`
+and `Stats`, of the first solves that earn skills, and of the streak, and it schedules
+no review. A lesson that was solved and later adopted stays `solved`.
+
+**Reviews.** A review of a chain lesson starts from `learnai chain blank <lesson> -` over
+the code of the lesson's latest accepted submit that is not a review attempt: the
+learner's file with the lesson's piece as stubs again (`SolutionSeed.origin` is
+`blanked`). It is stored like a seed (kind `review`) until the attempt is discarded:
+by `start_review`, by `forgot` or `retire`, or by the accepted review submit. If the
+command fails the starter stands in, with the reason. The schedule advances as for any
+problem.
+
+**Regression rows.** Core passes `start.chain`, `CaseInfo.regression`, and
+`CaseResult.regression` through (the harness writes `failed_case`; the wire has
+`failedCase`). A stored case keeps the announced lesson id as `regressionOf`, because
+`regression` is absent when the judge was killed. A consumer that ignores all of these
+shows the rows as hidden cases, and submissions stored before they existed read as
+before.
+
+**Provided libraries.** `run_scratch` sends `problemDir` and sets `LEARNAI_ROOT`. The
+language server gets `environment.extra-paths` in its inline configuration: the
+directories `libraries/<chain>/` of the chains that some problem lists under
+`libraries`, so `import dyad` resolves in the editor. The key is left out when there are
+none.
+
+**Remote targets.** Before a run on an SSH target, core also mirrors the problem
+directories of the earlier lessons of a chain lesson (`problems/<track>/<id>/`, with
+their track files) and, for a chain lesson or a problem with `libraries`, the whole
+`libraries/` directory to `<remoteDir>/root/libraries/`.
+
+**How the commands run.** `uv run --project <root>/python --no-sync -- learnai chain
+seed|adopt|blank <lesson> ... --json` with `LEARNAI_ROOT` set, the file on standard
+input, and a 30 s limit after which the process group is killed. `--no-sync` because
+the merges need only the standard library: opening a lesson never installs anything.
+Like every command, they run on the shells' blocking pools, never on the UI thread.
+
+**Schema.** Version 4 of the state database adds `submissions.adopted` (default 0) and
+the tables `chain_seeds` and `chain_adoptions`.
 
 ## 5. Front end
 
@@ -1268,6 +1385,58 @@ starts with no run and therefore no popup.
 problems, placed so that the seeded progress shows every state. One accepted submit of
 `rotary-embeddings` earns two of them. A `# learnai: accepted` comment in the solution
 makes a fixture run pass.
+
+### 5.3 Chain lessons in the front end
+
+The client side of section 4.5. Pure logic is in `src/lib/chain.ts` and unit-tested.
+
+**Data.** `Backend.adoptPiece(id, framework)` exists on all three backends;
+`useAdoptPiece` (`lib/api/queries.ts`) puts the returned file into the solution query
+and invalidates progress. `Backend.runScratch` takes an optional `problemId`.
+`SolutionEditor.seed` (`use-solution-editor.ts`) is the `seed` of the file in the
+editor. `isDone(status)` (`lib/api/types.ts`) is true for `solved` and `adopted`: what
+to do next (`lib/continue.ts`, `nextCore`, `nextInArea`, `nextUnsolved`) and which
+prerequisites are still open (`lib/prerequisites.ts`) use it, while every count of
+solved problems still counts `solved` only.
+
+**The workspace** (`routes/problem.tsx`).
+
+- The header (`ProblemHeader`) shows "Lesson 2 of 16" beside the module name in place
+  of "Core 2 of 3", and `StatusMark` has a fourth shape, a ring with a check, for
+  `adopted`. Lists and the module page show it through the same component, and the
+  library's status filter has an "Adopted" entry.
+- `SeedNote` (`components/workbench/seed-note.tsx`) is one line under the editor
+  toolbar, from `seedSummary(seed, chain)`: "Started from your solution to Lesson 1."
+  or "Lesson 1 is not solved yet, so this file starts from the course's version of the
+  library up to there.", with the previous lesson as a link. A seed that failed is a
+  warning strip with the reason. In a review the line says that the file is the
+  accepted one with this lesson's part blanked.
+- The reset confirmation of a lesson that has a previous one says what the file will
+  be started from again (`EditorPane.resetDescription`).
+- The editor opens on the lesson's first stub: `firstStub(code, names)` finds the first
+  function among the lesson's `pieces` and `extends` whose body is
+  `raise NotImplementedError`, and `CodeEditor`'s `openAt` puts the cursor there and
+  that function's `def` at the top of the view. It applies only when the editor is
+  created on a file that is still its start.
+- The editorial ends with `AdoptPiece` (`components/problem/adopt-piece.tsx`): one
+  button, a confirmation that names the lesson's `pieces` and `extends` and says that
+  the rest of the file stays, and afterward a line with the names that `replaced` and
+  `inserted` returned. Pending edits are saved before the call. It is hidden during a
+  review with the rest of the editorial.
+- `CaseList` sets the cases that have `info.regression` under their own heading,
+  "Earlier lessons", after the lesson's own cases, with a count of passed rows. A row
+  is named by the earlier lesson's title (the `lessonTitle` lookup the workspace passes
+  down; without it, the name the judge gave the row). A row that did not pass opens to the name of
+  the case it stopped at (`regression.failedCase.name`), that case's message without
+  the name the judge puts in front of it (`regressionRow`), its detail and output, and
+  a link to the lesson. The live results and a stored submission share the component.
+
+**Fixture backend.** `lib/api/fixture/chain.ts` adds the module `counting`, in no area:
+the chain `tally` with four lessons. Count is solved with the learner's own code; Total
+is untouched and starts from that file; Mean was started from the course's version and
+its file breaks `total`, so a submit fails the row "Total"; Spread is adopted. The
+fixture's seed, adopt, and blank stand in for the `learnai chain` commands and know only
+this one class.
 
 ## 6. Milestones
 

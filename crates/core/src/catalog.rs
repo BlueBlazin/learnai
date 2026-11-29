@@ -82,6 +82,11 @@ pub struct ProblemMeta {
     pub time_limit_s: f64,
     /// Names of the model assets the problem declares (`[[assets]]`), in file order.
     pub assets: Vec<String>,
+    /// The chain this problem is a lesson of (`chain = "<chain>"`), as written. Whether
+    /// the chain exists and lists the problem is answered by [`Catalog::lesson`].
+    pub chain: Option<String>,
+    /// The chains whose reference library the problem imports (`libraries`), as written.
+    pub libraries: Vec<String>,
     /// Absolute problem directory.
     pub dir: PathBuf,
 }
@@ -170,12 +175,69 @@ pub struct CatalogIssue {
     pub message: String,
 }
 
+/// One lesson of a chain, as `chain.toml` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainLesson {
+    /// The lesson's problem id.
+    pub id: String,
+    /// The names the learner writes in this lesson.
+    pub pieces: Vec<String>,
+    /// Names owned by an earlier lesson that this lesson changes.
+    pub extends: Vec<String>,
+}
+
+/// A chain: a library file that grows lesson by lesson (`libraries/<chain>/chain.toml`,
+/// see `docs/PROBLEM_AUTHORING.md` section 21).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainMeta {
+    /// Chain id; equals the directory name.
+    pub id: String,
+    /// The name the library is imported under.
+    pub module: String,
+    /// Absolute chain directory, which holds `<module>.py`.
+    pub dir: PathBuf,
+    /// The lessons in the order of the chain: the order of the tables in the manifest.
+    pub lessons: Vec<ChainLesson>,
+}
+
+/// Where a problem sits in its chain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LessonPlace {
+    /// The chain.
+    pub chain: Arc<ChainMeta>,
+    /// Index of the lesson in [`ChainMeta::lessons`].
+    pub index: usize,
+}
+
+impl LessonPlace {
+    /// The lesson itself.
+    pub fn lesson(&self) -> &ChainLesson {
+        &self.chain.lessons[self.index]
+    }
+
+    /// The id of the lesson before this one, if this is not the first.
+    pub fn previous(&self) -> Option<&str> {
+        self.index
+            .checked_sub(1)
+            .map(|index| self.chain.lessons[index].id.as_str())
+    }
+
+    /// The ids of every earlier lesson, in order.
+    pub fn earlier(&self) -> impl Iterator<Item = &str> {
+        self.chain.lessons[..self.index]
+            .iter()
+            .map(|lesson| lesson.id.as_str())
+    }
+}
+
 /// An immutable snapshot of the catalog.
 #[derive(Debug, Default)]
 pub struct Catalog {
     tracks: Vec<TrackMeta>,
     problems: Vec<Arc<ProblemMeta>>,
     index: HashMap<String, usize>,
+    chains: HashMap<String, Arc<ChainMeta>>,
+    lessons: HashMap<String, LessonPlace>,
     issues: Vec<CatalogIssue>,
 }
 
@@ -209,6 +271,33 @@ impl Catalog {
     /// Everything that was skipped or looked inconsistent.
     pub fn issues(&self) -> &[CatalogIssue] {
         &self.issues
+    }
+
+    /// Where `problem_id` sits in its chain. `None` for a problem that is not a chain
+    /// lesson, and for one whose chain is missing, malformed, or does not list it (the
+    /// catalog reports that as an issue and the problem behaves like any other).
+    pub fn lesson(&self, problem_id: &str) -> Option<&LessonPlace> {
+        self.lessons.get(problem_id)
+    }
+
+    /// A chain that some problem names and whose manifest is usable.
+    pub fn chain(&self, id: &str) -> Option<&Arc<ChainMeta>> {
+        self.chains.get(id)
+    }
+
+    /// The directories of the usable chains that problems import as libraries, sorted.
+    /// The editor's language server resolves imports against them.
+    pub fn library_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs: Vec<PathBuf> = self
+            .problems
+            .iter()
+            .flat_map(|problem| &problem.libraries)
+            .filter_map(|id| self.chains.get(id))
+            .map(|chain| chain.dir.clone())
+            .collect();
+        dirs.sort();
+        dirs.dedup();
+        dirs
     }
 }
 
@@ -258,6 +347,29 @@ struct ProblemToml {
     time_limit_s: f64,
     #[serde(default)]
     assets: Vec<AssetToml>,
+    #[serde(default)]
+    chain: Option<String>,
+    #[serde(default)]
+    libraries: Vec<String>,
+}
+
+/// `libraries/<chain>/chain.toml`. Core reads the order of the lessons and the names
+/// each one owns; the Python side owns everything else and validates it in full.
+#[derive(Deserialize)]
+struct ChainToml {
+    id: String,
+    module: String,
+    #[serde(default)]
+    lesson: Vec<ChainLessonToml>,
+}
+
+#[derive(Deserialize)]
+struct ChainLessonToml {
+    id: String,
+    #[serde(default)]
+    pieces: Vec<String>,
+    #[serde(default)]
+    extends: Vec<String>,
 }
 
 /// One `[[assets]]` table. Core needs only the name; the Python side owns the rest
@@ -290,8 +402,10 @@ struct Cached<T> {
 /// Loads the catalog and keeps per-file parse results between loads.
 pub struct CatalogLoader {
     problems_dir: PathBuf,
+    libraries_dir: PathBuf,
     tracks: HashMap<PathBuf, Cached<ParsedTrack>>,
     problems: HashMap<PathBuf, Cached<Arc<ProblemMeta>>>,
+    chains: HashMap<PathBuf, Cached<Arc<ChainMeta>>>,
     reported: HashSet<(PathBuf, String)>,
 }
 
@@ -300,8 +414,10 @@ impl CatalogLoader {
     pub fn new(root: &Path) -> Self {
         Self {
             problems_dir: root.join("problems"),
+            libraries_dir: root.join("libraries"),
             tracks: HashMap::new(),
             problems: HashMap::new(),
+            chains: HashMap::new(),
             reported: HashSet::new(),
         }
     }
@@ -394,8 +510,90 @@ impl CatalogLoader {
         self.problems.retain(|path, _| seen_problems.contains(path));
 
         finish(&mut catalog, &track_order);
+        self.load_chains(&mut catalog);
         self.report_new_issues(&catalog.issues);
         catalog
+    }
+
+    /// Reads the manifest of every chain a problem names (`chain` or `libraries`) and
+    /// places each chain lesson. A manifest that is missing or malformed, a chain that
+    /// does not list a problem naming it, and a problem that lists its own chain as a
+    /// library are issues; the problems stay in the catalog as ordinary problems.
+    fn load_chains(&mut self, catalog: &mut Catalog) {
+        let mut seen = HashSet::new();
+        // Chain id to its manifest, or `None` once it has been reported as unusable.
+        let mut loaded: HashMap<String, Option<Arc<ChainMeta>>> = HashMap::new();
+        let mut issues = Vec::new();
+        let mut lessons = HashMap::new();
+
+        for problem in &catalog.problems {
+            let toml_path = problem.dir.join("problem.toml");
+            if let Some(own) = &problem.chain
+                && problem.libraries.contains(own)
+            {
+                issues.push(issue(
+                    &toml_path,
+                    format!("libraries lists `{own}`, the problem's own chain"),
+                ));
+            }
+            let named = problem.chain.iter().chain(&problem.libraries);
+            for id in named {
+                if loaded.contains_key(id) {
+                    continue;
+                }
+                if !is_slug(id) {
+                    issues.push(issue(
+                        &toml_path,
+                        format!("chain `{id}` must use only a-z, 0-9, `-`, and `_`"),
+                    ));
+                    loaded.insert(id.clone(), None);
+                    continue;
+                }
+                let dir = self.libraries_dir.join(id);
+                let manifest = dir.join("chain.toml");
+                seen.insert(manifest.clone());
+                let parsed = cached(&mut self.chains, &manifest, |text| {
+                    parse_chain(text, &dir).map(Arc::new)
+                });
+                let chain = match parsed {
+                    Ok(chain) => Some(chain),
+                    Err(message) => {
+                        issues.push(issue(&manifest, message));
+                        None
+                    }
+                };
+                loaded.insert(id.clone(), chain);
+            }
+
+            let Some(chain) = problem
+                .chain
+                .as_ref()
+                .and_then(|id| loaded.get(id).cloned().flatten())
+            else {
+                continue;
+            };
+            match chain.lessons.iter().position(|l| l.id == problem.id) {
+                Some(index) => {
+                    lessons.insert(problem.id.clone(), LessonPlace { chain, index });
+                }
+                None => issues.push(issue(
+                    &toml_path,
+                    format!(
+                        "chain `{}` does not list this problem as a lesson; it is treated as \
+                         an ordinary problem",
+                        chain.id
+                    ),
+                )),
+            }
+        }
+
+        self.chains.retain(|path, _| seen.contains(path));
+        catalog.issues.extend(issues);
+        catalog.lessons = lessons;
+        catalog.chains = loaded
+            .into_iter()
+            .filter_map(|(id, chain)| chain.map(|chain| (id, chain)))
+            .collect();
     }
 
     /// Logs each distinct issue once, so a polling UI does not flood the log.
@@ -609,6 +807,53 @@ pub(crate) fn file_stem(path: &Path) -> &str {
         .unwrap_or_default()
 }
 
+/// Parses a chain manifest. Only what core uses is checked: the id, the import name,
+/// and that every lesson is listed once.
+fn parse_chain(text: &str, dir: &Path) -> std::result::Result<ChainMeta, String> {
+    let raw: ChainToml = parse_toml(text)?;
+    if raw.id != dir_name(dir) {
+        return Err(format!(
+            "id `{}` does not equal the directory name `{}`",
+            raw.id,
+            dir_name(dir)
+        ));
+    }
+    let is_identifier = |name: &str| {
+        !name.is_empty()
+            && !name.starts_with(|c: char| c.is_ascii_digit())
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    if !is_identifier(&raw.module) {
+        return Err(format!(
+            "module `{}` is not a name Python can import",
+            raw.module
+        ));
+    }
+    if raw.lesson.is_empty() {
+        return Err("no [[lesson]] tables".to_owned());
+    }
+    let mut seen = HashSet::new();
+    for lesson in &raw.lesson {
+        if !seen.insert(lesson.id.as_str()) {
+            return Err(format!("lesson `{}` is listed twice", lesson.id));
+        }
+    }
+    Ok(ChainMeta {
+        id: raw.id,
+        module: raw.module,
+        dir: dir.to_path_buf(),
+        lessons: raw
+            .lesson
+            .into_iter()
+            .map(|lesson| ChainLesson {
+                id: lesson.id,
+                pieces: lesson.pieces,
+                extends: lesson.extends,
+            })
+            .collect(),
+    })
+}
+
 fn parse_problem(text: &str, dir: &Path) -> std::result::Result<ProblemMeta, String> {
     let raw: ProblemToml = parse_toml(text)?;
     let track = dir.parent().map(dir_name).unwrap_or_default();
@@ -664,6 +909,8 @@ fn parse_problem(text: &str, dir: &Path) -> std::result::Result<ProblemMeta, Str
         entry: raw.entry,
         time_limit_s: raw.time_limit_s,
         assets: dedup(raw.assets.into_iter().map(|asset| asset.name).collect()),
+        chain: raw.chain.filter(|chain| !chain.trim().is_empty()),
+        libraries: dedup(raw.libraries),
         dir: dir.to_path_buf(),
     })
 }

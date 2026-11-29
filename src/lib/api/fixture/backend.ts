@@ -1,8 +1,10 @@
 import type { Backend, StartRunArgs } from "../backend";
 import type {
+  AdoptResult,
   Area,
   AssetEvent,
   AssetList,
+  CaseInfo,
   CatalogIssue,
   Difficulty,
   EditorDocs,
@@ -23,8 +25,10 @@ import type {
   Settings,
   Skill,
   SolutionFile,
+  SolutionSeed,
   SshHost,
   Stats,
+  StoredCase,
   Submission,
   SubmissionDetail,
   TargetCheckEvent,
@@ -34,6 +38,7 @@ import type {
 import { FIXTURE_AREAS } from "./areas";
 import { FIXTURE_HARDWARE, type FixtureAsset, fixtureAssets } from "./assets";
 import { buildCatalog, type FixtureProblem, hash, renderTemplate } from "./catalog";
+import { adoptInto, blankIn, CHAIN_TRACK_ID, seedFrom } from "./chain";
 import { FixtureEditor } from "./editor";
 import { buildPlan, type RunContext, simulateRun, verdictOf } from "./runs";
 import { earnedTimes, FIXTURE_SKILLS } from "./skills";
@@ -81,6 +86,14 @@ interface ProblemState {
   editorialRevealed: boolean;
 }
 
+/** What a chain lesson's file started as, kept like the core keeps it. */
+interface KeptSeed {
+  code: string;
+  seed: SolutionSeed;
+  /** The accepted submission the text was built from; null for the course's version. */
+  base: number | null;
+}
+
 /**
  * In-memory stand-in for learnai-core, for component work and tests. It keeps
  * the contract's rules (only submits are stored, solved means an accepted
@@ -98,6 +111,11 @@ export class FixtureBackend implements Backend {
   private readonly solutions = new Map<string, string>();
   /** Review attempts, by problem and framework; absent means the starter. */
   private readonly reviewSolutions = new Map<string, string>();
+  /** Chain lessons: what each file started as, and what each review attempt started as. */
+  private readonly seeds = new Map<string, KeptSeed>();
+  private readonly reviewSeeds = new Map<string, KeptSeed>();
+  /** Chain lessons whose file came after an adoption (none since a reset). */
+  private readonly adoptions = new Set<string>();
   private readonly reviews = new Map<string, ReviewState>();
   private reviewsEnabled = true;
   private readonly submissions: SubmissionDetail[] = [];
@@ -138,14 +156,71 @@ export class FixtureBackend implements Backend {
           ? problem.seedSolved
           : problem.meta.frameworks.slice(0, 1);
         for (const framework of frameworks) {
+          // A chain lesson's saved file is the learner's own library, solved or not.
           const template =
-            problem.seedStatus === "solved" ? problem.referenceTemplate : problem.savedTemplate;
+            problem.seedStatus === "solved" && !problem.meta.chain
+              ? problem.referenceTemplate
+              : problem.savedTemplate;
           this.solutions.set(key(problem.meta.id, framework), renderTemplate(template, framework));
         }
       }
     }
     this.seedSubmissions();
+    this.seedChain();
     this.seedReviews();
+  }
+
+  /**
+   * The chain module's history, which the generic seeding cannot express: Mean was
+   * started from the course's version and its last submit failed the row of an
+   * earlier lesson; Spread was started the same way, adopted, and then accepted.
+   */
+  private seedChain(): void {
+    const today = this.now().getTime();
+    const lessons = this.catalog.problems.filter((problem) => problem.meta.track === CHAIN_TRACK_ID);
+    for (const problem of lessons) {
+      const id = problem.meta.id;
+      const chain = problem.meta.chain;
+      const state = this.stateOf(id);
+      if (!chain?.previous || state.status === "todo") continue;
+      this.seeds.set(id, {
+        code: renderTemplate(problem.starterTemplate, "python"),
+        seed: { origin: "course", previous: chain.previous, notes: [], error: null },
+        base: null,
+      });
+      const adopted = state.status === "adopted";
+      if (adopted) {
+        this.adoptions.add(id);
+        state.editorialRevealed = true;
+      }
+      const code = this.solutions.get(key(id, "python")) ?? "";
+      this.storeSubmission(problem, code, adopted, today - (adopted ? 2 : 1) * DAY_MS - 7_200_000);
+    }
+  }
+
+  /** Stores a submit of a chain lesson's file as the judge would have ended it. */
+  private storeSubmission(problem: FixtureProblem, code: string, adopted: boolean, at: number): void {
+    const plan = buildPlan(problem, "python", "submit", code, this.runContext(problem, this.target("local")));
+    const cases = plan.cases.map((c) => ({ ...c.result, ...storedInfo(c.info) }));
+    const verdict = verdictOf(cases, plan.requiresMet);
+    this.submissions.push({
+      id: this.nextSubmissionId++,
+      problemId: problem.meta.id,
+      framework: "python",
+      mode: "submit",
+      verdict,
+      passed: cases.filter((c) => c.status === "pass").length,
+      total: cases.length,
+      skipped: 0,
+      durationMs: Math.round(cases.reduce((sum, c) => sum + c.durationMs, 0) * 10) / 10,
+      target: "local",
+      createdAt: new Date(at).toISOString(),
+      review: false,
+      adopted,
+      code,
+      cases,
+      metrics: [],
+    });
   }
 
   /**
@@ -228,6 +303,7 @@ export class FixtureBackend implements Backend {
     for (const stored of [...this.reviewSolutions.keys()]) {
       if (stored.startsWith(`${id}/`)) this.reviewSolutions.delete(stored);
     }
+    this.reviewSeeds.delete(id);
   }
 
   private sleep = (ms: number): Promise<void> =>
@@ -267,7 +343,25 @@ export class FixtureBackend implements Backend {
     });
     // A remote machine's hardware is what a check of it reports.
     const hardware = target.kind === "local" ? FIXTURE_HARDWARE : fixtureCheckScript(target).doctor?.hardware;
-    return { missingAssets, hardware: hardware ?? ["cpu"] };
+    const chain = problem.meta.chain;
+    return {
+      missingAssets,
+      hardware: hardware ?? ["cpu"],
+      ...(chain ? { chain: chain.id, earlier: this.earlierLessons(problem) } : {}),
+    };
+  }
+
+  /** The lessons before `problem` in its chain, first to last. */
+  private earlierLessons(problem: FixtureProblem): { id: string; title: string }[] {
+    const earlier: { id: string; title: string }[] = [];
+    let previous = problem.meta.chain?.previous ?? null;
+    while (previous) {
+      const lesson = this.problems.get(previous);
+      if (!lesson) break;
+      earlier.unshift({ id: lesson.meta.id, title: lesson.meta.title });
+      previous = lesson.meta.chain?.previous ?? null;
+    }
+    return earlier;
   }
 
   private target(name: string): TargetInfo {
@@ -299,7 +393,7 @@ export class FixtureBackend implements Backend {
 
   private detail(problem: FixtureProblem): ProblemDetail {
     const state = this.stateOf(problem.meta.id);
-    const unlocked = state.editorialRevealed || state.status === "solved";
+    const unlocked = state.editorialRevealed || state.status === "solved" || state.status === "adopted";
     return {
       ...this.summary(problem),
       statement: problem.statement,
@@ -319,6 +413,8 @@ export class FixtureBackend implements Backend {
       const id = problem.meta.id;
       const state = this.stateOf(id);
       const lead = problem.meta.frameworks[0] ?? "torch";
+      // The chain lessons that are under way have a history of their own (`seedChain`).
+      if (problem.meta.chain && state.status !== "solved") continue;
       if (state.status === "solved") {
         // Most recent work first: the last six days are all active (the streak).
         const age = Math.floor(hash(`${id}:age`) * 24);
@@ -352,10 +448,13 @@ export class FixtureBackend implements Backend {
     }
     seeded.sort((a, b) => a.at - b.at);
     for (const { problem, framework, accepted, at } of seeded) {
-      const code = renderTemplate(
-        accepted ? problem.referenceTemplate : (problem.savedTemplate ?? problem.starterTemplate),
-        framework,
-      );
+      // A chain lesson's accepted file is the learner's own, which the next lesson starts from.
+      const template = accepted
+        ? problem.meta.chain
+          ? (problem.savedTemplate ?? problem.referenceTemplate)
+          : problem.referenceTemplate
+        : (problem.savedTemplate ?? problem.starterTemplate);
+      const code = renderTemplate(template, framework);
       const plan = buildPlan(
         accepted ? { ...problem, scenario: "accepted" } : failing(problem),
         framework,
@@ -363,12 +462,7 @@ export class FixtureBackend implements Backend {
         code,
         this.runContext(problem, this.target("local")),
       );
-      const cases = plan.cases.map((c) => ({
-        ...c.result,
-        name: c.info.name,
-        public: c.info.public,
-        ...(c.info.stage ? { stage: c.info.stage } : {}),
-      }));
+      const cases = plan.cases.map((c) => ({ ...c.result, ...storedInfo(c.info) }));
       const verdict = plan.abort ?? verdictOf(cases, plan.requiresMet);
       this.submissions.push({
         id: this.nextSubmissionId++,
@@ -425,15 +519,57 @@ export class FixtureBackend implements Backend {
 
   // Solutions ---------------------------------------------------------------
 
+  /** The latest accepted submit of a problem that was not a review attempt. */
+  private latestAccepted(id: string): SubmissionDetail | undefined {
+    return this.submissions.findLast((s) => s.problemId === id && s.verdict === "accepted" && !s.review);
+  }
+
+  /**
+   * What a solution file starts as, by the core's rules: the starter, or for a
+   * chain lesson a seed. The seed is the learner's latest accepted file of the
+   * previous lesson with this lesson's stubs merged in, or the starter when that
+   * lesson has no accepted submit. It is kept while the file exists; with no
+   * file yet, a seed whose basis changed is made again.
+   */
+  private solutionStart(
+    problem: FixtureProblem,
+    framework: Framework,
+  ): { code: string; seed?: SolutionSeed } {
+    const id = problem.meta.id;
+    const starter = renderTemplate(problem.starterTemplate, framework);
+    const previous = problem.meta.chain?.previous;
+    if (!previous) return { code: starter };
+    const saved = this.solutions.has(key(id, framework));
+    const base = this.latestAccepted(previous);
+    const kept = this.seeds.get(id);
+    if (kept) {
+      const current =
+        kept.base === (base?.id ?? null) && (kept.seed.origin !== "course" || kept.code === starter);
+      if (saved || current) return kept;
+    } else if (saved) {
+      return { code: starter };
+    }
+    const next: KeptSeed = base
+      ? {
+          code: seedFrom(base.code, id),
+          seed: { origin: "own", previous, notes: [], error: null },
+          base: base.id,
+        }
+      : { code: starter, seed: { origin: "course", previous, notes: [], error: null }, base: null };
+    this.seeds.set(id, next);
+    return next;
+  }
+
   private solutionFile(id: string, framework: Framework): SolutionFile {
     const problem = this.problem(id);
     this.assertFramework(problem, framework);
-    const starter = renderTemplate(problem.starterTemplate, framework);
+    const start = this.solutionStart(problem, framework);
     const saved = this.solutions.get(key(id, framework));
     return {
-      code: saved ?? starter,
-      isStarter: saved === undefined || saved === starter,
+      code: saved ?? start.code,
+      isStarter: saved === undefined || saved === start.code,
       path: `${ROOT}/workspace/${id}/${framework}.py`,
+      ...(start.seed ? { seed: start.seed } : {}),
     };
   }
 
@@ -444,9 +580,10 @@ export class FixtureBackend implements Backend {
     this.respond(() => {
       const problem = this.problem(id);
       this.assertFramework(problem, framework);
+      const start = this.solutionStart(problem, framework).code;
       this.solutions.set(key(id, framework), code);
       const state = this.stateOf(id);
-      if (state.status === "todo" && code !== renderTemplate(problem.starterTemplate, framework)) {
+      if (state.status === "todo" && code !== start) {
         state.status = "attempted";
       }
     });
@@ -454,20 +591,65 @@ export class FixtureBackend implements Backend {
   resetSolution = (id: string, framework: Framework): Promise<SolutionFile> =>
     this.respond(() => {
       this.solutions.delete(key(id, framework));
+      // A chain lesson is seeded again, and its file is the learner's own again.
+      this.seeds.delete(id);
+      this.adoptions.delete(id);
       return this.solutionFile(id, framework);
+    });
+
+  adoptPiece = (id: string, framework: Framework): Promise<AdoptResult> =>
+    this.respond(() => {
+      const problem = this.problem(id);
+      this.assertFramework(problem, framework);
+      if (!problem.meta.chain) throw new Error(`\`${id}\` is not a lesson of a chain`);
+      if (!this.detail(problem).editorialUnlocked) throw new Error(`the editorial for \`${id}\` is locked`);
+      const adopted = adoptInto(this.solutionFile(id, framework).code, id);
+      this.solutions.set(key(id, framework), adopted.code);
+      this.adoptions.add(id);
+      const state = this.stateOf(id);
+      if (state.status === "todo") state.status = "attempted";
+      return {
+        file: this.solutionFile(id, framework),
+        replaced: adopted.replaced,
+        inserted: adopted.inserted,
+        notes: [],
+      };
     });
 
   // Reviews -----------------------------------------------------------------
 
+  /**
+   * What a review attempt starts as: the starter, or for a chain lesson the
+   * learner's latest accepted file of the lesson with its piece blanked. Kept
+   * until the attempt is discarded.
+   */
+  private reviewStart(problem: FixtureProblem, framework: Framework): { code: string; seed?: SolutionSeed } {
+    const id = problem.meta.id;
+    const starter = renderTemplate(problem.starterTemplate, framework);
+    if (!problem.meta.chain) return { code: starter };
+    const kept = this.reviewSeeds.get(id);
+    if (kept) return kept;
+    const accepted = this.latestAccepted(id);
+    if (!accepted) return { code: starter };
+    const next: KeptSeed = {
+      code: blankIn(accepted.code, id),
+      seed: { origin: "blanked", previous: null, notes: [], error: null },
+      base: accepted.id,
+    };
+    this.reviewSeeds.set(id, next);
+    return next;
+  }
+
   private reviewFile(id: string, framework: Framework): SolutionFile {
     const problem = this.problem(id);
     this.assertFramework(problem, framework);
-    const starter = renderTemplate(problem.starterTemplate, framework);
+    const start = this.reviewStart(problem, framework);
     const saved = this.reviewSolutions.get(key(id, framework));
     return {
-      code: saved ?? starter,
-      isStarter: saved === undefined || saved === starter,
+      code: saved ?? start.code,
+      isStarter: saved === undefined || saved === start.code,
       path: `${ROOT}/workspace/${id}/review/${framework}.py`,
+      ...(start.seed ? { seed: start.seed } : {}),
     };
   }
 
@@ -477,6 +659,7 @@ export class FixtureBackend implements Backend {
     this.respond(() => {
       this.activeReview(id);
       this.reviewSolutions.delete(key(id, framework));
+      this.reviewSeeds.delete(id);
       return this.reviewFile(id, framework);
     });
 
@@ -546,7 +729,12 @@ export class FixtureBackend implements Backend {
   editorDocs = (source: string, expr: string, member?: string): Promise<EditorDocs> =>
     this.respond(() => this.editor.docs(source, expr, member));
 
-  runScratch = (framework: Framework, code: string, _solutionCode?: string): Promise<ScratchResult> =>
+  runScratch = (
+    framework: Framework,
+    code: string,
+    _solutionCode?: string,
+    _problemId?: string,
+  ): Promise<ScratchResult> =>
     this.respond(() => {
       const trimmed = code.trim();
       if (!trimmed) {
@@ -581,6 +769,8 @@ export class FixtureBackend implements Backend {
       : this.solutionFile(args.problemId, args.framework).code;
     const target = this.target(args.target);
     const plan = buildPlan(problem, args.framework, args.mode, code, this.runContext(problem, target));
+    // The file came after an adoption: an accepted submit of it is not a solve.
+    const adopted = !review && this.adoptions.has(args.problemId);
 
     void (async () => {
       const results: SubmissionDetail["cases"] = [];
@@ -625,9 +815,7 @@ export class FixtureBackend implements Backend {
           const info = plan.cases.find((c) => c.info.id === event.result.id)?.info;
           results.push({
             ...event.result,
-            name: info?.name ?? event.result.id,
-            public: info?.public ?? true,
-            ...(info?.stage ? { stage: info.stage } : {}),
+            ...(info ? storedInfo(info) : { name: event.result.id, public: true }),
           });
         }
         if (event.type === "end" && args.mode === "submit" && event.verdict !== "canceled") {
@@ -645,12 +833,16 @@ export class FixtureBackend implements Backend {
             target: args.target,
             createdAt: this.now().toISOString(),
             review,
+            ...(adopted ? { adopted } : {}),
             code,
             cases: results,
             metrics: event.metrics,
           });
           const state = this.stateOf(args.problemId);
-          if (event.verdict === "accepted") {
+          if (event.verdict === "accepted" && adopted) {
+            // Done for the chain, not a solve: no review of it, and a solve stays a solve.
+            if (state.status !== "solved") state.status = "adopted";
+          } else if (event.verdict === "accepted") {
             state.status = "solved";
             state.solved.add(args.framework);
             this.recordAccepted(args.problemId, review);
@@ -1095,6 +1287,16 @@ export class FixtureBackend implements Backend {
 
 function key(id: string, framework: Framework): string {
   return `${id}/${framework}`;
+}
+
+/** What a stored case keeps of the case the run announced. */
+function storedInfo(info: CaseInfo): Pick<StoredCase, "name" | "public" | "stage" | "regressionOf"> {
+  return {
+    name: info.name,
+    public: info.public,
+    ...(info.stage ? { stage: info.stage } : {}),
+    ...(info.regression ? { regressionOf: info.regression } : {}),
+  };
 }
 
 function isDotSegment(segment: string): boolean {

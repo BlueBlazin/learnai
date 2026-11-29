@@ -6,17 +6,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::areas::load_areas;
 use crate::catalog::{Catalog, CatalogIssue, CatalogLoader, ProblemMeta};
+use crate::chain::ChainTool;
 use crate::docs::DocsHelper;
 use crate::env::Environment;
 use crate::error::{CoreError, Result};
 use crate::harness::{CommandSpec, HarnessCommand, HarnessJob, UvHarness};
 use crate::lsp::{self, EditorOptions, LanguageServer};
 use crate::model::{
-    Area, AssetEvent, AssetList, Difficulty, EditorDocs, EditorEvent, EditorStatus,
-    EditorStopReason, EnvStatus, Extra, Framework, InstallEvent, ProblemDetail, ProblemStatus,
-    ProblemSummary, Review, ReviewAction, RunEvent, RunMode, ScratchResult, Settings, Skill,
-    SolutionFile, SshHost, Stats, Submission, SubmissionDetail, TargetCheckEvent, TargetInfo,
-    Track, Verdict,
+    AdoptResult, Area, AssetEvent, AssetList, ChainPlace, Difficulty, EditorDocs, EditorEvent,
+    EditorStatus, EditorStopReason, EnvStatus, Extra, Framework, InstallEvent, ProblemDetail,
+    ProblemStatus, ProblemSummary, Review, ReviewAction, RunEvent, RunMode, ScratchResult,
+    SeedOrigin, Settings, Skill, SolutionFile, SolutionSeed, SshHost, Stats, Submission,
+    SubmissionDetail, TargetCheckEvent, TargetInfo, Track, Verdict,
 };
 use crate::models::{ModelAssets, RemoteFetch};
 use crate::progress::{current_streak, derive_status};
@@ -27,7 +28,7 @@ use crate::sink::EventSink;
 use crate::skills::{earned_times, load_skills};
 use crate::solutions::Workspace;
 use crate::ssh::{Ssh, SshOptions};
-use crate::store::{Store, SubmissionProgress};
+use crate::store::{SeedKind, SeedRow, Store, SubmissionProgress};
 use crate::target::{LOCAL_TARGET, LocalTarget, Target};
 use crate::targets::Targets;
 use crate::uv::{Uv, venv_program};
@@ -83,6 +84,19 @@ struct Inner {
     editor: LanguageServer,
     docs: DocsHelper,
     scratch: CommandSpec,
+    chains: ChainTool,
+}
+
+/// What a solution file starts as: the starter, or for a chain lesson its seed.
+struct Start {
+    code: String,
+    seed: Option<SolutionSeed>,
+}
+
+impl Start {
+    fn starter(code: String) -> Self {
+        Self { code, seed: None }
+    }
 }
 
 /// The application core. Cheap to clone; all clones share state.
@@ -119,8 +133,10 @@ impl Core {
             program: venv_program(&venv, "python").into(),
             args: vec!["-I".into(), "-m".into(), "learnai.scratch".into()],
             cwd: Some(root.join("python")),
-            ..CommandSpec::default()
+            // Where the snippet's provided libraries are found (`libraries/<chain>/`).
+            envs: vec![("LEARNAI_ROOT".into(), root.clone().into())],
         };
+        let chains = ChainTool::new(&uv, &root);
         let editor = LanguageServer::new(workspace.dir(), venv, &options.editor);
         let docs = DocsHelper::new(
             docs,
@@ -143,6 +159,7 @@ impl Core {
                 editor,
                 docs,
                 scratch,
+                chains,
                 models: ModelAssets::new(&root, env.clone()),
                 env,
                 store,
@@ -202,8 +219,49 @@ impl Core {
         crate::assets::read_asset(&self.catalog().track(id)?.dir, path)
     }
 
+    /// Whether a saved solution differs from what its file started as: the starter, or
+    /// for a chain lesson the seed that was kept when the file was started.
+    fn solution_modified(&self, catalog: &Catalog, problem: &ProblemMeta) -> bool {
+        let workspace = &self.inner.workspace;
+        if catalog.lesson(&problem.id).is_none() {
+            return workspace.is_modified(problem);
+        }
+        workspace.is_modified_from(problem, |framework| {
+            let seed = self.inner.store.seed(&problem.id, SeedKind::Lesson);
+            match seed {
+                Ok(Some(seed)) => Some(seed.code),
+                _ => problem.starter(framework).ok(),
+            }
+        })
+    }
+
+    /// The chain lesson's place, in wire form.
+    fn chain_place(catalog: &Catalog, problem: &ProblemMeta) -> Option<ChainPlace> {
+        let place = catalog.lesson(&problem.id)?;
+        let lesson = place.lesson();
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        Some(ChainPlace {
+            id: place.chain.id.clone(),
+            position: count(place.index + 1),
+            length: count(place.chain.lessons.len()),
+            previous: Self::previous_lesson(catalog, problem),
+            pieces: lesson.pieces.clone(),
+            extends: lesson.extends.clone(),
+        })
+    }
+
+    /// The lesson before `problem` in its chain, when the catalog has it.
+    fn previous_lesson(catalog: &Catalog, problem: &ProblemMeta) -> Option<String> {
+        catalog
+            .lesson(&problem.id)?
+            .previous()
+            .filter(|id| catalog.problem(id).is_ok())
+            .map(str::to_owned)
+    }
+
     fn summarize(
         &self,
+        catalog: &Catalog,
         problem: &ProblemMeta,
         progress: Option<&SubmissionProgress>,
     ) -> ProblemSummary {
@@ -216,14 +274,18 @@ impl Core {
                     .collect()
             })
             .unwrap_or_default();
-        let status = derive_status(
-            !solved_frameworks.is_empty(),
-            progress.is_some(),
-            // Only touch the file system when the answer is still open.
-            solved_frameworks.is_empty()
-                && progress.is_none()
-                && self.inner.workspace.is_modified(problem),
-        );
+        let status = if solved_frameworks.is_empty() && progress.is_some_and(|p| p.adopted) {
+            ProblemStatus::Adopted
+        } else {
+            derive_status(
+                !solved_frameworks.is_empty(),
+                progress.is_some(),
+                // Only touch the file system when the answer is still open.
+                solved_frameworks.is_empty()
+                    && progress.is_none()
+                    && self.solution_modified(catalog, problem),
+            )
+        };
         ProblemSummary {
             id: problem.id.clone(),
             title: problem.title.clone(),
@@ -239,6 +301,7 @@ impl Core {
             status,
             solved_frameworks,
             assets: problem.assets.clone(),
+            chain: Self::chain_place(catalog, problem),
         }
     }
 
@@ -247,15 +310,14 @@ impl Core {
         Ok(catalog
             .problems()
             .iter()
-            .map(|p| self.summarize(p, progress.get(&p.id)))
+            .map(|p| self.summarize(catalog, p, progress.get(&p.id)))
             .collect())
     }
 
-    fn detail(&self, problem: &ProblemMeta) -> Result<ProblemDetail> {
+    fn detail(&self, catalog: &Catalog, problem: &ProblemMeta) -> Result<ProblemDetail> {
         let progress = self.inner.store.submission_progress()?;
-        let summary = self.summarize(problem, progress.get(&problem.id));
-        let editorial_unlocked = summary.status == ProblemStatus::Solved
-            || self.inner.store.editorial_revealed(&problem.id)?;
+        let summary = self.summarize(catalog, problem, progress.get(&problem.id));
+        let editorial_unlocked = self.editorial_unlocked(&problem.id, summary.status)?;
         Ok(ProblemDetail {
             statement: problem.statement()?,
             hints: problem.hints()?,
@@ -269,6 +331,177 @@ impl Core {
             time_limit_s: problem.time_limit_s,
             summary,
         })
+    }
+
+    /// Whether the editorial is open: the problem is solved (or its piece adopted, which
+    /// takes an open editorial), or the learner revealed it.
+    fn editorial_unlocked(&self, problem_id: &str, status: ProblemStatus) -> Result<bool> {
+        Ok(
+            matches!(status, ProblemStatus::Solved | ProblemStatus::Adopted)
+                || self.inner.store.editorial_revealed(problem_id)?,
+        )
+    }
+
+    /// What the solution file of `problem` starts as.
+    ///
+    /// For every problem but a chain lesson that is the starter. A chain lesson starts
+    /// from a seed: the learner's latest accepted file of the previous lesson with this
+    /// lesson's stubs merged in (`learnai chain seed`), or the lesson's starter when
+    /// the previous lesson has no accepted submit. The seed is kept in the state
+    /// database, so the file can be told from its start for as long as it exists.
+    /// While no file has been saved, a seed whose basis changed (the previous lesson
+    /// was solved, or solved again) is made anew. A seed that could not be computed is
+    /// not kept: the starter stands in, with the reason, and the next read tries again.
+    fn solution_start(
+        &self,
+        catalog: &Catalog,
+        problem: &ProblemMeta,
+        framework: Framework,
+    ) -> Result<Start> {
+        let starter = problem.starter(framework)?;
+        if catalog.lesson(&problem.id).is_none() {
+            return Ok(Start::starter(starter));
+        }
+        let store = &self.inner.store;
+        let previous = Self::previous_lesson(catalog, problem);
+        let Some(previous) = previous else {
+            // The first lesson: its start is the starter, and there is nothing to say.
+            return Ok(Start::starter(starter));
+        };
+        let has_file = self.inner.workspace.path(&problem.id, framework).is_file();
+        let kept = store.seed(&problem.id, SeedKind::Lesson)?;
+        let base = store.latest_accepted(&previous)?;
+        let wire = |seed: &SeedRow| SolutionSeed {
+            origin: seed.origin,
+            previous: seed.previous.clone(),
+            notes: seed.notes.clone(),
+            error: None,
+        };
+        if let Some(seed) = &kept {
+            let current = seed.base_submission == base.as_ref().map(|(id, _)| *id)
+                && (seed.origin != SeedOrigin::Course || seed.code == starter);
+            if has_file || current {
+                return Ok(Start {
+                    code: seed.code.clone(),
+                    seed: Some(wire(seed)),
+                });
+            }
+        } else if has_file {
+            // A file core did not start (written by hand, or after a failed seed).
+            return Ok(Start::starter(starter));
+        }
+
+        let seed = match base {
+            None => SeedRow {
+                code: starter,
+                origin: SeedOrigin::Course,
+                previous: Some(previous),
+                base_submission: None,
+                notes: Vec::new(),
+            },
+            Some((submission, code)) => match self.inner.chains.seed(&problem.id, &code) {
+                Ok(seeded) => SeedRow {
+                    code: seeded.text,
+                    origin: SeedOrigin::Own,
+                    previous: Some(previous),
+                    base_submission: Some(submission),
+                    notes: seeded.notes,
+                },
+                Err(error) => {
+                    tracing::warn!(problem = %problem.id, "chain seed failed: {error}");
+                    return Ok(Start {
+                        code: starter,
+                        seed: Some(SolutionSeed {
+                            origin: SeedOrigin::Course,
+                            previous: Some(previous),
+                            notes: Vec::new(),
+                            error: Some(error.to_string()),
+                        }),
+                    });
+                }
+            },
+        };
+        store.save_seed(
+            &problem.id,
+            SeedKind::Lesson,
+            &seed,
+            &review::format_time(self.inner.clock.now()),
+        )?;
+        Ok(Start {
+            seed: Some(wire(&seed)),
+            code: seed.code,
+        })
+    }
+
+    /// What the review attempt of `problem` starts as: the starter, or for a chain
+    /// lesson the learner's latest accepted file of that lesson with the lesson's piece
+    /// blanked (`learnai chain blank`). Kept until the review attempt is discarded.
+    fn review_start(
+        &self,
+        catalog: &Catalog,
+        problem: &ProblemMeta,
+        framework: Framework,
+    ) -> Result<Start> {
+        let starter = problem.starter(framework)?;
+        if catalog.lesson(&problem.id).is_none() {
+            return Ok(Start::starter(starter));
+        }
+        let store = &self.inner.store;
+        let blanked = |notes: Vec<String>, error: Option<String>| SolutionSeed {
+            origin: if error.is_some() {
+                SeedOrigin::Course
+            } else {
+                SeedOrigin::Blanked
+            },
+            previous: None,
+            notes,
+            error,
+        };
+        if let Some(seed) = store.seed(&problem.id, SeedKind::Review)? {
+            return Ok(Start {
+                code: seed.code,
+                seed: Some(blanked(seed.notes, None)),
+            });
+        }
+        if self
+            .inner
+            .workspace
+            .review_path(&problem.id, framework)
+            .is_file()
+        {
+            return Ok(Start::starter(starter));
+        }
+        let Some((submission, code)) = store.latest_accepted(&problem.id)? else {
+            return Ok(Start::starter(starter));
+        };
+        match self.inner.chains.blank(&problem.id, &code) {
+            Ok(result) => {
+                let seed = SeedRow {
+                    code: result.text,
+                    origin: SeedOrigin::Blanked,
+                    previous: None,
+                    base_submission: Some(submission),
+                    notes: result.notes,
+                };
+                store.save_seed(
+                    &problem.id,
+                    SeedKind::Review,
+                    &seed,
+                    &review::format_time(self.inner.clock.now()),
+                )?;
+                Ok(Start {
+                    seed: Some(blanked(seed.notes, None)),
+                    code: seed.code,
+                })
+            }
+            Err(error) => {
+                tracing::warn!(problem = %problem.id, "chain blank failed: {error}");
+                Ok(Start {
+                    code: starter,
+                    seed: Some(blanked(Vec::new(), Some(error.to_string()))),
+                })
+            }
+        }
     }
 
     /// `list_tracks`: tracks in order, with problem and solved counts.
@@ -307,23 +540,31 @@ impl Core {
     }
 
     /// `run_scratch`: evaluates a short snippet in the tensor scratchpad, optionally
-    /// preloading `solution_code` into its namespace.
+    /// preloading `solution_code` into its namespace. With `problem_id`, the libraries
+    /// the problem imports are importable in the snippet, and the solution of a chain
+    /// lesson is importable as the chain's module.
     pub fn run_scratch(
         &self,
         framework: Framework,
         code: &str,
         solution_code: Option<&str>,
+        problem_id: Option<&str>,
     ) -> Result<ScratchResult> {
+        let problem_dir = match problem_id {
+            Some(id) => Some(self.catalog().problem(id)?.dir.clone()),
+            None => None,
+        };
         scratch::run(
             &self.inner.scratch,
             scratch::TIMEOUT,
             framework,
             code,
             solution_code,
+            problem_dir.as_deref(),
         )
     }
 
-    /// `list_areas`: every valid area, sorted by file name.
+    /// `list_areas`: every valid area, sorted by `order`, then by file name.
     pub fn list_areas(&self) -> Result<Vec<Area>> {
         let catalog = self.catalog();
         let (areas, _issues) = load_areas(&self.inner.root, &catalog);
@@ -386,14 +627,19 @@ impl Core {
 
     /// `get_problem`: statement, hints, and (when unlocked) the editorial.
     pub fn get_problem(&self, id: &str) -> Result<ProblemDetail> {
-        self.detail(self.catalog().problem(id)?)
+        let catalog = self.catalog();
+        self.detail(&catalog, catalog.problem(id)?)
     }
 
-    /// `read_solution`: the saved solution, or the starter if none is saved.
+    /// `read_solution`: the saved solution, or what the file starts as if none is
+    /// saved: the starter, or for a chain lesson its seed (see `solution_start`).
     pub fn read_solution(&self, id: &str, framework: Framework) -> Result<SolutionFile> {
+        let catalog = self.catalog();
+        let problem = catalog.problem(id)?;
+        let start = self.solution_start(&catalog, problem, framework)?;
         self.inner
             .workspace
-            .read(self.catalog().problem(id)?, framework)
+            .read_from(problem, framework, start.code, start.seed)
     }
 
     /// `write_solution`: saves the solution to `workspace/<id>/<framework>.py`.
@@ -403,11 +649,70 @@ impl Core {
             .write(self.catalog().problem(id)?, framework, code)
     }
 
-    /// `reset_solution`: discards the saved solution and returns the starter.
+    /// `reset_solution`: discards the saved solution and returns the starter. For a
+    /// chain lesson it also forgets the seed and the adoption, and seeds the file again
+    /// from the previous lesson as it stands now.
     pub fn reset_solution(&self, id: &str, framework: Framework) -> Result<SolutionFile> {
+        let catalog = self.catalog();
+        let problem = catalog.problem(id)?;
+        self.inner.workspace.remove(problem, framework)?;
+        if catalog.lesson(&problem.id).is_some() {
+            self.inner
+                .store
+                .delete_seed(&problem.id, SeedKind::Lesson)?;
+            self.inner.store.clear_adoption(&problem.id)?;
+        }
+        let start = self.solution_start(&catalog, problem, framework)?;
         self.inner
             .workspace
-            .reset(self.catalog().problem(id)?, framework)
+            .read_from(problem, framework, start.code, start.seed)
+    }
+
+    /// `adopt_piece`: replaces this lesson's part of the learner's file with the
+    /// reference's (`learnai chain adopt`), saves the result, and records the adoption.
+    /// Everything else in the file stays. Only for a chain lesson whose editorial is
+    /// open. Accepted submits of the file count as `adopted`, not as a solve, until
+    /// `reset_solution` clears the adoption.
+    pub fn adopt_piece(&self, id: &str, framework: Framework) -> Result<AdoptResult> {
+        let catalog = self.catalog();
+        let problem = catalog.problem(id)?;
+        problem.require_framework(framework)?;
+        if catalog.lesson(&problem.id).is_none() {
+            return Err(CoreError::NotAChainLesson(problem.id.clone()));
+        }
+        let progress = self.inner.store.submission_progress()?;
+        let status = self
+            .summarize(&catalog, problem, progress.get(&problem.id))
+            .status;
+        if !self.editorial_unlocked(&problem.id, status)? {
+            return Err(CoreError::EditorialLocked(problem.id.clone()));
+        }
+
+        let start = self.solution_start(&catalog, problem, framework)?;
+        let current =
+            self.inner
+                .workspace
+                .read_from(problem, framework, start.code.clone(), None)?;
+        let adopted = self.inner.chains.adopt(&problem.id, &current.code)?;
+        self.inner
+            .workspace
+            .write(problem, framework, &adopted.text)?;
+        let mut names = adopted.replaced.clone();
+        names.extend(adopted.inserted.iter().cloned());
+        self.inner.store.record_adoption(
+            &problem.id,
+            &names,
+            &review::format_time(self.inner.clock.now()),
+        )?;
+        Ok(AdoptResult {
+            file: self
+                .inner
+                .workspace
+                .read_from(problem, framework, start.code, start.seed)?,
+            replaced: adopted.replaced,
+            inserted: adopted.inserted,
+            notes: adopted.notes,
+        })
     }
 
     /// `start_run`: starts judging the current solution and returns the run id at once.
@@ -453,19 +758,34 @@ impl Core {
         let catalog = self.catalog();
         let problem = catalog.problem(problem_id)?;
         let workspace = &self.inner.workspace;
+        let lesson = catalog.lesson(&problem.id);
         let (solution, saved) = if is_review {
             self.active_review(&problem.id)?;
+            let start = self.review_start(&catalog, problem, framework)?;
             (
-                workspace.read_review(problem, framework)?,
+                workspace.read_review_from(problem, framework, start.code, None)?,
                 workspace.review_path(&problem.id, framework),
             )
         } else {
+            let start = self.solution_start(&catalog, problem, framework)?;
             (
-                workspace.read(problem, framework)?,
+                workspace.read_from(problem, framework, start.code, None)?,
                 workspace.path(&problem.id, framework),
             )
         };
         let target = self.inner.targets.resolve(target)?;
+        // A chain lesson can start from a seed that is no file in the problem directory:
+        // save it, so there is a file to judge. It still counts as unchanged.
+        if lesson.is_some()
+            && !saved.is_file()
+            && problem.starter(framework).ok().as_deref() != Some(solution.code.as_str())
+        {
+            if is_review {
+                workspace.write_review(problem, framework, &solution.code)?;
+            } else {
+                workspace.write(problem, framework, &solution.code)?;
+            }
+        }
 
         // Judge the saved file when there is one, else the starter in place.
         let solution_path = if saved.is_file() {
@@ -485,7 +805,22 @@ impl Core {
                 case: None,
                 extras: self.inner.env.enabled_extras()?,
                 review: is_review,
+                // A submit of a chain lesson also runs the earlier lessons' cases.
+                support: lesson
+                    .map(|place| {
+                        place
+                            .earlier()
+                            .filter_map(|id| catalog.problem(id).ok())
+                            .map(|earlier| earlier.dir.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                libraries: (lesson.is_some() || !problem.libraries.is_empty())
+                    .then(|| self.inner.root.join("libraries")),
             },
+            adopted: !is_review
+                && lesson.is_some()
+                && self.inner.store.adoption_active(&problem.id)?,
             code: solution.code,
             target,
             limits: self.inner.limits,
@@ -531,20 +866,32 @@ impl Core {
             .collect())
     }
 
-    /// `start_review`: discards any review attempt for the framework and returns the
-    /// starter. The saved solution is not touched.
+    /// `start_review`: discards any review attempt for the framework and returns what
+    /// a review starts from: the starter, or for a chain lesson the learner's accepted
+    /// file of the lesson with its piece blanked. The saved solution is not touched.
     pub fn start_review(&self, id: &str, framework: Framework) -> Result<SolutionFile> {
         let catalog = self.catalog();
         let problem = catalog.problem(id)?;
         self.active_review(&problem.id)?;
-        self.inner.workspace.start_review(problem, framework)
-    }
-
-    /// `read_review_solution`: the review attempt, or the starter if there is none.
-    pub fn read_review_solution(&self, id: &str, framework: Framework) -> Result<SolutionFile> {
+        self.inner.workspace.remove_review(problem, framework)?;
+        self.inner
+            .store
+            .delete_seed(&problem.id, SeedKind::Review)?;
+        let start = self.review_start(&catalog, problem, framework)?;
         self.inner
             .workspace
-            .read_review(self.catalog().problem(id)?, framework)
+            .read_review_from(problem, framework, start.code, start.seed)
+    }
+
+    /// `read_review_solution`: the review attempt, or what a review starts from if
+    /// there is none (see `start_review`).
+    pub fn read_review_solution(&self, id: &str, framework: Framework) -> Result<SolutionFile> {
+        let catalog = self.catalog();
+        let problem = catalog.problem(id)?;
+        let start = self.review_start(&catalog, problem, framework)?;
+        self.inner
+            .workspace
+            .read_review_from(problem, framework, start.code, start.seed)
     }
 
     /// `write_review_solution`: saves the review attempt to
@@ -565,6 +912,7 @@ impl Core {
         self.inner.store.save_review(&next)?;
         if action != ReviewAction::Snooze {
             self.inner.workspace.clear_review(id)?;
+            self.inner.store.delete_seed(id, SeedKind::Review)?;
         }
         self.list_reviews()
     }
@@ -622,7 +970,9 @@ impl Core {
         if !self.editor_enabled()? {
             return Err(CoreError::EditorDisabled);
         }
-        self.inner.editor.start(Arc::new(sink))
+        self.inner
+            .editor
+            .start(Arc::new(sink), self.catalog().library_dirs())
     }
 
     /// `editor_send`: passes one JSON-RPC message (bare JSON text) from the editor's
@@ -724,7 +1074,7 @@ impl Core {
         self.inner
             .store
             .unlock_editorial(&problem.id, &review::format_time(self.inner.clock.now()))?;
-        self.detail(problem)
+        self.detail(&catalog, problem)
     }
 
     /// `get_reference`: the reference solution; only once the editorial is unlocked.
@@ -737,7 +1087,7 @@ impl Core {
             .store
             .submission_progress()?
             .get(&problem.id)
-            .is_some_and(|p| !p.solved_frameworks.is_empty());
+            .is_some_and(|p| !p.solved_frameworks.is_empty() || p.adopted);
         if !solved && !self.inner.store.editorial_revealed(&problem.id)? {
             return Err(CoreError::EditorialLocked(problem.id.clone()));
         }

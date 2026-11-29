@@ -15,6 +15,9 @@
 #   hardware-missing  the last case needs CUDA and is skipped; ends `hardware_missing`
 #   assets-missing    the last case needs the asset `tiny` and is skipped; ends `assets_missing`
 #   staged      three cases in two stages (`start.cases[].stage`); the last one fails
+#   chain       a chain lesson: `start.chain`, and on submit one regression row per earlier
+#               lesson (`regression:tally-count`), all passing
+#   chain-fail  the same, with the regression row failing at its second case
 # In the hang scenario the child's pid is written to $FAKE_PIDFILE when that is set.
 
 problem= solution= framework= mode=run
@@ -141,6 +144,26 @@ case "$scenario" in
     pass hidden-2
     fail s1
     finish wrong_answer 2
+    ;;
+  chain|chain-fail)
+    row=
+    if [ "$mode" = submit ]; then
+      row=',{"id":"regression:tally-count","name":"earlier lesson: Count","public":false,"regression":"tally-count"}'
+      total=$((total + 1))
+    fi
+    ev "{\"event\":\"start\",\"problem\":\"$(basename "$problem")\",\"framework\":\"$framework\",\"mode\":\"$mode\",\"chain\":\"tally\",\"cases\":[$cases$row],\"env\":{\"python\":\"3.15.2\"}}"
+    for id in $ids; do pass "$id"; done
+    if [ "$mode" != submit ]; then
+      finish accepted "$total"
+    elif [ "$scenario" = chain ]; then
+      ev '{"event":"case_start","id":"regression:tally-count"}'
+      ev '{"event":"case_end","id":"regression:tally-count","status":"pass","duration_ms":4.0,"message":null,"detail":null,"stdout":"","metrics":[],"regression":{"lesson":"tally-count","total":3,"passed":3}}'
+      finish accepted "$total"
+    else
+      ev '{"event":"case_start","id":"regression:tally-count"}'
+      ev '{"event":"case_end","id":"regression:tally-count","status":"fail","duration_ms":4.0,"message":"counts repeats: count: got 1, expected 2","detail":"tally([1, 1])","stdout":"","metrics":[],"regression":{"lesson":"tally-count","total":3,"passed":1,"failed_case":{"id":"repeats","name":"counts repeats"}}}'
+      finish wrong_answer "$((total - 1))"
+    fi
     ;;
   linger)
     start

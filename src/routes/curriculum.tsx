@@ -18,6 +18,7 @@ import { Prose } from "@/components/prose/prose";
 import { TrackFigures } from "@/components/prose/track-figures";
 import { useCurriculum } from "@/hooks/use-curriculum";
 import { useGo } from "@/hooks/use-go";
+import { isDone } from "@/lib/api";
 import { useProblems, useTrackPrimer } from "@/lib/api/queries";
 import {
   areaOrder,
@@ -246,7 +247,7 @@ function PrimerView({
   const around = siblings(curriculum, module);
   const primer = useTrackPrimer(module.track.id, module.track.hasPrimer);
   const nextProblem =
-    moduleEntries(module).find((entry) => entry.problem.status !== "solved")?.problem ??
+    moduleEntries(module).find((entry) => !isDone(entry.problem.status))?.problem ??
     module.core[0]?.problem ??
     module.further[0]?.problem ??
     null;
@@ -312,7 +313,7 @@ function PrimerView({
           {nextProblem ? (
             <span className="flex min-w-0 flex-col items-end text-right">
               <span className="text-xs text-muted-foreground">
-                {nextProblem.status === "solved"
+                {isDone(nextProblem.status)
                   ? "First core problem"
                   : module.solved > 0
                     ? "Continue"

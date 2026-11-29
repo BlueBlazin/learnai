@@ -313,3 +313,66 @@ impl Drop for LocalProcess {
         }
     }
 }
+
+/// What a short-lived helper process left behind.
+pub(crate) struct Captured {
+    /// False when the process was still running at the time limit and was killed.
+    pub exited: bool,
+    /// Standard output, up to the byte limit.
+    pub stdout: Vec<u8>,
+    /// Standard error, up to the byte limit.
+    pub stderr: Vec<u8>,
+}
+
+/// Runs `spec` to completion with `input` on its standard input, capturing at most
+/// `max_bytes` of each output stream. The process group is killed at `timeout`, and
+/// swept in every case, so nothing the command started outlives the call.
+pub(crate) fn run_with_input(
+    spec: &CommandSpec,
+    input: Vec<u8>,
+    timeout: Duration,
+    max_bytes: usize,
+) -> io::Result<Captured> {
+    use std::io::Write;
+
+    let mut process = LocalProcess::spawn_io(spec, Stdio::piped(), Stdio::piped(), Stdio::piped())?;
+    let stdin = process.take_stdin().map(|mut stdin| {
+        thread::Builder::new()
+            .name("helper-stdin".to_owned())
+            .spawn(move || {
+                let _ = stdin.write_all(&input);
+                let _ = stdin.flush();
+            })
+    });
+    let reader = |pipe: Option<Box<dyn Read + Send>>, name: &str| {
+        pipe.map(|pipe| {
+            thread::Builder::new().name(name.to_owned()).spawn(move || {
+                let mut buffer = Vec::new();
+                let _ = pipe.take(max_bytes as u64).read_to_end(&mut buffer);
+                buffer
+            })
+        })
+    };
+    let stdout = reader(process.take_stdout(), "helper-stdout");
+    let stderr = reader(process.take_stderr(), "helper-stderr");
+
+    let exited = process.wait_exit(timeout);
+    // Kill the group (to enforce the limit, or to sweep stray children) and reap the
+    // leader, so every pipe reaches end of input.
+    process.finish(Duration::ZERO);
+
+    if let Some(Ok(handle)) = stdin {
+        let _ = handle.join();
+    }
+    let collect = |handle: Option<io::Result<thread::JoinHandle<Vec<u8>>>>| {
+        handle
+            .and_then(Result::ok)
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_default()
+    };
+    Ok(Captured {
+        exited,
+        stdout: collect(stdout),
+        stderr: collect(stderr),
+    })
+}

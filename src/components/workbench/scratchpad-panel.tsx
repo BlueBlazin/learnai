@@ -22,9 +22,12 @@ const STARTER: Record<Framework, string> = {
 export function ScratchpadPanel({
   framework,
   solutionCode,
+  problemId,
 }: {
   framework: Framework;
   solutionCode?: string;
+  /** The problem the snippet belongs to: its libraries can be imported in the snippet. */
+  problemId?: string;
 }) {
   const [code, setCode] = useState(() => STARTER[framework]);
   const [touched, setTouched] = useState(false);
@@ -48,7 +51,7 @@ export function ScratchpadPanel({
     setRunning(true);
     setRequestError(null);
     try {
-      const next = await backend.runScratch(framework, code, solutionCode);
+      const next = await backend.runScratch(framework, code, solutionCode, problemId);
       if (runSeq.current === seq) setResult(next);
     } catch (error) {
       if (runSeq.current === seq) {
@@ -58,7 +61,7 @@ export function ScratchpadPanel({
     } finally {
       if (runSeq.current === seq) setRunning(false);
     }
-  }, [code, framework, running, solutionCode]);
+  }, [code, framework, problemId, running, solutionCode]);
 
   const onReset = () => {
     setCode(STARTER[framework]);

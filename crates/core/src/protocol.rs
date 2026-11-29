@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::model::{
-    CaseInfo, CaseResult, CaseStatus, Metric, MissingAsset, Requires, Skip, Verdict,
+    CaseInfo, CaseResult, CaseStatus, Metric, MissingAsset, Regression, Requires, Skip, Verdict,
 };
 
 /// Marker that starts every protocol line.
@@ -33,6 +33,9 @@ pub enum HarnessEvent {
         /// Whether this machine has it.
         #[serde(default = "default_requires_met")]
         requires_met: bool,
+        /// The chain's id, for a chain lesson.
+        #[serde(default, deserialize_with = "crate::model::lenient")]
+        chain: Option<String>,
     },
     /// A case began.
     CaseStart {
@@ -63,6 +66,10 @@ pub enum HarnessEvent {
         /// Why the case was skipped.
         #[serde(default, deserialize_with = "crate::model::lenient")]
         skip: Option<Skip>,
+        /// For a regression row: what the earlier lesson's cases found. Boxed to keep
+        /// the event small; most cases have none.
+        #[serde(default, deserialize_with = "crate::model::lenient")]
+        regression: Option<Box<Regression>>,
     },
     /// The harness finished.
     End {
@@ -120,6 +127,7 @@ impl HarnessEvent {
                 stdout,
                 metrics,
                 skip,
+                regression,
             } => Some(CaseResult {
                 id,
                 status,
@@ -129,6 +137,7 @@ impl HarnessEvent {
                 stdout,
                 metrics,
                 skip,
+                regression: regression.map(|regression| *regression),
             }),
             _ => None,
         }
@@ -177,7 +186,9 @@ mod tests {
                 env,
                 requires,
                 requires_met,
+                chain,
             }) => {
+                assert_eq!(chain, None);
                 assert_eq!(cases, vec![CaseInfo::new("c1", "Basic", true)]);
                 // A harness that predates hardware requirements: CPU, and met.
                 assert_eq!((requires, requires_met), (Requires::Cpu, true));
@@ -226,6 +237,51 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn parses_regression_rows_of_a_chain_lesson() {
+        let start = r#"@@WS@@ {"event":"start","problem":"dyad-permute-squeeze","framework":"python","mode":"submit","chain":"dyad","cases":[{"id":"permute_shape","name":"permute","public":true},{"id":"regression:dyad-storage-and-strides","name":"earlier lesson: Storage, Shape, and Strides","public":false,"regression":"dyad-storage-and-strides"}],"env":{}}"#;
+        match parse_stdout_line(start) {
+            StdoutLine::Event(HarnessEvent::Start { cases, chain, .. }) => {
+                assert_eq!(chain.as_deref(), Some("dyad"));
+                assert_eq!(cases[0].regression, None);
+                assert_eq!(
+                    cases[1].regression.as_deref(),
+                    Some("dyad-storage-and-strides")
+                );
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+
+        let failed = r#"@@WS@@ {"event":"case_end","id":"regression:dyad-storage-and-strides","status":"fail","duration_ms":41.2,"message":"reads through strides: expected 4, got 2","detail":"...","stdout":"","metrics":[],"regression":{"lesson":"dyad-storage-and-strides","total":9,"passed":3,"failed_case":{"id":"strided_read","name":"reads through strides"}}}"#;
+        let StdoutLine::Event(event) = parse_stdout_line(failed) else {
+            panic!("not an event")
+        };
+        let regression = event
+            .into_case_result()
+            .and_then(|result| result.regression)
+            .expect("regression");
+        assert_eq!(regression.lesson, "dyad-storage-and-strides");
+        assert_eq!((regression.total, regression.passed), (9, 3));
+        assert_eq!(
+            regression.failed_case.map(|case| case.name).as_deref(),
+            Some("reads through strides")
+        );
+
+        // A row the supervisor had to end itself carries no `regression`; a passed row
+        // has no failed case. Neither stops the event from parsing.
+        let killed = r#"@@WS@@ {"event":"case_end","id":"regression:x","status":"timeout","duration_ms":10000.0,"message":"killed","detail":null,"stdout":"","metrics":[]}"#;
+        let StdoutLine::Event(event) = parse_stdout_line(killed) else {
+            panic!("not an event")
+        };
+        assert_eq!(event.into_case_result().expect("result").regression, None);
+        let passed = r#"@@WS@@ {"event":"case_end","id":"regression:x","status":"pass","duration_ms":3.0,"message":null,"detail":null,"stdout":"","metrics":[],"regression":{"lesson":"x","total":9,"passed":9}}"#;
+        let StdoutLine::Event(event) = parse_stdout_line(passed) else {
+            panic!("not an event")
+        };
+        let regression = event.into_case_result().expect("result").regression;
+        assert_eq!(regression.expect("regression").failed_case, None);
     }
 
     #[test]
