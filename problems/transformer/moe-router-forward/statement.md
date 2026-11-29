@@ -56,6 +56,28 @@ You may use dense evaluation, where every expert runs on every token and zero we
 | `k` | Python int, $1 \le k \le E$ | |
 | result | `(B, T, D)` | float32 |
 
+## Toolkit
+
+Applying `argsort` twice along the last axis turns a stable descending ordering into per-entry ranks `0 .. n - 1` (0 for the largest value, with ties broken by lowest index). Slicing a single expert weight with `t[..., e : e + 1]` preserves the trailing size-1 axis so it broadcasts across feature width `D`.
+
+> [!FRAMEWORK torch]
+> - `torch.argsort(-t, dim=-1, stable=True)` returns descending indices with lowest-index tie breaking; a second `torch.argsort(order, dim=-1)` yields each index's rank.
+> - `torch.where(cond, t, 0.0)` zeroes unselected entries; `t.sum(dim=-1, keepdim=True)` keeps the reduced axis for renormalization.
+> - `torch.zeros_like(t)` allocates a zero accumulator matching `t`'s shape and dtype.
+
+> [!FRAMEWORK jax]
+> - `jnp.argsort(-t, axis=-1)` is stable by default, returning descending indices with lowest-index tie breaking; a second `jnp.argsort(order, axis=-1)` yields each index's rank (`jax.lax.top_k(t, k)` also breaks ties toward lower indices).
+> - `jnp.where(cond, t, 0.0)` zeroes unselected entries; `t.sum(axis=-1, keepdims=True)` keeps the reduced axis for renormalization.
+> - `jnp.zeros_like(t)` allocates a zero accumulator matching `t`'s shape and dtype.
+
+> [!FRAMEWORK mlx]
+> - `mx.argsort(-t, axis=-1)` is stable and ascending-only, so negating `t` yields descending indices with lowest-index tie breaking; a second `mx.argsort(order, axis=-1)` gives each index's rank. Avoid `mx.argpartition` when tie order matters, and note `mx.topk` returns values only.
+> - `mx.where(cond, t, 0.0)` zeroes unselected entries; `t.sum(axis=-1, keepdims=True)` keeps the reduced axis for renormalization.
+> - `mx.zeros_like(t)` allocates a zero accumulator matching `t`'s shape and dtype.
+
+> [!CHECK What happens to the MoE layer's output if you forget to renormalize the kept top-`k` probabilities after zeroing unselected experts?]
+> The remaining weights sum to less than 1 by an amount that varies per token, shrinking each token's expert mixture unevenly compared to the trained router scale.
+
 ## Example
 
 Consider one sequence of two tokens with $D = 2$, three experts with hidden width $H = 2$, and $k = 2$:

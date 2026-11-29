@@ -54,6 +54,25 @@ These three rules hit both counter limits exactly. Do not shrink the batch as ro
 | `logits` (from `lm`) | `(B, T, vocab_size)` for a call with tokens `(B, T)` | float32 |
 | result | list of $B$ lists; row $b$ has $g_b$ ints | Python `int` |
 
+## Toolkit
+
+Index `t[:, -1, :]` extracts the last position's `(B, V)` score slice across all `B` batch rows at once. Taking argmax along the last axis and calling `.tolist()` yields a plain Python list of `B` integer token IDs for per-row bookkeeping (`all(flags)` checks when every row is finished).
+
+> [!FRAMEWORK torch]
+> - `torch.argmax(t, dim=-1)` reduces along the last axis (note the keyword is `dim`, not `axis`).
+> - `idx.tolist()` converts a 1-D integer tensor into a Python `list[int]`.
+
+> [!FRAMEWORK jax]
+> - `jnp.argmax(t, axis=-1)` reduces along the last axis.
+> - `idx.tolist()` converts a 1-D integer array into a Python `list[int]`.
+
+> [!FRAMEWORK mlx]
+> - `mx.argmax(t, axis=-1)` reduces along the last axis.
+> - `idx.tolist()` evaluates and converts a 1-D integer array into a Python `list[int]`.
+
+> [!CHECK Why must finished rows keep receiving `eos_id` as filler while their output logits are discarded, instead of dropping finished rows from the batch?]
+> `lm(tokens, cache)` stores one rectangular `(B, T)` cache and requires all `B` rows on every step. Feeding `eos_id` keeps the batch rectangular so active rows advance together without altering the cache shape, while a per-row `finished` flag ensures post-EOS continuations never enter a finished row's output.
+
 ## Example
 
 ```python

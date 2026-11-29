@@ -51,6 +51,31 @@ You may use your framework's `log_softmax`, `logsumexp`, and cross-entropy funct
 | `mask` | `(B, T)` | bool |
 | result (both functions) | `(B,)` | float32 |
 
+## Toolkit
+
+Each prediction step pairs an earlier slice with a shifted target slice, selects one entry per position along the vocabulary axis, and zeros out uncounted positions with `where` rather than multiplying by a boolean mask.
+
+> [!FRAMEWORK torch]
+> - `torch.log_softmax(t, dim=-1)` computes numerically stable log-probabilities along the last axis.
+> - `torch.gather(t, dim, idx)` selects one entry per position along `dim` using an integer index tensor `idx` of the same rank as `t` (insert a trailing size-1 axis with `None` if needed, then drop it with `.squeeze(-1)`).
+> - `torch.where(cond, a, b)` selects from `a` where `cond` is `True` and `b` otherwise (use `torch.zeros_like(a)` or `0.0` to safely mask out `-inf` entries before summing).
+> - `t.sum(dim=-1)` and `torch.exp(t)` reduce along an axis and exponentiate.
+
+> [!FRAMEWORK jax]
+> - `jax.nn.log_softmax(t, axis=-1)` computes numerically stable log-probabilities along the last axis.
+> - `jnp.take_along_axis(t, idx, axis=-1)` selects one entry per position along `axis` using an integer index array `idx` of the same rank as `t` (insert a trailing size-1 axis with `None` if needed, then drop it with `.squeeze(-1)`).
+> - `jnp.where(cond, a, b)` selects from `a` where `cond` is `True` and `b` otherwise, safely masking out `-inf` entries before summing.
+> - `jnp.sum(t, axis=-1)` and `jnp.exp(t)` reduce along an axis and exponentiate.
+
+> [!FRAMEWORK mlx]
+> - `t - mx.logsumexp(t, axis=-1, keepdims=True)` computes numerically stable log-probabilities along the last axis (`mlx.core` exposes `logsumexp` rather than `log_softmax`).
+> - `mx.take_along_axis(t, idx, axis=-1)` selects one entry per position along `axis` using an integer index array `idx` of the same rank as `t` (insert a trailing size-1 axis with `None` if needed, then drop it with `.squeeze(-1)`).
+> - `mx.where(cond, a, b)` selects from `a` where `cond` is `True` and `b` otherwise, safely masking out `-inf` entries before summing; `mx.logical_and` (or `&`) combines boolean masks.
+> - `mx.sum(t, axis=-1)` and `mx.exp(t)` reduce along an axis and exponentiate.
+
+> [!CHECK Why does `picked * counted` fail when an uncounted padding position has log-probability `-inf`, whereas `where(counted, picked, 0.0)` succeeds?]
+> In IEEE 754 floating-point arithmetic, `(-inf) * 0.0` evaluates to `NaN`, which poisons the row sum. `where` selects `0.0` directly without multiplying by `-inf`.
+
 ## Example
 
 Consider two rows with `T = 3` and `V = 3`. Both rows share the same next-token probability distribution `probs`, and `logits` is its elementwise logarithm so `log_softmax` returns `logits` unchanged.

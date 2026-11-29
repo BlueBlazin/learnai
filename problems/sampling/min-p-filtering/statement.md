@@ -55,6 +55,28 @@ You may use your framework's built-in `softmax`.
 | `logits` | `(B, V)` | float32 |
 | result | `(B, V)` | float32 |
 
+## Toolkit
+
+Min-p filtering needs no sorting. Computing a per-row maximum with its reduced axis preserved as size `1` lets the per-row threshold broadcast cleanly across all columns of shape `(B, V)`. Selecting with `where` keeps original logits untouched while masking dropped entries to `-inf`.
+
+> [!FRAMEWORK torch]
+> - `torch.softmax(x, dim=-1)` converts logits to probabilities with `-inf` mapped to `0.0`.
+> - `torch.amax(p, dim=-1, keepdim=True)` returns per-row maxima of shape `(B, 1)` without argmax indices (unlike `torch.max`).
+> - `torch.where(cond, a, b)` selects kept logits and replaces masked entries with `float("-inf")`.
+
+> [!FRAMEWORK jax]
+> - `jax.nn.softmax(x, axis=-1)` converts logits to probabilities with `-inf` mapped to `0.0`.
+> - `jnp.max(p, axis=-1, keepdims=True)` returns per-row maxima of shape `(B, 1)` for broadcasting.
+> - `jnp.where(cond, a, b)` selects kept logits and replaces masked entries with `-jnp.inf`.
+
+> [!FRAMEWORK mlx]
+> - `mx.softmax(x, axis=-1)` converts logits to probabilities with `-inf` mapped to `0.0`.
+> - `mx.max(p, axis=-1, keepdims=True)` returns per-row maxima of shape `(B, 1)` for broadcasting.
+> - `mx.where(cond, a, b)` selects kept logits and replaces masked entries with `-mx.inf`.
+
+> [!CHECK Why must the min-p threshold scale by each row's own maximum probability rather than using a fixed absolute cutoff or the global batch maximum?]
+> On a flat row where every token has probability below `min_p`, an absolute cutoff (or a cutoff scaled by a sharper row elsewhere in the batch) masks out every token in that row. Scaling by the row's own maximum guarantees the top token satisfies $\pi_{\max} \ge \text{min\_p} \cdot \pi_{\max}$ and always survives.
+
 ## Example
 
 ```python

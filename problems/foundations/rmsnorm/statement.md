@@ -41,6 +41,28 @@ Write the arithmetic yourself. Do not call a built-in normalization layer or fun
 | `weight` | `(d,)` | float32 |
 | result | `(..., d)` (same as `x`) | float32 |
 
+## Toolkit
+
+To keep squares inside float32 range without leaving float32, factor a per-vector scale $s \ge 1$ (such as $\max(1, \max_j |x_j|)$) out of both the numerator and the square root. Because every entry of $u = x / s$ has $|u_j| \le 1$, squaring cannot overflow, and dividing $\varepsilon$ by $s^2$ preserves the exact formula.
+
+> [!FRAMEWORK torch]
+> - `x.abs().amax(dim=-1, keepdim=True)` returns the per-vector maximum magnitude while keeping the reduced axis for broadcasting. (Unlike `torch.max`, `amax` returns values only, not a `(values, indices)` tuple.)
+> - `torch.clamp(t, min=1.0)` floors the scale at `1.0` so small or all-zero vectors stay untouched.
+> - `u.square().mean(dim=-1, keepdim=True)` and `torch.sqrt(...)` compute the rescaled root mean square.
+
+> [!FRAMEWORK jax]
+> - `jnp.max(jnp.abs(x), axis=-1, keepdims=True)` returns the per-vector maximum magnitude while keeping the reduced axis for broadcasting.
+> - `jnp.maximum(t, 1.0)` floors the scale at `1.0` so small or all-zero vectors stay untouched.
+> - `jnp.mean(jnp.square(u), axis=-1, keepdims=True)` and `jnp.sqrt(...)` compute the rescaled root mean square.
+
+> [!FRAMEWORK mlx]
+> - `mx.max(mx.abs(x), axis=-1, keepdims=True)` returns the per-vector maximum magnitude while keeping the reduced axis for broadcasting.
+> - `mx.maximum(t, 1.0)` floors the scale at `1.0` so small or all-zero vectors stay untouched.
+> - `mx.mean(mx.square(u), axis=-1, keepdims=True)` and `mx.sqrt(...)` compute the rescaled root mean square.
+
+> [!CHECK Why floor the per-vector scale $s$ at `1.0` instead of dividing directly by $\max_j |x_j|$?]
+> When $x$ is all zeros, $\max_j |x_j| = 0$ would divide `0 / 0` (`NaN`), and for very tiny vectors dividing by a tiny scale can distort $\varepsilon / s^2$. Flooring $s$ at `1.0` leaves small vectors untouched while capping all large entries at `1.0`.
+
 ## Example
 
 ```python

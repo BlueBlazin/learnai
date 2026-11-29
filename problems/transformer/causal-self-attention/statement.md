@@ -70,6 +70,31 @@ a built-in attention function or layer (`scaled_dot_product_attention`,
 | `w_o` | `(d_out, d_v)` | float32 |
 | result | `(B, T, d_out)` | float32 |
 
+## Toolkit
+
+For 2D `(out, in)` weights `w`, `u @ w.T` broadcasts over leading batch and sequence axes. For 3D+ tensors `t`, swap only the last two axes rather than calling `.T` (which reverses every axis).
+
+> [!FRAMEWORK torch]
+> - `t.transpose(-2, -1)` swaps the last two axes of a batched tensor.
+> - `torch.triu(torch.ones(n, n, dtype=torch.bool), diagonal=1)` builds a strict upper-triangular boolean mask (`True` above the main diagonal).
+> - `t.masked_fill(mask, float("-inf"))` replaces entries where `mask` is `True` with `-inf`.
+> - `torch.softmax(t, dim=-1)` normalizes along the last axis.
+
+> [!FRAMEWORK jax]
+> - `jnp.swapaxes(t, -2, -1)` swaps the last two axes of a batched array.
+> - `jnp.triu(jnp.ones((n, n), dtype=bool), k=1)` builds a strict upper-triangular boolean mask (`True` above the main diagonal).
+> - `jnp.where(mask, -jnp.inf, t)` replaces entries where `mask` is `True` with `-inf`.
+> - `jax.nn.softmax(t, axis=-1)` normalizes along the last axis.
+
+> [!FRAMEWORK mlx]
+> - `mx.swapaxes(t, -2, -1)` swaps the last two axes of a batched array.
+> - `mx.triu(mx.ones((n, n)), k=1) > 0` builds a strict upper-triangular boolean mask (`mx.triu` returns numeric values, so compare `> 0` for booleans).
+> - `mx.where(mask, float("-inf"), t)` replaces entries where `mask` is `True` with `-inf`.
+> - `mx.softmax(t, axis=-1)` normalizes along the last axis.
+
+> [!CHECK Why must the causal mask set future entries to `-inf` before softmax instead of zeroing them out after softmax?]
+> Zeroing probabilities after softmax leaves the visible weights divided by a denominator that still includes future scores, so earlier tokens depend on future tokens and the remaining weights no longer sum to 1.
+
 ## Example
 
 Consider one sequence of three tokens where every projection is the $2 \times 2$

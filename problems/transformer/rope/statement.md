@@ -61,6 +61,32 @@ queries and keys. Do not call a built-in RoPE layer (`mlx.nn.RoPE` and the like)
 | `positions` | `(T,)` | integer |
 | result | `(B, H, T, D)` | float32 |
 
+## Toolkit
+
+Strided slices `t[..., 0::2]` and `t[..., 1::2]` extract even and odd features along the last axis. Pairing them back with `stack(..., -1)` followed by `reshape` interleaves the two halves into adjacent slots.
+
+> [!FRAMEWORK torch]
+> - `torch.arange(0, d, 2, dtype=torch.float32)` generates even float32 indices `0, 2, ..., d - 2`.
+> - `idx.to(torch.float32)[:, None] * v` casts integer indices to float32 and forms an outer product with 1D tensor `v`.
+> - `torch.cos(t)` and `torch.sin(t)` compute elementwise cosine and sine.
+> - `torch.stack((u, v), dim=-1)` stacks two tensors of matching shape along a new trailing axis of size 2; `t.reshape(shape)` flattens adjacent axes back together.
+
+> [!FRAMEWORK jax]
+> - `jnp.arange(0, d, 2, dtype=jnp.float32)` generates even float32 indices `0, 2, ..., d - 2`.
+> - `idx.astype(jnp.float32)[:, None] * v` casts integer indices to float32 and forms an outer product with 1D array `v`.
+> - `jnp.cos(t)` and `jnp.sin(t)` compute elementwise cosine and sine.
+> - `jnp.stack((u, v), axis=-1)` stacks two arrays of matching shape along a new trailing axis of size 2; `t.reshape(shape)` flattens adjacent axes back together.
+
+> [!FRAMEWORK mlx]
+> - `mx.arange(0, d, 2, dtype=mx.float32)` generates even float32 indices `0, 2, ..., d - 2`.
+> - `mx.power(base, t)` raises a scalar base to an array of exponents cleanly in float32.
+> - `idx.astype(mx.float32)[:, None] * v` casts integer indices to float32 and forms an outer product with 1D array `v`.
+> - `mx.cos(t)` and `mx.sin(t)` compute elementwise cosine and sine.
+> - `mx.stack((u, v), axis=-1)` stacks two arrays of matching shape along a new trailing axis of size 2; `t.reshape(shape)` flattens adjacent axes back together.
+
+> [!CHECK Why do `stack((u, v), axis=-1)` followed by `reshape` and `concatenate((u, v), axis=-1)` give different results for RoPE?]
+> Stacking along a new last axis and reshaping interleaves elements as `[u_0, v_0, u_1, v_1, ...]`, restoring adjacent pairs, while concatenating places all `u` entries in the first half and all `v` entries in the second half.
+
 ## Example
 
 Take one batch item, one head, two tokens, `D = 4`, and `base = 100`. The frequencies

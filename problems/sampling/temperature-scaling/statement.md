@@ -44,6 +44,28 @@ Input and output value guarantees:
 | `temperature` | `(B,)` | float32 |
 | result | `(B, V)` | float32 |
 
+## Toolkit
+
+Two tensor mechanics matter when mixing scaled and greedy rows in one batch. First, `where(cond, a, b)` evaluates both `a` and `b` eagerly before selecting, so dividing by `0` in a discarded branch still produces `inf` or `NaN` in intermediate values; guarding zero divisors with `where` before dividing keeps every branch finite. Second, `argmax` along the last axis returns the lowest index on ties, and comparing an index grid `arange(n)` against that `(B, 1)` index produces a boolean one-hot mask.
+
+> [!FRAMEWORK torch]
+> - `t[:, None]` reshapes a 1D tensor of shape `(B,)` to `(B, 1)` for row-wise broadcasting against `(B, V)`.
+> - `torch.argmax(x, dim=-1, keepdim=True)` returns the lowest-index maximum per row with shape `(B, 1)`.
+> - `torch.arange(n)` builds indices `0 .. n - 1`, and `torch.where(cond, a, b)` selects elementwise using `float("-inf")` for masked values.
+
+> [!FRAMEWORK jax]
+> - `t[:, None]` reshapes a 1D array of shape `(B,)` to `(B, 1)` for row-wise broadcasting against `(B, V)`.
+> - `jnp.argmax(x, axis=-1, keepdims=True)` returns the lowest-index maximum per row with shape `(B, 1)`.
+> - `jnp.arange(n)` builds indices `0 .. n - 1`, and `jnp.where(cond, a, b)` selects elementwise using `-jnp.inf` for masked values.
+
+> [!FRAMEWORK mlx]
+> - `t[:, None]` reshapes a 1D array of shape `(B,)` to `(B, 1)` for row-wise broadcasting against `(B, V)`.
+> - `mx.argmax(x, axis=-1, keepdims=True)` returns the lowest-index maximum per row with shape `(B, 1)`.
+> - `mx.arange(n)` builds indices `0 .. n - 1`, and `mx.where(cond, a, b)` selects elementwise using `-mx.inf` for masked values.
+
+> [!CHECK Why does `temperature = 0` build a greedy one-hot logit row (`0` at argmax, `-inf` elsewhere) instead of dividing by `0` or a tiny constant like `1e-9`?]
+> Dividing by `0` creates `inf` or `NaN`, whose softmax is `NaN`. Dividing by a tiny constant like `1e-9` overflows float32 to `inf` on ordinary logits, and even without overflow it splits probability across tied maxima instead of selecting the lowest-index argmax.
+
 ## Example
 
 ```python

@@ -56,6 +56,28 @@ You may use [`ops.attention`](../../../python/src/learnai/kit/ops/__init__.py) f
 | `q` | `(B, H, T, D)` | float32 |
 | result of `cache_attend` | `(B, H, T, D)` | float32 |
 
+## Toolkit
+
+Preallocated caches separate the physical buffer size `C` from the active prefix `[:n]`. Slice the active prefix before passing buffers to `ops.attention(q, k, v, mask)` so unused slots never enter dot products or softmax.
+
+> [!FRAMEWORK torch]
+> - `torch.zeros(shape)` allocates a `float32` tensor filled with zeros.
+> - `buf[:, :, start:end] = src` writes a contiguous slice in place while keeping `buf.shape` fixed.
+> - `buf[:, :, :n]` returns a zero-copy view of the first `n` slots along axis 2, and `torch.arange(n)` builds index grids for boolean masks.
+
+> [!FRAMEWORK jax]
+> - `jnp.zeros(shape)` allocates a `float32` array filled with zeros.
+> - JAX arrays are immutable: `buf.at[:, :, start:end].set(src)` returns a new array of the same shape with those slots updated (under `jit`, `jax.lax.dynamic_update_slice` handles traced offsets).
+> - `buf[:, :, :n]` slices the active prefix along axis 2, and `jnp.arange(n)` builds index grids for boolean masks.
+
+> [!FRAMEWORK mlx]
+> - `mx.zeros(shape)` allocates a `float32` array filled with zeros.
+> - `buf[:, :, start:end] = src` updates slots `start .. end - 1` while keeping `buf.shape` fixed.
+> - `buf[:, :, :n]` slices the active prefix along axis 2, and `mx.arange(n)` builds index grids for boolean masks.
+
+> [!CHECK Why does preallocating a fixed `(B, H, C, D)` buffer avoid $O(T^2)$ memory traffic over a generation, and why is slicing `buf[:, :, :n]` safer than multiplying unused slots by `0`?]
+> Concatenating on every step copies all previously cached tokens each time, moving $1 + 2 + \dots + T = O(T^2)$ elements, whereas writing into a fixed slice touches only the newly arrived tokens. Slicing `buf[:, :, :n]` removes unused slots before any arithmetic, whereas multiplying unused slots containing `NaN` or `inf` by `0.0` produces `NaN`.
+
 ## Example
 
 Consider one batch row (`B = 1`), one head (`H = 1`), head dimension `D = 2`, capacity `C = 4`, and the three tokens from the `kv-cache-append` example:

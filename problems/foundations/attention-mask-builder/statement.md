@@ -46,6 +46,25 @@ Every entry of the returned tensor must be exactly `0.0` or `-inf`. A large fini
 | `lengths` | `(B,)` | integer |
 | result | `(B, 1, T, T)` | float32 |
 
+## Toolkit
+
+Build the boolean `allowed` table of shape `(B, T, T)` by combining the `(T, T)` causal grid, the `(B, T)` real-key mask, and the `(T, T)` diagonal, then insert the size-1 head axis with `[:, None, :, :]`. Remember that Python's `&` and `|` bind more tightly than comparison operators, so wrap every comparison in parentheses.
+
+> [!FRAMEWORK torch]
+> - `torch.arange(T, device=lengths.device)` builds position indices on the same device as `lengths`.
+> - `torch.where(allowed, 0.0, float("-inf"))` or `torch.zeros(...).masked_fill(~allowed, float("-inf"))` converts the boolean mask into `float32` zeros and `-inf`.
+
+> [!FRAMEWORK jax]
+> - `jnp.arange(T)` builds position indices `0 .. T - 1`.
+> - `jnp.where(allowed, 0.0, -jnp.inf).astype(jnp.float32)` converts the boolean mask into `float32` zeros and `-inf`.
+
+> [!FRAMEWORK mlx]
+> - `mx.arange(T)` builds position indices `0 .. T - 1`.
+> - `mx.where(allowed, 0.0, float("-inf")).astype(mx.float32)` converts the boolean mask into `float32` zeros and `-inf`.
+
+> [!CHECK In the boolean combination `(causal[None, :, :] & real[:, None, :])`, why does `real` place `None` at axis 1 rather than axis 2?]
+> In `(B, i, j)`, axis 1 is the query `i` and axis 2 is the key `j`. Putting `real` on axis 2 (`real[:, None, :]`) masks padding *keys* so real queries cannot attend to them, while padding queries still obey rule 2 via the diagonal.
+
 ## Example
 
 Consider two rows padded to `T = 4`, where row 0 is full and row 1 has two real tokens. Writing `-` for `-inf`, with queries as rows and keys as columns:

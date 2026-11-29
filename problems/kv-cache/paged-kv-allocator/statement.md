@@ -36,6 +36,15 @@ A **live sequence** has a token count $t \ge 1$ and a block table `table` contai
 
 ![The pool after the first four calls of the example. The blocks of sequence `a` are not adjacent, and only its last block has empty slots.](assets/block-table.svg)
 
+## Toolkit
+
+- `heapq` min-heap: `h = list(range(n))` is already a valid min-heap in Python. `heapq.heappop(h)` removes and returns the smallest free ID in $O(\log n)$ time, and `heapq.heappush(h, item)` returns a freed ID to the pool.
+- Integer ceiling division: `-(-a // b)` (or `(a + b - 1) // b`) computes $\lceil a / b \rceil$ exactly without floating-point rounding.
+- Dictionary and copy helpers: `d.get(k, default)` reads optional entries without inserting them, `d.pop(k)` removes and returns an entry while raising `KeyError` if `k` is missing, and `list(seq)` creates a fresh shallow copy so callers cannot mutate internal lists.
+
+> [!CHECK Why does mapping logical positions through a `block_table` eliminate external fragmentation, and why must `append` check block availability before popping any blocks?]
+> Because logical blocks map to arbitrary physical blocks anywhere in the pool, a sequence never requires contiguous free memory and can reuse single freed blocks from any finished sequence. Verifying availability before mutating the heap or sequence tables keeps `append` atomic, so a failed call never leaks blocks or corrupts token counts.
+
 ## Example
 
 ```python

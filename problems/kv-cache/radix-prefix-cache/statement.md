@@ -39,6 +39,16 @@ After the walk, a node ends at exact length $L$ (the root if $L = 0$). Finally, 
 > [!NOTE]
 > No two leaves ever share the same last access time. Each access stamps nodes along a single path from the root, and any path contains at most one leaf. The eviction order is therefore always uniquely determined.
 
+## Toolkit
+
+- Edge lookup by first token: storing a node's children in `dict[int, Node]` keyed by `edge[0]` finds the unique matching child edge in $O(1)$ time at each walk step.
+- Handle-preserving splits: slicing a list (`edge[:c]` and `edge[c:]`) splits an edge's tokens. Keeping the existing `Node` instance as the lower half and inserting a new upper `Node` between the old parent and the existing node keeps every previously returned handle valid.
+- Priority queue with `heapq`: `heapq.heapify(h)`, `heapq.heappop(h)`, and `heapq.heappush(h, item)` maintain a min-heap over evictable leaves. Storing tuples `(priority, id(obj), obj)` orders by `priority` while using `id(obj)` as a tiebreaker so Python never attempts to compare `Node` objects directly.
+- Stack traversal and sorting: iterative DFS with a list stack (`stack.append(...)`, `stack.pop()`) avoids recursion-depth issues, `prefix + tuple(edge)` builds immutable path keys, and `sorted(items)` orders `(prefix, edge_length, locks)` tuples lexicographically.
+
+> [!CHECK Why must `lock(node)` increment lock counts along the entire path up to the root before LRU eviction runs, and why must edge splits keep the original `Node` object as the lower half?]
+> An active request relies on every ancestor prefix from the root down to its matched node, so locking the whole path stops the evictor from deleting a shared ancestor once sibling leaves disappear. Keeping the original `Node` object as the lower half guarantees that any handle handed out before the split still refers to the same full prefix.
+
 ## Example
 
 ```python

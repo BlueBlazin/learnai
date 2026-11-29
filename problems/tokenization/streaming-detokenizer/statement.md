@@ -86,6 +86,18 @@ A UTF-8 character is at most four bytes long, so no token ever needs to be looke
 more than four steps, and looking each token up once is sufficient. Re-decoding the
 entire prefix at each step costs $O(K^2)$ bytes and exceeds this limit.
 
+## Toolkit
+
+Using an immutable `bytes` object as the stream `state` satisfies both the $O(1)$ per-token cost limit and state immutability automatically.
+
+- `buf = (state or b"") + chunk` initializes `None` safely to empty bytes and produces a fresh immutable `bytes` buffer without mutating earlier states.
+- `vocab.bytes(token_id)` fetches one token's raw bytes once per step (each call adds to `vocab.counters.bytes_decoded`; special tokens return `b""`).
+- `buf[:k].decode("utf-8", errors="replace")` decodes the finalized prefix (and `buf.decode("utf-8", errors="replace")` handles `detok_flush`), while `buf[k:]` becomes the new pending state of at most 3 bytes.
+- `(b & 0xC0) == 0x80` and small bound dicts such as `{0xE0: 0xA0, 0xF0: 0x90}.get(lead, 0x80)` classify continuation bytes and restricted UTF-8 second-byte bounds in $O(1)$ time over the last 3 bytes.
+
+> [!CHECK Why does holding output back whenever `buf.decode("utf-8", errors="replace").endswith("\ufffd")` fail on streams containing invalid bytes?]
+> A genuinely invalid byte such as `0xFF` or a stray continuation byte `0x80` decodes to U+FFFD immediately and can never be completed by later tokens. Holding it back stalls output instead of flushing U+FFFD on the step it arrives.
+
 ## Example
 
 With `vocab = ToyVocab(size=64, seed=0)`, consider the tokens whose bytes are `{"`, `é`

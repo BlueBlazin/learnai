@@ -62,6 +62,31 @@ in Python over rows or tokens.
 | `logits` | `(B, V)` | float32 |
 | result | `(B, V)` | float32 |
 
+## Toolkit
+
+Nucleus filtering follows the sort, decide, unsort pattern along the last axis. Standard `cumsum` is inclusive (element `r` includes itself), so subtracting the sorted vector from its `cumsum` (or using an exclusive prefix sum) gives the mass strictly before each rank. Unsorting scatters the rank-ordered values back into their original column positions using the sort index `idx`.
+
+> [!FRAMEWORK torch]
+> - `torch.softmax(x, dim=-1)` normalizes logits into probabilities, mapping `-inf` to `0.0`.
+> - `torch.sort(p, dim=-1, descending=True, stable=True)` returns `(vals, idx)` sorted descending with lowest-index tie-breaking.
+> - `torch.cumsum(vals, dim=-1)` computes inclusive prefix sums; `torch.where(cond, a, b)` and `.sum(dim=-1, keepdim=True)` zero and renormalize along the last axis.
+> - `torch.zeros_like(p).scatter(-1, idx, src)` writes `src[b, r]` to column `idx[b, r]` out of place.
+
+> [!FRAMEWORK jax]
+> - `jax.nn.softmax(x, axis=-1)` normalizes logits into probabilities, mapping `-inf` to `0.0`.
+> - `jnp.argsort(-p, axis=-1)` produces stable descending indices `idx`, and `jnp.take_along_axis(p, idx, axis=-1)` gathers the sorted values `vals`.
+> - `jnp.cumsum(vals, axis=-1)` computes inclusive prefix sums; `jnp.where(cond, a, b)` and `jnp.sum(v, axis=-1, keepdims=True)` zero and renormalize along the last axis.
+> - `jnp.zeros_like(p).at[rows, idx].set(src)` with `rows = jnp.arange(n)[:, None]` scatters `src` back to original columns out of place.
+
+> [!FRAMEWORK mlx]
+> - `mx.softmax(x, axis=-1)` normalizes logits into probabilities, mapping `-inf` to `0.0`.
+> - `mx.argsort(-p, axis=-1)` produces stable descending indices `idx`, and `mx.take_along_axis(p, idx, axis=-1)` gathers the sorted values `vals`.
+> - `mx.cumsum(vals, axis=-1)` computes inclusive prefix sums (MLX also accepts `inclusive=False` for exclusive prefix sums); `mx.where(cond, a, b)` and `mx.sum(v, axis=-1, keepdims=True)` zero and renormalize.
+> - `mx.put_along_axis(mx.zeros_like(p), idx, src, axis=-1)` writes `src[b, r]` to column `idx[b, r]` out of place.
+
+> [!CHECK What goes wrong if you keep tokens where the inclusive cumulative sum satisfies `cumsum(vals) <= p` instead of checking the mass strictly before each rank?]
+> An inclusive `<= p` check drops the boundary token whose probability pushes the total across `p`, leaving less mass than requested. Worse, if the top token alone has probability above `p`, every token in the row is zeroed out and renormalization divides `0 / 0` to produce `NaN`.
+
 ## Example
 
 ```python

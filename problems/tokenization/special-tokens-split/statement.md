@@ -37,6 +37,19 @@ Details:
 - Raise `ValueError` for the first disallowed special reached by steps 1 to 4. A special string that the scan never matches because an earlier match already consumed part of it does not raise.
 - Matching is exact and case-sensitive. Strings like `<|im_start`, `<|IM_START|>`, and `<| im_start |>` are ordinary text.
 
+## Toolkit
+
+Leftmost-then-longest scanning over a small dictionary of special strings needs no regex escaping if you check keys in descending length order at each index.
+
+- `sorted(keys, key=len, reverse=True)` orders candidate strings from longest to shortest so the first match at any index is guaranteed to be the longest match there.
+- `s.startswith(prefix, pos)` checks whether `prefix` occurs in `s` starting at index `pos` without allocating a sliced copy `s[pos:]`.
+- `next((item for item in seq if cond), None)` returns the first matching item from a generator, or `None` if no item matches.
+- `out.extend(sublist)` appends a list of token ids from an ordinary slice `s[start:end]`, whereas `out.append(elem)` appends a single special token id.
+- `raise ValueError(...)` immediately rejects a disallowed special token when reached.
+
+> [!CHECK Suppose `specials = {"<|sep|>": 300, "<|sep|>\n": 301}` and `allowed = {"<|sep|>"}`. What should `encode_with_specials("a<|sep|>\nb", ...)` do?]
+> It must raise `ValueError`. Every key in `specials` participates in finding the longest match at index 1, which chooses `"<|sep|>\n"`; because that matched special is not in `allowed`, the call rejects it instead of falling back to the shorter key.
+
 ## Example
 
 Use UTF-8 bytes as the ordinary encoder (`encode_ordinary = lambda s: list(s.encode())`) and two specials (`specials = {"<|im_start|>": 256, "<|im_end|>": 257}`):

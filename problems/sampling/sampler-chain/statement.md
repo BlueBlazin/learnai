@@ -110,6 +110,31 @@ categorical or multinomial sampler.
 | result of `chain_logits` | `(B, V)` | float32 |
 | result of `sample_chain` | `(B,)` | integer |
 
+## Toolkit
+
+To count occurrences per row without a Python loop, broadcast a `(B, T)` index tensor `idx` against `grid = arange(V)` via `idx[:, :, None] == grid` to form a `(B, T, V)` boolean table, then sum along axis `1` to get `(B, V)` counts. When composing the `learnai.kit.ops` filters, skip `ops.top_p_filter` explicitly when `p == 1.0` so float32 cumulative sum rounding cannot trim a tiny-probability tail token.
+
+> [!FRAMEWORK torch]
+> - `torch.arange(n)` builds `0 .. n - 1` for broadcast counting `(idx[:, :, None] == grid).sum(dim=1)`.
+> - `torch.where(cond, a, b)` applies conditional per-entry updates without mutating inputs.
+> - `ops.top_k_filter`, `ops.top_p_filter`, `ops.min_p_filter`, and `ops.softmax` operate along the last axis on torch tensors.
+> - `torch.cumsum(p, dim=-1)` with `u[:, None]`, `c[:, -1:]`, and `.sum(dim=-1)` performs batched inverse-CDF sampling.
+
+> [!FRAMEWORK jax]
+> - `jnp.arange(n)` builds `0 .. n - 1` for broadcast counting `(idx[:, :, None] == grid).sum(axis=1)`.
+> - `jnp.where(cond, a, b)` applies conditional per-entry updates out of place.
+> - `ops.top_k_filter`, `ops.top_p_filter`, `ops.min_p_filter`, and `ops.softmax` operate along the last axis on JAX arrays.
+> - `jnp.cumsum(p, axis=-1)` with `u[:, None]`, `c[:, -1:]`, and `.sum(axis=-1)` performs batched inverse-CDF sampling.
+
+> [!FRAMEWORK mlx]
+> - `mx.arange(n)` builds `0 .. n - 1` for broadcast counting `(idx[:, :, None] == grid).sum(axis=1)`.
+> - `mx.where(cond, a, b)` applies conditional per-entry updates out of place.
+> - `ops.top_k_filter`, `ops.top_p_filter`, `ops.min_p_filter`, and `ops.softmax` operate along the last axis on MLX arrays.
+> - `mx.cumsum(p, axis=-1)` with `u[:, None]`, `c[:, -1:]`, and `.sum(axis=-1)` performs batched inverse-CDF sampling.
+
+> [!CHECK Why does applying temperature before `top-p` and `min-p` change the output distribution compared to applying temperature after them?]
+> Dividing logits by temperature $T$ alters the softmax probabilities before truncation. When $T > 1$, the flattened distribution spreads mass into low-probability tail tokens, letting `top-p` and `min-p` keep tokens that would have been pruned on the unscaled distribution.
+
 ## Example
 
 ```python

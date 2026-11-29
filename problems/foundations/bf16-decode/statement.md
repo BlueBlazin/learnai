@@ -51,6 +51,31 @@ Operate on the bit patterns using integer operations (shifts, masks, additions, 
 | `x` | any shape with one to three dimensions | float32 |
 | result of `f32_to_bf16` | same as `x` | uint16 |
 
+## Toolkit
+
+Bit-level float conversion separates **bit reinterpretation** (reading the same 32 bits under another dtype) from **numeric casting** (converting the numeric value to a wider or narrower integer lane before shifting or adding).
+
+> [!FRAMEWORK torch]
+> - `t.view(dtype)` reinterprets the raw bytes of `t` as another dtype of the same byte width (such as `torch.int32` and `torch.float32`) without changing any bits.
+> - `t.to(dtype)` converts numeric values to a new dtype. Widen `uint16` to `torch.int32` before left-shifting (PyTorch does not support bit shifts on `uint16`), and widen `int32` to `torch.int64` masked with `& 0xFFFFFFFF` to get unsigned 32-bit values before arithmetic.
+> - Bitwise operators `<<`, `>>`, `&`, and `|` work elementwise on signed integer tensors (`torch.int32`, `torch.int64`).
+> - `torch.where(cond, a, b)` selects elementwise between `a` and `b`.
+
+> [!FRAMEWORK jax]
+> - `t.view(dtype)` reinterprets the raw bytes of `t` as another dtype of the same byte width (such as `jnp.uint32` and `jnp.float32`) without changing any bits.
+> - `t.astype(dtype)` converts numeric values to a new dtype. Widen `uint16` to `jnp.uint32` before shifting left by 16 so bits are not shifted out of a 16-bit lane, and cast back to `jnp.uint16` at the end.
+> - Bitwise operators `<<`, `>>`, `&`, and `|` work directly on unsigned integer arrays such as `jnp.uint32`.
+> - `jnp.where(cond, a, b)` selects elementwise between `a` and `b`.
+
+> [!FRAMEWORK mlx]
+> - `t.view(dtype)` reinterprets the raw bytes of `t` as another dtype of the same byte width (such as `mx.uint32` and `mx.float32`) without changing any bits.
+> - `t.astype(dtype)` converts numeric values to a new dtype. Widen `uint16` to `mx.uint32` before shifting left by 16 so bits are not shifted out of a 16-bit lane, and cast back to `mx.uint16` at the end.
+> - Bitwise operators `<<`, `>>`, `&`, and `|` work directly on unsigned integer arrays such as `mx.uint32`.
+> - `mx.where(cond, a, b)` selects elementwise between `a` and `b`.
+
+> [!CHECK Why must NaN values be overridden rather than passed through round-to-nearest-even integer addition?]
+> A float32 NaN whose lower bits are all ones (`0x7FFFFFFF` or `0xFFFFFFFF`) carries out of its exponent field when rounded upward, turning a NaN into `0.0` or `-0.0` instead of a quiet NaN.
+
 ## Example
 
 ```python

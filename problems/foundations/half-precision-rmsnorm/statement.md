@@ -57,6 +57,28 @@ Write the arithmetic yourself. Do not call a built-in normalization layer or fun
 | `weight` | `(d,)` | float16 |
 | result | same as `x` | float16 |
 
+## Toolkit
+
+Staying strictly in `float16` requires two habits: keep every scalar constant as a plain Python `float` (such as `math.sqrt(v)`), and rescale each vector by a per-row factor that prevents both squaring overflow on large entries and subnormal precision loss on tiny entries.
+
+> [!FRAMEWORK torch]
+> - `t.abs()` and `t.amax(dim=-1, keepdim=True)` find the per-vector maximum magnitude while keeping the reduced axis for broadcasting.
+> - `torch.clamp(t, min=s)` floors a `float16` tensor at a Python float `s` without promoting its dtype. (Avoid `torch.tensor(s)`, which defaults to `float32` and widens downstream tensors.)
+> - `t.square()`, `t.mean(dim=-1, keepdim=True)`, and `torch.sqrt(t)` compute the normalized denominator in `float16`.
+
+> [!FRAMEWORK jax]
+> - `jnp.abs(t)` and `jnp.max(t, axis=-1, keepdims=True)` find the per-vector maximum magnitude while keeping the reduced axis for broadcasting.
+> - `jnp.maximum(t, s)` floors a `float16` array at a Python float `s` without promoting its dtype. (Avoid `jnp.array(s)` without `dtype=jnp.float16`, which defaults to `float32` and widens downstream arrays.)
+> - `jnp.square(t)`, `jnp.mean(t, axis=-1, keepdims=True)`, and `jnp.sqrt(t)` compute the normalized denominator in `float16`.
+
+> [!FRAMEWORK mlx]
+> - `mx.abs(t)` and `mx.max(t, axis=-1, keepdims=True)` find the per-vector maximum magnitude while keeping the reduced axis for broadcasting.
+> - `mx.maximum(t, s)` floors a `float16` array at a Python float `s` without promoting its dtype. (Avoid `mx.array(s)` without `dtype=mx.float16`, which defaults to `float32` and widens downstream arrays.)
+> - `mx.square(t)`, `mx.mean(t, axis=-1, keepdims=True)`, and `mx.sqrt(t)` compute the normalized denominator in `float16`.
+
+> [!CHECK Why does flooring the per-vector scale at `1.0` (as in float32 `rmsnorm`) still fail on small float16 vectors like `[3e-4, -3e-4]` with `eps=1e-6`?]
+> With a floor of `1.0`, tiny vectors are not scaled up before squaring, so `(3e-4)^2 = 9e-8` lands in float16 subnormals (spacing `5.96e-8`) and suffers large rounding error. Flooring the scale at $\sqrt{\varepsilon}$ instead lifts small vectors into normal float16 range before squaring while keeping all-zero vectors safe from `0 / 0`.
+
 ## Example
 
 Four numbers summarize the limits of `float16`:

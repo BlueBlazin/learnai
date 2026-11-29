@@ -63,6 +63,28 @@ multinomial sampler.
 | `u` | `(B,)` | float32 |
 | result | `(B,)` | integer |
 
+## Toolkit
+
+Inverse-CDF sampling is a prefix sum followed by a broadcast comparison and a boolean count. Slicing the last column with `c[:, -1:]` instead of indexing `c[:, -1]` preserves the trailing size-1 axis `(B, 1)`, so scaling a `(B, 1)` vector `u[:, None]` broadcasts directly against a `(B, V)` tensor `c`. Summing a boolean mask along the last axis counts `True` entries and returns an integer tensor of shape `(B,)`.
+
+> [!FRAMEWORK torch]
+> - `torch.cumsum(p, dim=-1)` computes inclusive cumulative sums along the last axis.
+> - `u[:, None]` and `c[:, -1:]` both have shape `(B, 1)` for row-wise broadcasting.
+> - `(c <= t).sum(dim=-1)` counts entries at or below `t` per row and returns an integer tensor of shape `(B,)`.
+
+> [!FRAMEWORK jax]
+> - `jnp.cumsum(p, axis=-1)` computes inclusive cumulative sums along the last axis.
+> - `u[:, None]` and `c[:, -1:]` both have shape `(B, 1)` for row-wise broadcasting.
+> - `jnp.sum(c <= t, axis=-1)` counts entries at or below `t` per row and returns an integer array of shape `(B,)`.
+
+> [!FRAMEWORK mlx]
+> - `mx.cumsum(p, axis=-1)` computes inclusive cumulative sums along the last axis.
+> - `u[:, None]` and `c[:, -1:]` both have shape `(B, 1)` for row-wise broadcasting.
+> - `mx.sum(c <= t, axis=-1)` counts entries at or below `t` per row and returns an integer array of shape `(B,)`.
+
+> [!CHECK Why does counting entries with `c <= t` return the first index where `c_k > t`, and why can it never select a zero-probability token?]
+> Because cumulative sums of non-negative probabilities are non-decreasing, every index strictly before the first crossing satisfies `c_j <= t` and every index from the crossing onward satisfies `c_j > t`, so the count of `True` entries equals that first crossing index. A zero-probability token has `c_k == c_{k-1}`, so it can never be the first entry to exceed `t`.
+
 ## Example
 
 ```python

@@ -47,6 +47,31 @@ You may use your framework's `log_softmax`, `logsumexp`, and cross-entropy funct
 | result of `forward` | `(T, V)` | float32 |
 | result | `()` | float32 |
 
+## Toolkit
+
+Each window runs `forward` on a 1-D slice, converts the returned `(T, V)` logits to log-probabilities, and uses paired 1-D indexing `t[rows, cols]` to pick the target token's log-probability for each newly scored position.
+
+> [!FRAMEWORK torch]
+> - `torch.zeros((), dtype=torch.float32)` creates a 0-D scalar float32 accumulator.
+> - `torch.log_softmax(t, dim=-1)` computes stable log-probabilities along the vocabulary axis, remaining accurate even for very small probabilities.
+> - `torch.arange(start, stop)` builds row indices to pair with a 1-D integer target slice in `t[rows, cols]`.
+> - `t.sum()` reduces selected log-probabilities to a scalar, and `torch.exp(t)` exponentiates the average negative log-probability.
+
+> [!FRAMEWORK jax]
+> - `jnp.zeros((), dtype=jnp.float32)` creates a 0-D scalar float32 accumulator.
+> - `jax.nn.log_softmax(t, axis=-1)` computes stable log-probabilities along the vocabulary axis, remaining accurate even for very small probabilities.
+> - `jnp.arange(start, stop)` builds row indices to pair with a 1-D integer target slice in `t[rows, cols]`.
+> - `t.sum()` (or `jnp.sum(t)`) reduces selected log-probabilities to a scalar, and `jnp.exp(t)` exponentiates the average negative log-probability.
+
+> [!FRAMEWORK mlx]
+> - `mx.zeros((), dtype=mx.float32)` creates a 0-D scalar float32 accumulator.
+> - `mlx.core` exposes `mx.logsumexp(t, axis=-1, keepdims=True)` rather than `log_softmax`, so `t - mx.logsumexp(t, axis=-1, keepdims=True)` gives stable log-probabilities along the vocabulary axis.
+> - `mx.arange(start, stop)` builds row indices to pair with a 1-D integer target slice in `t[rows, cols]`.
+> - `t.sum()` (or `mx.sum(t)`) reduces selected log-probabilities to a scalar, and `mx.exp(t)` exponentiates the average negative log-probability.
+
+> [!CHECK Why does averaging each window's mean negative log-likelihood disagree with the true sequence perplexity when the final window is shorter than `stride`?]
+> Averaging per-window means gives every window equal weight, which over-weights tokens in a short final window. Summing per-token log-probabilities across all windows and dividing once by $N - 1$ weights every predicted token equally.
+
 ## Example
 
 The first public test uses a tiny counting model with vocabulary size $V = 4$. After reading $t + 1$ tokens in the current window, it assigns token $x$ the probability

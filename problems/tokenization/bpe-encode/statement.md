@@ -33,6 +33,19 @@ Edge cases and rules:
 
 Write the algorithm yourself without using a tokenizer library.
 
+## Toolkit
+
+Byte-level BPE relies on fast pair-rank lookup during encoding and non-recursive byte expansion during decoding.
+
+- `list(s.encode("utf-8"))` converts a Python string into its initial list of byte integers in `0..255`.
+- `{pair: i for i, pair in enumerate(table)}` indexes a sequence of merge pairs by rank so `rank.get(pair, sentinel)` runs in $O(1)$ time.
+- `itertools.pairwise(seq)` iterates over consecutive adjacent pairs `(seq[i], seq[i + 1])` without slicing, and `min(iterable, key=...)` picks the pair with the lowest rank.
+- `bytearray()` with `.append(b)` accumulates raw byte values efficiently, and `buf.decode("utf-8", errors="replace")` decodes the complete byte sequence once while substituting U+FFFD for invalid bytes.
+- An explicit list stack (`stack = list(reversed(seq))`, `.pop()`, `.append(...)`) expands nested tokens in left-to-right order without hitting Python's recursion limit or assuming topological merge order.
+
+> [!CHECK Given the byte sequence `"abc"` and merge table `[(b, c), (a, b)]` (so `(b, c)` has rank 0 and `(a, b)` has rank 1), which pair merges first?]
+> `(b, c)` merges first, yielding `[a, bc]`. BPE always merges the present adjacent pair with the lowest rank in the table, never the leftmost pair in the text.
+
 ## Example
 
 Let `a = 97`, `b = 98`, `c = 99`, and `d = 100`.

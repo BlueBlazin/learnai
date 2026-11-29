@@ -54,6 +54,22 @@ We cap $r$ at $P - 1$ so at least one prompt token is still fed to `lm`. A store
 | `logits` (returned by `lm`) | `(T, vocab_size)` for a call of `T` tokens | float32 |
 | `tokens` | list of length $g$ | Python `int` |
 
+## Toolkit
+
+Use `tuple(seq)` to turn a token list into a hashable dictionary key, and `{**d, k: v}` (or `d | {k: v}`) to return an updated dictionary without mutating `d`. `cache.truncate(n)` returns a new immutable `KVCache` covering only the first `n` tokens.
+
+> [!FRAMEWORK torch]
+> - `int(torch.argmax(v))` picks the winning index from a 1-D logit vector as a Python `int`.
+
+> [!FRAMEWORK jax]
+> - `int(jnp.argmax(v))` picks the winning index from a 1-D logit vector as a Python `int`.
+
+> [!FRAMEWORK mlx]
+> - `int(mx.argmax(v).item())` evaluates the 0-D argmax array and extracts a Python `int`.
+
+> [!CHECK When the entire prompt of length $P$ is already in `store`, why is the reused prefix capped at $r = P - 1$ instead of $P$?]
+> A `KVCache` stores only past keys and values, never logits. Truncating to $P - 1$ tokens and passing the last prompt token into `lm` runs a single-token call that produces the logits needed to pick the first generated token while leaving the cache at exact length $P$.
+
 ## Example
 
 ```python

@@ -37,6 +37,25 @@ Write the arithmetic yourself. Do not call a built-in normalization layer or fun
 | `bias` | `(d,)` | float32 |
 | result | same as `x` | float32 |
 
+## Toolkit
+
+Computing the variance directly from centered squares (`mean((x - mu)**2)`) guarantees the population denominator $d$ in every framework. If you call a framework `var` helper instead, check its default Bessel correction.
+
+> [!FRAMEWORK torch]
+> - `x.mean(dim=-1, keepdim=True)` and `centered.square().mean(dim=-1, keepdim=True)` compute mean and population variance with broadcastable shape `(..., 1)`.
+> - Note: `torch.var(x, dim=-1)` defaults to `correction=1` (dividing by $d - 1$), so pass `correction=0` if you use `var`.
+
+> [!FRAMEWORK jax]
+> - `jnp.mean(x, axis=-1, keepdims=True)` and `jnp.mean(jnp.square(centered), axis=-1, keepdims=True)` compute mean and population variance with broadcastable shape `(..., 1)`.
+> - `jnp.var` defaults to `ddof=0` (population variance, dividing by $d$).
+
+> [!FRAMEWORK mlx]
+> - `mx.mean(x, axis=-1, keepdims=True)` and `mx.mean(mx.square(centered), axis=-1, keepdims=True)` compute mean and population variance with broadcastable shape `(..., 1)`.
+> - `mx.var` defaults to `ddof=0` (population variance, dividing by $d$).
+
+> [!CHECK What does `layer_norm` return for a constant vector `[5.0, 5.0, 5.0, 5.0]` if you accidentally compute sample variance (`d - 1`) vs. population variance (`d`) when `d = 1`?]
+> With `d = 1`, dividing by `d - 1 = 0` produces `0 / 0 = NaN` even when `eps > 0`, whereas population variance gives `0.0` and returns `bias` cleanly.
+
 ## Example
 
 ```python

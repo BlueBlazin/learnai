@@ -41,6 +41,20 @@ Implement the tokenizer yourself. Do not import or use `tokenizers`, `transforme
 > [!NOTE]
 > In Granite's file, the id of the token created by the merge at rank $r$ happens to be $256 + r$. That is a coincidence of this specific vocabulary, not a guarantee of the format. The tests include a file whose ids are shuffled.
 
+## Toolkit
+
+Loading `tokenizer.json` combines precomputed lookup tables, compiled regexes, and the BPE merge loop into one self-contained closure pair.
+
+- `[*range(a, b), ...]` with `chr(codepoint)` builds the 256-entry ByteLevel byte-to-character table, and `{c: b for b, c in enumerate(table)}` creates its inverse for decoding.
+- `re.compile("|".join(map(re.escape, sorted(tokens, key=len, reverse=True))))` builds a single alternation regex for added tokens: Python's `re` tries alternation branches left to right at each starting offset, so sorting longest-first yields leftmost-then-longest matching automatically.
+- `translate_pattern(pattern)` from `learnai.kit.bpe` converts Unicode property escapes (`\p{L}`, `\p{N}`) into standard Python `re` syntax before `re.compile(...)`.
+- `pattern.finditer(text)` yields non-overlapping matches left to right with `.start()`, `.end()`, and `.group()`, letting you slice ordinary spans between matches without copying the tail of the string repeatedly.
+- `itertools.pairwise(seq)` paired with `rank.get(pair, sentinel)` finds the lowest-rank adjacent pair in $O(1)$ per lookup during BPE.
+- `b"".join(chunks).decode("utf-8", errors="replace")` concatenates per-token byte strings once before UTF-8 decoding so multi-byte characters split across tokens decode cleanly.
+
+> [!CHECK Why is computing a merged token's id as `256 + rank` wrong for a general `tokenizer.json` file?]
+> The index in `model.merges` defines merge priority (rank), not the token's vocabulary id. A tokenizer file can assign arbitrary integer ids in `model.vocab`, so after BPE finishes merging strings you must look up `vocab[piece]` directly.
+
 ## Example
 
 Here is a 10-token tokenizer using Granite's word pattern (omitted for brevity), which matches runs of letters with at most one leading space or other non-letter:

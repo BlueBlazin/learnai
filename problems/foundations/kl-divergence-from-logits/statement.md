@@ -36,6 +36,34 @@ Write the divergence yourself. Do not call a built-in KL divergence or relative 
 | `q_logits` | same as `p_logits` | float32 |
 | result | `(...)` | float32 |
 
+## Toolkit
+
+Computing log-probabilities directly from logits preserves finite logarithms even when `exp(log_p)` underflows, and applying `where` with `isneginf` masks handles zero-probability rules without producing `0 * inf` or `(-inf) - (-inf)`.
+
+> [!FRAMEWORK torch]
+> - `torch.log_softmax(t, dim=-1)` computes stable log-probabilities along the last axis.
+> - `torch.isneginf(t)` returns a boolean mask that is `True` only where `t` is exact `-inf`.
+> - `torch.exp(t)` exponentiates log-probabilities, and `torch.inf` provides positive infinity.
+> - `torch.where(cond, a, b)` overrides masked entries cleanly without letting `NaN` terms enter the sum.
+> - `t.sum(dim=-1)` reduces along the last axis, and `t.clamp(min=0.0)` clamps tiny negative rounding errors to `0.0`.
+
+> [!FRAMEWORK jax]
+> - `jax.nn.log_softmax(t, axis=-1)` computes stable log-probabilities along the last axis.
+> - `jnp.isneginf(t)` returns a boolean mask that is `True` only where `t` is exact `-inf`.
+> - `jnp.exp(t)` exponentiates log-probabilities, and `jnp.inf` provides positive infinity.
+> - `jnp.where(cond, a, b)` overrides masked entries cleanly without letting `NaN` terms enter the sum.
+> - `jnp.sum(t, axis=-1)` reduces along the last axis, and `jnp.maximum(t, 0.0)` clamps tiny negative rounding errors to `0.0`.
+
+> [!FRAMEWORK mlx]
+> - `mlx.core` exposes `mx.logsumexp(t, axis=-1, keepdims=True)` rather than `log_softmax`. Subtract `mx.max(t, axis=-1, keepdims=True)` first before subtracting `mx.logsumexp(...)` so logits near `1e4` do not lose low digits to cancellation.
+> - `mx.isneginf(t)` returns a boolean mask that is `True` only where `t` is exact `-inf`.
+> - `mx.exp(t)` exponentiates log-probabilities, and `mx.inf` provides positive infinity.
+> - `mx.where(cond, a, b)` overrides masked entries cleanly without letting `NaN` terms enter the sum.
+> - `mx.sum(t, axis=-1)` reduces along the last axis, and `mx.maximum(t, 0.0)` clamps tiny negative rounding errors to `0.0`.
+
+> [!CHECK Why must zero-probability masks be detected with `isneginf` on the input logits rather than `probs == 0.0`?]
+> A finite logit such as `-200.0` has strictly positive probability ($e^{-200} > 0$) even though `exp(log_p)` underflows to `0.0` in float32. Checking `probs == 0.0` would treat that token as masked and miss the required `+inf` when the approximating distribution masks it with `-inf`.
+
 ## Example
 
 ```python

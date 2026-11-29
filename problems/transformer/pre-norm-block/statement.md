@@ -75,6 +75,19 @@ return in the next problem.
 | `mask` | `(T, T)` | bool |
 | result | `(B, T, D)` | float32 |
 
+## Toolkit
+
+The kit primitives in `learnai.kit.ops` and Python's `@` and `.T` share the same signatures across PyTorch, JAX, and MLX:
+
+- `ops.rms_norm(t, scale)` normalizes along the last axis with default `eps=1e-5` and multiplies by 1D `scale`.
+- `u @ w.T` projects `(B, T, in)` through a 2D `(out, in)` weight matrix `w`.
+- `ops.attention(u, v, z, mask)` runs scaled dot-product attention with boolean `mask` (`True` where allowed).
+- `ops.swiglu(t, w1, w2, w3)` runs the three-matrix SwiGLU MLP on `(..., D)` tensors.
+- Use out-of-place `t = t + delta` rather than `+=` so the caller's input tensor is never mutated in place.
+
+> [!CHECK Why does a pre-norm block add each sublayer's output back to the unnormalized residual `x` instead of adding it to `RMSNorm(x)`?]
+> Adding onto the unnormalized stream preserves a direct identity path through the network, whereas adding onto `RMSNorm(x)` rescales the stream at every sublayer and disagrees with checkpoints trained for pre-norm wiring.
+
 ## Example
 
 One sequence of two positions with $D = 2$ and $M = 3$, under a causal mask:

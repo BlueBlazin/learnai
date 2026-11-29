@@ -59,6 +59,22 @@ framework's `silu` or `sigmoid`.
 | `w_down` | `(d_out, h)` | float32 |
 | result | `(..., d_out)` | float32 |
 
+## Toolkit
+
+Matrix multiplication `u @ w.T` applies a 2D `(out, in)` weight matrix `w` independently along the last axis of any 1D, 2D, or 3D tensor `u`, and `*` multiplies same-shape tensors elementwise.
+
+> [!FRAMEWORK torch]
+> - `torch.nn.functional.silu(t)` computes numerically stable SiLU elementwise.
+
+> [!FRAMEWORK jax]
+> - `jax.nn.silu(t)` computes numerically stable SiLU elementwise.
+
+> [!FRAMEWORK mlx]
+> - `mlx.nn.silu(t)` (imported via `from mlx import nn`) computes numerically stable SiLU elementwise. Note that `silu` lives in `mlx.nn`, not `mlx.core`.
+
+> [!CHECK Since `w_gate` and `w_up` have the exact same shape `(h, d)`, what happens if you swap them or apply `silu` to both branches?]
+> Neither mistake raises a shape error, because both projections have shape `(..., h)`. Swapping them or gating both changes the nonlinear function computed on every hidden unit and silently corrupts the layer's output.
+
 ## Example
 
 Consider one input vector with $d = 2$, $h = 3$, and $d_{\text{out}} = 2$:

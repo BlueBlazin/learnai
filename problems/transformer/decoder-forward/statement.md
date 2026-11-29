@@ -100,6 +100,28 @@ not call the kit's reference forward pass, `decoder_forward_ref` or `decoder_blo
 | `lm_head.weight` (only when untied) | `(vocab_size, d_model)` | float32 |
 | result | `(B, T, vocab_size)` | float32 |
 
+## Toolkit
+
+Index the 2D embedding matrix directly with integer token IDs (`table[idx]`) to obtain shape `(B, T, D)`. Kit functions `ops.rms_norm`, `ops.rope`, `ops.attention` (which handles GQA automatically), and `ops.swiglu` share identical signatures across frameworks.
+
+> [!FRAMEWORK torch]
+> - `torch.arange(n)` creates integer positions `0 .. n - 1`.
+> - `torch.tril(torch.ones(n, n, dtype=torch.bool))` builds a lower-triangular boolean causal mask (`True` on and below the diagonal).
+> - `t.reshape(...)` followed by `t.transpose(1, 2)` swaps axes 1 and 2 (`transpose` in PyTorch takes two axis indices).
+
+> [!FRAMEWORK jax]
+> - `jnp.arange(n)` creates integer positions `0 .. n - 1`.
+> - `jnp.tril(jnp.ones((n, n), dtype=bool))` builds a lower-triangular boolean causal mask (`True` on and below the diagonal).
+> - `t.reshape(...)` followed by `t.transpose(0, 2, 1, 3)` (or `jnp.swapaxes(t, 1, 2)`) moves the head axis before the sequence axis (`transpose` in JAX expects a full axis permutation).
+
+> [!FRAMEWORK mlx]
+> - `mx.arange(n)` creates integer positions `0 .. n - 1`.
+> - `mx.tril(mx.ones((n, n))) > 0` builds a lower-triangular boolean causal mask (`mx.tril` returns numeric values, so compare `> 0` for booleans).
+> - `t.reshape(...)` followed by `t.transpose(0, 2, 1, 3)` (or `mx.swapaxes(t, 1, 2)`) moves the head axis before the sequence axis (`transpose` in MLX expects a full axis permutation).
+
+> [!CHECK Why does the decoder apply one final `RMSNorm` after the last block before projecting to vocabulary logits?]
+> Pre-norm blocks never normalize the residual stream itself, so each layer adds another unnormalized update onto `x`. The final `RMSNorm` brings the accumulated stream back to a consistent scale before the output head.
+
 ## Example
 
 A one-layer model of width 4 with two query heads sharing one key/value head, using the

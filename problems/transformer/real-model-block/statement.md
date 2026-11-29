@@ -70,6 +70,31 @@ Compute the block yourself. From the kit, `ops.rms_norm` and `ops.softmax` are a
 
 In Granite 4.0 350M, `D = 1024`, so `q_proj` and `o_proj` are `(1024, 1024)`, `k_proj` and `v_proj` are `(256, 1024)`, `input_linear` is `(4096, 1024)`, and `output_linear` is `(1024, 2048)`.
 
+## Toolkit
+
+Include the trailing dot in the key prefix (`f"model.layers.{layer}."`) so layer `1` never collides with layers `10` to `19` and lazy `weights` decodes only the requested layer. Split a half-doubled trailing axis with `t[..., :m]` and `t[..., m:]`, and use `ops.rms_norm` and `ops.softmax` from `learnai.kit`.
+
+> [!FRAMEWORK torch]
+> - `torch.arange(m, dtype=torch.float32)` and `idx.to(torch.float32)` build float32 frequency and position tensors; `torch.cat([u, v], dim=-1)` concatenates along the last axis.
+> - `t.reshape(..., -1, d).transpose(1, 2)` infers the head count from the tensor width and swaps axes 1 and 2; `t.transpose(-1, -2)` swaps the last two axes.
+> - `t.repeat_interleave(g, dim=1)` expands KV heads consecutively; `torch.tril(torch.ones(n, n, dtype=torch.bool))` and `t.masked_fill(~mask, float("-inf"))` apply the causal mask.
+> - `torch.nn.functional.silu(t)` computes SiLU on the gate half.
+
+> [!FRAMEWORK jax]
+> - `jnp.arange(m, dtype=jnp.float32)` and `idx.astype(jnp.float32)` build float32 frequency and position tensors; `jnp.concatenate([u, v], axis=-1)` concatenates along the last axis.
+> - `t.reshape(..., -1, d).transpose(0, 2, 1, 3)` infers the head count and moves it to axis 1; `t.transpose(0, 1, 3, 2)` swaps the last two axes of a 4D array.
+> - `jnp.repeat(t, g, axis=1)` expands KV heads consecutively; `jnp.tril(jnp.ones((n, n), dtype=bool))` and `jnp.where(mask, t, -jnp.inf)` apply the causal mask.
+> - `jax.nn.silu(t)` computes SiLU on the gate half.
+
+> [!FRAMEWORK mlx]
+> - `mx.arange(m).astype(mx.float32)` and `idx.astype(mx.float32)` build float32 frequency and position tensors; `mx.concatenate([u, v], axis=-1)` concatenates along the last axis.
+> - `t.reshape(..., -1, d).transpose(0, 2, 1, 3)` infers the head count and moves it to axis 1; `t.transpose(0, 1, 3, 2)` swaps the last two axes of a 4D array.
+> - `mx.repeat(t, g, axis=1)` expands KV heads consecutively; `mx.tril(mx.ones((n, n))) > 0` and `mx.where(mask, t, -mx.inf)` apply the causal mask.
+> - `mlx.nn.silu(t)` (imported via `from mlx import nn`) computes SiLU on the gate half.
+
+> [!CHECK Why can you not call `ops.rope` or `ops.attention` directly inside `granite_block`?]
+> `ops.rope` rotates adjacent pairs `(2i, 2i + 1)` instead of Granite's half-split pairs `(i, i + d / 2)`, and `ops.attention` scales scores by $1/\sqrt{d}$ instead of Granite's `1 / 64` multiplier.
+
 ## Example
 
 The first public test runs layer 1 of a three-layer random-weight model in Granite's layout with `D = 256`, $H = 4$ (`q_proj` is `(256, 256)`), $H_{kv} = 2$ (`k_proj` is `(128, 256)`), and $F = 192$ (`input_linear` is `(384, 256)`). The input has two sequences of six tokens at positions 0 through 5:

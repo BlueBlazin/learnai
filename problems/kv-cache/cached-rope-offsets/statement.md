@@ -67,6 +67,28 @@ from the kit (`from learnai.kit import ops`), which accepts `positions` of shape
 | `positions` | `(B, T)` | integer |
 | `q_rot`, `k_rot` | `(B, H, T, D)` | float32 |
 
+## Toolkit
+
+Broadcast a 1-D per-row offset vector `(B,)` against a 1-D range `(n,)` by inserting a trailing size-1 axis (`offsets[:, None]`). `ops.rope(t, pos, base)` accepts `pos` of shape `(B, T)` and rotates all heads of `t` using each batch row's positions.
+
+> [!FRAMEWORK torch]
+> - `torch.arange(n)` builds integer offsets `0 .. n - 1`.
+> - `t[:, None]` turns shape `(B,)` into `(B, 1)` so addition broadcasts with `(n,)` to shape `(B, n)`.
+> - `ops.rope(t, pos, base)` applies adjacent-pair RoPE to `(B, H, T, D)` using `(B, T)` positions.
+
+> [!FRAMEWORK jax]
+> - `jnp.arange(n)` builds integer offsets `0 .. n - 1`.
+> - `t[:, None]` turns shape `(B,)` into `(B, 1)` so addition broadcasts with `(n,)` to shape `(B, n)`.
+> - `ops.rope(t, pos, base)` applies adjacent-pair RoPE to `(B, H, T, D)` using `(B, T)` positions.
+
+> [!FRAMEWORK mlx]
+> - `mx.arange(n)` builds integer offsets `0 .. n - 1`.
+> - `t[:, None]` turns shape `(B,)` into `(B, 1)` so addition broadcasts with `(n,)` to shape `(B, n)`.
+> - `ops.rope(t, pos, base)` applies adjacent-pair RoPE to `(B, H, T, D)` using `(B, T)` positions.
+
+> [!CHECK Why must a new decode token be rotated at its absolute position `cache_len` rather than `0`, even though RoPE attention scores depend only on relative distance?]
+> Cached keys were already rotated by their own absolute positions `0 .. cache_len - 1` when they entered the cache. Rotating a new query at `0` instead of `cache_len` makes its dot product with cached key `j` reflect distance `0 - j` instead of `cache_len - j`, corrupting attention against every cached token.
+
 ## Example
 
 Consider a batch of two rows where row 0 has 3 cached tokens, row 1 has 0 cached

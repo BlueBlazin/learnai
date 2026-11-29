@@ -44,6 +44,28 @@ You may use your framework's sorting functions.
 | `logits` | `(B, V)` | float32 |
 | result | `(B, V)` | float32 |
 
+## Toolkit
+
+Rank-based truncation avoids value-threshold tie bugs by assigning every entry in a row a distinct rank `0 .. V - 1`. Calling `argsort` on a permutation index array `idx` produces its inverse permutation: if `idx[b, r]` is the column at rank `r`, then `argsort(idx)[b, c]` is the rank of column `c`.
+
+> [!FRAMEWORK torch]
+> - `torch.argsort(x, dim=-1, descending=True, stable=True)` sorts descending along the last axis and breaks equal-value ties by lowest index. Without `stable=True`, tie order is unspecified.
+> - `torch.argsort(idx, dim=-1)` inverts a per-row permutation `idx` into per-column ranks.
+> - `torch.where(cond, a, b)` masks dropped entries with `float("-inf")` without mutating `x`.
+
+> [!FRAMEWORK jax]
+> - `jnp.argsort(-x, axis=-1)` performs a stable ascending sort on `-x`, which gives descending order on `x` with lowest-index tie-breaking and places `-inf` (negated to `+inf`) at the end.
+> - `jnp.argsort(idx, axis=-1)` inverts a per-row permutation `idx` into per-column ranks.
+> - `jnp.where(cond, a, b)` masks dropped entries with `-jnp.inf`.
+
+> [!FRAMEWORK mlx]
+> - `mx.argsort(-x, axis=-1)` performs a stable ascending sort on `-x`, which gives descending order on `x` with lowest-index tie-breaking and places `-inf` (negated to `+inf`) at the end.
+> - `mx.argsort(idx, axis=-1)` inverts a per-row permutation `idx` into per-column ranks.
+> - `mx.where(cond, a, b)` masks dropped entries with `-mx.inf`.
+
+> [!CHECK Why does thresholding `x >= kth_value` fail on tied logits, while keeping entries with `rank < k` stays exact?]
+> When several tokens share the `k`-th largest logit, `x >= kth_value` keeps all of them and leaves more than `k` unmasked entries. A stable sort assigns every column a unique rank `0 .. V - 1`, so `rank < k` always keeps `k` positions and breaks ties by lowest index.
+
 ## Example
 
 ```python

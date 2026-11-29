@@ -40,6 +40,25 @@ Write the arithmetic yourself using elementwise operations (`exp`, `log`) and re
 | `x` | `(d_1, ..., d_k)`, $1 \le k \le 4$ | float32 |
 | result | `(d_1, ..., d_k)` | float32 |
 
+## Toolkit
+
+Both `softmax` and `log_softmax` are invariant to subtracting any per-slice constant $m$ from `x`. Choosing $m = \max_j x_j$ keeps every shifted logit at or below `0` (so `exp` never overflows) and ensures at least one term equals $e^0 = 1$ (so the sum never underflows to `0`). Masked `-inf` entries stay `-inf` after shifting, so `exp(-inf) == 0` in `softmax` and `(-inf) - log(sum) == -inf` in `log_softmax`.
+
+> [!FRAMEWORK torch]
+> - `torch.amax(x, dim=axis, keepdim=True)` returns the slice maximum as a tensor without returning argmax indices (unlike `torch.max`).
+> - `torch.exp`, `torch.log`, and `.sum(dim=axis, keepdim=True)` preserve the reduced axis for clean broadcasting.
+
+> [!FRAMEWORK jax]
+> - `jnp.max(x, axis=axis, keepdims=True)` returns the slice maximum while preserving the reduced axis for broadcasting.
+> - `jnp.exp`, `jnp.log`, and `jnp.sum(..., axis=axis, keepdims=True)` complete the reduction.
+
+> [!FRAMEWORK mlx]
+> - `mx.max(x, axis=axis, keepdims=True)` returns the slice maximum while preserving the reduced axis for broadcasting.
+> - `mx.exp`, `mx.log`, and `mx.sum(..., axis=axis, keepdims=True)` complete the reduction.
+
+> [!CHECK What happens to a `-inf` entry in `x - max(x)` when at least one entry in the slice is finite?]
+> Subtracting a finite maximum from `-inf` still yields `-inf`, so `exp(-inf)` is `0.0` in `softmax` and `(-inf) - log(sum)` stays `-inf` in `log_softmax` without creating `NaN`.
+
 ## Example
 
 ```python

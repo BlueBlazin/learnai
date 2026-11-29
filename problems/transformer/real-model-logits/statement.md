@@ -120,6 +120,25 @@ Run the entire forward pass yourself in float32. You may use `ops.rms_norm` and
 | `lm_head.weight` | `(vocab_size, d_model)` (only when `tied_embeddings` is `False`) | float32 |
 | result | `(B, T, vocab_size)` | float32 |
 
+## Toolkit
+
+Precompute the half-split RoPE `cos`/`sin` tables and the `(T, T)` causal mask once before the `n_layers` loop, since every layer shares them. Look up embeddings directly with `table[idx]`, and use `ops.rms_norm` and `ops.softmax` from `learnai.kit`.
+
+> [!FRAMEWORK torch]
+> - `torch.arange(m, dtype=torch.float32)` and `torch.cat([u, v], dim=-1)` build the half-split RoPE tables.
+> - `t.transpose(1, 2)` / `t.transpose(-1, -2)`, `t.repeat_interleave(g, dim=1)`, `torch.tril(torch.ones(n, n, dtype=torch.bool))`, `t.masked_fill(~mask, float("-inf"))`, and `torch.nn.functional.silu(t)` cover the attention and MLP primitives.
+
+> [!FRAMEWORK jax]
+> - `jnp.arange(m, dtype=jnp.float32)` and `jnp.concatenate([u, v], axis=-1)` build the half-split RoPE tables.
+> - `t.transpose(0, 2, 1, 3)` / `t.transpose(0, 1, 3, 2)`, `jnp.repeat(t, g, axis=1)`, `jnp.tril(jnp.ones((n, n), dtype=bool))`, `jnp.where(mask, t, -jnp.inf)`, and `jax.nn.silu(t)` cover the attention and MLP primitives.
+
+> [!FRAMEWORK mlx]
+> - `mx.arange(m).astype(mx.float32)` and `mx.concatenate([u, v], axis=-1)` build the half-split RoPE tables.
+> - `t.transpose(0, 2, 1, 3)` / `t.transpose(0, 1, 3, 2)`, `mx.repeat(t, g, axis=1)`, `mx.tril(mx.ones((n, n))) > 0`, `mx.where(mask, t, -mx.inf)`, and `mlx.nn.silu(t)` (from `mlx import nn`) cover the attention and MLP primitives.
+
+> [!CHECK Why must `granite_logits` branch on `cfg.tied_embeddings` instead of checking `"lm_head.weight" in weights`?]
+> The model configuration defines whether the output head shares `model.embed_tokens.weight`. Even if a weights mapping happens to contain an extra `lm_head.weight` entry, a tied model must ignore it and use the embedding matrix.
+
 ## Example
 
 The first public test uses a three-layer model with random weights in Granite's layout

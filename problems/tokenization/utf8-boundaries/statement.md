@@ -37,6 +37,18 @@ Edge cases and rules:
 
 Work with the byte values directly. Do not use the incremental decoders from the `codecs` module (`codecs.getincrementaldecoder`, `codecs.iterdecode`, `codecs.IncrementalDecoder`, or `codecs.getreader`).
 
+## Toolkit
+
+Because a valid UTF-8 character is at most 4 bytes long, an incomplete character is at most 3 bytes long, so only a bounded backward scan over the last 3 bytes of `data` is needed.
+
+- Indexing a `bytes` object (`buf[i]`) returns an `int` in `0..255` directly rather than a 1-byte `bytes` slice.
+- `(b & 0xC0) == 0x80` tests whether the top two bits of byte `b` are `10` (binary `10xxxxxx`), identifying a UTF-8 continuation byte in `0x80..0xBF`.
+- Chained integer comparisons (`0xC2 <= b <= 0xDF`) classify lead-byte lengths and restricted second-byte ranges (`0xE0`, `0xED`, `0xF0`, `0xF4`) concisely.
+- `range(1, min(3, n) + 1)` walks backward over at most the final 3 bytes to locate the nearest non-continuation byte.
+
+> [!CHECK Why does `complete_prefix_len(b"\xe0\x80")` return `2` instead of `0`, even though `0xE0` starts a 3-byte sequence and `0x80` is a continuation byte?]
+> After lead byte `0xE0`, valid UTF-8 requires the second byte to lie in `0xA0..0xBF` (values below `0xA0` would be illegal overlong encodings). Because no third byte can ever make `E0 80` valid, both bytes are already settled as invalid and must not wait.
+
 ## Example
 
 `é` is `C3 A9`, `€` is `E2 82 AC`, and `😀` is `F0 9F 98 80`.

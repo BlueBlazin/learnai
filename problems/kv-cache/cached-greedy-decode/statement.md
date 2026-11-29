@@ -44,6 +44,25 @@ Do not feed the last generated token back into the model because nothing uses it
 | `logits` (from `lm`) | `(T, vocab_size)` for a call with `T` tokens | float32 |
 | result | list of $g$ ints | Python `int` |
 
+## Toolkit
+
+`lm(tokens)` and `lm(tokens, cache)` return `(logits, cache)` where `logits[-1]` is a 1-D vector of scores over the vocabulary. Convert the 0-D argmax tensor to a Python `int` before storing it or passing `[tok]` back to `lm`.
+
+> [!FRAMEWORK torch]
+> - `torch.argmax(v)` returns a 0-D integer tensor holding the index of the largest element (lowest index on ties).
+> - `int(t)` converts a 0-D scalar tensor to a Python `int`.
+
+> [!FRAMEWORK jax]
+> - `jnp.argmax(v)` returns a 0-D integer array holding the index of the largest element (lowest index on ties).
+> - `int(t)` converts a 0-D scalar array to a Python `int`.
+
+> [!FRAMEWORK mlx]
+> - `mx.argmax(v)` returns a 0-D integer array holding the index of the largest element (lowest index on ties).
+> - `int(t.item())` evaluates the scalar array and extracts a Python `int`.
+
+> [!CHECK Why is the exact `tokens_processed` limit $P + g - 1$ rather than $P + g$?]
+> The prefill call passes all $P$ prompt tokens and already produces the logits that select the first generated token. Each of the next $g - 1$ decode calls feeds one previously generated token, while the $g$-th token is returned immediately without another forward pass because nothing reads its logits.
+
 ## Example
 
 ```python

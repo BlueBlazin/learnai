@@ -39,6 +39,25 @@ Do not call the kit's reference forward pass (`decoder_forward_ref` or `decoder_
 | positions (internal) | `(B, T)` | integer |
 | result | `(B, vocab_size)` | float32 |
 
+## Toolkit
+
+Build padded token rows and per-row pad counts as Python lists, convert them to integer tensors, and use `None` axis insertion to broadcast 1D/2D grids into `(B, 1, T, T)` masks and `(B, T)` positions. Slicing the final column with `t[:, -1]` drops the sequence axis directly to `(B, D)`.
+
+> [!FRAMEWORK torch]
+> - `torch.tensor(rows)` converts nested Python lists into an integer tensor; `torch.arange(n)` builds column indices `0 .. n - 1`.
+> - Use `&` to combine boolean tensors (`u & v`), wrapping comparisons in parentheses because `&` binds tighter than `<` or `>=`.
+
+> [!FRAMEWORK jax]
+> - `jnp.array(rows)` converts nested Python lists into an integer array; `jnp.arange(n)` builds column indices `0 .. n - 1`.
+> - Use `&` to combine boolean arrays (`u & v`), wrapping comparisons in parentheses because `&` binds tighter than `<` or `>=`.
+
+> [!FRAMEWORK mlx]
+> - `mx.array(rows)` converts nested Python lists into an integer array; `mx.arange(n)` builds column indices `0 .. n - 1`.
+> - `mx.logical_and(u, v)` combines two broadcastable boolean arrays elementwise.
+
+> [!CHECK Why must a left-padded batch compute per-row RoPE positions as `column - pad_count` rather than sharing `[0, 1, ..., T - 1]` across all rows?]
+> With left padding, a shorter sequence's first real token sits at column `P_b > 0`. Shared positions would rotate its queries and keys as if it started at `P_b` instead of `0`, changing its attention scores relative to a solo run.
+
 ## Example
 
 Consider a two-layer decoder of width 4 with seeded weights from the kit and three sequences of lengths 3, 1, and 2:

@@ -52,6 +52,32 @@ Write the forward pass and cache yourself in float32. You may use `ops.rms_norm`
 | logits of `prefill` and `decode_step` | `(vocab_size,)` | float32 |
 | result of `generate` | a list of `max_new_tokens` Python ints | |
 
+## Toolkit
+
+`ops.rms_norm(u, weight, eps)` and `ops.softmax(scores)` are available across all three frameworks. Note the two framework quirks that differ between PyTorch and JAX/MLX: head repetition for GQA (`repeat_interleave` vs. `repeat`) and axis permutation (`transpose(d1, d2)` vs. `transpose(perm)`).
+
+> [!FRAMEWORK torch]
+> - `torch.cat([a, b], dim=d)` concatenates tensors along axis `d` without mutating inputs, preserving cache immutability.
+> - `t.repeat_interleave(n, dim=d)` repeats each slice along axis `d` `n` consecutive times (for expanding KV heads to query heads).
+> - `t.transpose(d1, d2)` swaps two axes (takes two axis indices, not a full permutation).
+> - `scores.masked_fill(~mask, float("-inf"))` masks disallowed positions, `torch.nn.functional.silu(t)` applies SiLU, `torch.tensor([tok])` wraps a Python `int` into a 1-D tensor, and `int(v.argmax())` extracts a Python `int`.
+
+> [!FRAMEWORK jax]
+> - `jnp.concatenate([a, b], axis=d)` joins arrays along axis `d`, and `jnp.pad(t, widths)` extends a buffer to a larger bucketed capacity.
+> - `buf.at[:, pos].set(src)` returns a new array with slots at `pos` updated without mutating earlier caches; keeping fixed bucket capacities avoids per-step XLA recompilation.
+> - `jnp.repeat(t, n, axis=d)` repeats each slice along axis `d` `n` consecutive times.
+> - `t.transpose(perm)` reorders axes by a full permutation tuple such as `(1, 0, 2)` or `(0, 2, 1)`.
+> - `jnp.where(mask, vals, -jnp.inf)` masks disallowed positions, `jax.nn.silu(t)` applies SiLU, `jnp.array([tok])` wraps a Python `int` into a 1-D array, and `int(jnp.argmax(v))` extracts a Python `int`.
+
+> [!FRAMEWORK mlx]
+> - `mx.concatenate([a, b], axis=d)` concatenates arrays along axis `d` without mutating inputs, preserving cache immutability.
+> - `mx.repeat(t, n, axis=d)` repeats each slice along axis `d` `n` consecutive times.
+> - `t.transpose(perm)` reorders axes by a full permutation tuple such as `(1, 0, 2)` or `(0, 2, 1)`.
+> - `mx.where(mask, vals, -mx.inf)` masks disallowed positions, `mlx.nn.silu(t)` applies SiLU, `mx.array([tok])` wraps a Python `int` into a 1-D array, and `int(mx.argmax(v))` evaluates the step graph and extracts a Python `int`.
+
+> [!CHECK Why does Granite cache keys and values at `n_kv_heads` width and expand to `n_heads` only inside attention, and why must `decode_step` leave the input cache unmutated?]
+> Storing only `n_kv_heads` instead of `n_heads` cuts KV cache memory and bandwidth by `n_heads // n_kv_heads` (4x on Granite 4.0 350M) while producing identical attention outputs. Keeping `cache` immutable allows multiple continuations to branch from the same prefix state without overwriting each other's keys or values.
+
 ## Example
 
 The first public test uses a random three-layer model with Granite's layout and constants: `vocab_size = 64`, `d_model = 128`, 4 query heads, 2 key/value heads of width 32, `d_ff = 96`, and a tied output head.

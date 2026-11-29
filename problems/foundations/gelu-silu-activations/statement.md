@@ -45,6 +45,25 @@ Write the arithmetic yourself using elementwise primitives (`erf`, `tanh`, and `
 | `x` | `(d_1, ..., d_k)`, $1 \le k \le 4$ | float32 |
 | result | `(d_1, ..., d_k)` | float32 |
 
+## Toolkit
+
+The error function `erf` lives in a different namespace across frameworks, and the sign of the exponent in SiLU determines whether large inputs stay finite or turn into `NaN`.
+
+> [!FRAMEWORK torch]
+> - `torch.erf(t)`, `torch.tanh(t)`, and `torch.exp(t)` provide the three required elementwise primitives.
+> - Python's `math.sqrt` and `math.pi` supply the scalar constants $\sqrt{2}$ and $\sqrt{2/\pi}$.
+
+> [!FRAMEWORK jax]
+> - `jax.scipy.special.erf(t)` provides `erf` (there is no `jnp.erf`). `jnp.tanh(t)` and `jnp.exp(t)` provide the other two primitives.
+> - Python's `math.sqrt` and `math.pi` supply the scalar constants $\sqrt{2}$ and $\sqrt{2/\pi}$.
+
+> [!FRAMEWORK mlx]
+> - `mx.erf(t)`, `mx.tanh(t)`, and `mx.exp(t)` provide the three required elementwise primitives.
+> - Python's `math.sqrt` and `math.pi` supply the scalar constants $\sqrt{2}$ and $\sqrt{2/\pi}$.
+
+> [!CHECK Why does `x / (1.0 + exp(-x))` remain finite at both `x = 1e4` and `x = -1e4` in float32?]
+> At `x = 1e4`, `exp(-1e4)` underflows cleanly to `0.0`, giving `1e4 / 1.0 = 1e4`. At `x = -1e4`, `exp(1e4)` overflows to `inf`, and `-1e4 / inf` evaluates to `-0.0` instead of `NaN`.
+
 ## Example
 
 ```python

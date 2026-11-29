@@ -60,6 +60,25 @@ speed constraint below enforces this.
 | `prev_tokens` | `(B, T)` | integer |
 | result | `(B, V)` | float32 |
 
+## Toolkit
+
+An out-of-place scatter along axis `1` turns a `(B, T)` index tensor `idx` into a `(B, V)` boolean membership mask without Python loops. Passing a `(B, T)` boolean source tensor `src` lets you write `True` for valid indices and `False` for ignored entries in one operation. Repeated indices overwrite the same slot with the same value, so duplicate occurrences collapse automatically.
+
+> [!FRAMEWORK torch]
+> - `torch.zeros_like(x, dtype=torch.bool).scatter(1, idx, src)` writes `src[b, t]` into column `idx[b, t]` of a new boolean tensor out of place.
+> - `torch.where(cond, a, b)` handles sign-dependent branching and leaves unselected positions unchanged.
+
+> [!FRAMEWORK jax]
+> - `jnp.zeros(x.shape, dtype=bool).at[rows, idx].set(src)` with `rows = jnp.arange(n)[:, None]` scatters `src` into a new boolean array via paired row and column indexing.
+> - `jnp.where(cond, a, b)` handles sign-dependent branching and leaves unselected positions unchanged.
+
+> [!FRAMEWORK mlx]
+> - `mx.put_along_axis(mx.zeros(x.shape, dtype=mx.bool_), idx, src, axis=1)` writes `src[b, t]` into column `idx[b, t]` out of place. Note that MLX spells the boolean dtype `mx.bool_`.
+> - `mx.where(cond, a, b)` handles sign-dependent branching and leaves unselected positions unchanged.
+
+> [!CHECK Why does the repetition penalty multiply a negative logit by $\theta > 1$ instead of dividing it by $\theta$?]
+> Dividing a negative logit such as `-2.0` by `1.25` produces `-1.6`, moving it closer to zero and making the repeated token *more* likely. Multiplying by `1.25` produces `-2.5`, pushing it further negative so the seen token becomes less likely.
+
 ## Example
 
 ```python

@@ -40,6 +40,26 @@ For every token, this concatenates the vectors from head 0, head 1, ..., head `H
 | `x` of `merge_heads` | `(B, H, T, d)` | float32 |
 | result of `merge_heads` | `(B, T, H * d)` | float32 |
 
+## Toolkit
+
+`split_heads` and `merge_heads` compose a `reshape` and an axis swap in opposite orders: splitting separates one axis before moving it, while merging moves axes back next to each other before combining them.
+
+> [!FRAMEWORK torch]
+> - `t.reshape(*shape)` splits one axis into multiple axes or merges adjacent axes without changing flat element order.
+> - `t.transpose(d1, d2)` swaps axes `d1` and `d2` (for example, swapping axes `0` and `2`).
+> - Use `reshape` (or `.contiguous().view(...)`), not bare `view`: a transposed tensor is non-contiguous in memory, so `view` raises a `RuntimeError`.
+
+> [!FRAMEWORK jax]
+> - `t.reshape(*shape)` splits one axis into multiple axes or merges adjacent axes without changing flat element order.
+> - `jnp.swapaxes(t, d1, d2)` swaps axes `d1` and `d2` without affecting any other axes.
+
+> [!FRAMEWORK mlx]
+> - `t.reshape(*shape)` splits one axis into multiple axes or merges adjacent axes without changing flat element order.
+> - `mx.swapaxes(t, d1, d2)` swaps axes `d1` and `d2` without affecting any other axes.
+
+> [!CHECK Why does `merge_heads` swap axes 1 and 2 before reshaping, instead of reshaping `(B, H, T, d)` directly to `(B, T, H * d)`?]
+> Reshaping reads elements in row-major memory order without moving them, so collapsing `(H, T, d)` directly mixes different heads and token positions together. Swapping `H` and `T` places each token's `H` head slices adjacent in memory before merging.
+
 ## Example
 
 Consider one sequence of three tokens of width 4, split into two heads of width 2:

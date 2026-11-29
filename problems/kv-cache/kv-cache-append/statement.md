@@ -59,6 +59,25 @@ You may use [`ops.attention`](../../../python/src/learnai/kit/ops/__init__.py) f
 | `out` | `(B, H, T, D)` | float32 |
 | returned `k`, `v` | `(B, H, S + T, D)` | float32 |
 
+## Toolkit
+
+`ops.attention(q, k, v, mask)` accepts either a boolean visibility mask (`True` where the query may attend) or an additive float mask (`0.0` to allow, `-inf` to block), and broadcasts a 2-D `(rows, cols)` mask across leading batch and head axes. Combine `arange` with `None` axes (`[None, :]` and `[:, None]`) to build a 2-D comparison grid without loops.
+
+> [!FRAMEWORK torch]
+> - `torch.cat((a, b), dim=d)` concatenates tensors along axis `d` and returns a new tensor without mutating `a` or `b`.
+> - `torch.arange(n)` builds integer indices `0 .. n - 1` for broadcasting row and column comparisons.
+
+> [!FRAMEWORK jax]
+> - `jnp.concatenate((a, b), axis=d)` concatenates arrays along axis `d` and returns a new array without mutating `a` or `b`.
+> - `jnp.arange(n)` builds integer indices `0 .. n - 1` for broadcasting row and column comparisons.
+
+> [!FRAMEWORK mlx]
+> - `mx.concatenate((a, b), axis=d)` concatenates arrays along axis `d` and returns a new array without mutating `a` or `b`.
+> - `mx.arange(n)` builds integer indices `0 .. n - 1` for broadcasting row and column comparisons.
+
+> [!CHECK Why is the attention mask for a cached step rectangular `(T, S + T)` rather than a square `(T, T)` lower triangle, and what does it reduce to when `T = 1`?]
+> Each of the `T` new queries attends across all `S` cached keys plus the `T` new keys, with query `i` allowed to see keys up through absolute column `S + i`. When `T = 1`, that mask has shape `(1, S + 1)` with every entry allowed (`True` or `0.0`), which is why decode-only tests cannot catch a missing causal mask for multi-token chunks.
+
 ## Example
 
 Consider one batch row, one head, `D = 2`, and three tokens:

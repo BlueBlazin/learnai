@@ -66,6 +66,31 @@ a built-in attention function or layer (`scaled_dot_product_attention`,
 | `mask` | `(T, S)` | bool |
 | result | `(B, H, T, d)` | float32 |
 
+## Toolkit
+
+Expanding a KV axis of size `H_kv` to `H` requires **interleaving** each head `g = H // H_kv` times consecutively (`[0, 0, 1, 1]`), not tiling the whole axis (`[0, 1, 0, 1]`). A 2D boolean `mask` of shape `(T, S)` right-aligns automatically against 4D `(B, H, T, S)` scores.
+
+> [!FRAMEWORK torch]
+> - `t.repeat_interleave(g, dim=1)` repeats each slice along axis 1 consecutively `g` times. Do not confuse this with `t.repeat(...)`, which tiles the whole axis.
+> - `t.transpose(-2, -1)` swaps the last two axes of a 4D tensor.
+> - `t.masked_fill(~mask, float("-inf"))` fills positions where boolean `mask` is `False` with `-inf`.
+> - `torch.softmax(t, dim=-1)` normalizes along the last axis.
+
+> [!FRAMEWORK jax]
+> - `jnp.repeat(t, g, axis=1)` repeats each slice along axis 1 consecutively `g` times (whereas `jnp.tile` tiles the whole axis).
+> - `jnp.swapaxes(t, -2, -1)` swaps the last two axes of a 4D array.
+> - `jnp.where(mask, t, -jnp.inf)` keeps `t` where `mask` is `True` and fills `-inf` elsewhere.
+> - `jax.nn.softmax(t, axis=-1)` normalizes along the last axis.
+
+> [!FRAMEWORK mlx]
+> - `mx.repeat(t, g, axis=1)` repeats each slice along axis 1 consecutively `g` times (whereas `mx.tile` tiles the whole axis).
+> - `mx.swapaxes(t, -2, -1)` swaps the last two axes of a 4D array.
+> - `mx.where(mask, t, float("-inf"))` keeps `t` where `mask` is `True` and fills `-inf` elsewhere.
+> - `mx.softmax(t, axis=-1)` normalizes along the last axis.
+
+> [!CHECK With `H = 4` query heads and `H_kv = 2` key/value heads, how does tiling (`[0, 1, 0, 1]`) differ from interleaving (`[0, 0, 1, 1]`)?]
+> Tiling pairs query heads `(0, 2)` with KV head 0 and `(1, 3)` with KV head 1, whereas GQA requires consecutive groups where query heads `(0, 1)` share KV head 0 and `(2, 3)` share KV head 1.
+
 ## Example
 
 Consider one batch item with $H = 4$ query heads, $H_{kv} = 2$ key/value heads (so

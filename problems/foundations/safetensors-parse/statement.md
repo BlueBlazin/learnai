@@ -76,6 +76,21 @@ Neither function may modify `buf`. Parse the bytes yourself without importing th
 `safetensors` package or the kit's `SafetensorsFile`. The Python standard library
 (`json`, `struct`, `math`, and so on) and NumPy are allowed.
 
+## Toolkit
+
+Zero-copy binary parsing in Python combines `memoryview` slicing with `np.frombuffer`, avoiding any byte copy of the full checkpoint buffer.
+
+- `memoryview(buf)` wraps `bytes`, `bytearray`, `memoryview`, or `mmap.mmap` behind one buffer interface where `len(view)` and slices `view[a:b]` never copy the underlying data.
+- `int.from_bytes(b, "little")` decodes a little-endian unsigned integer from an 8-byte slice (equivalently, `struct.unpack_from("<Q", buf, 0)[0]`).
+- `json.loads(bytes(view[a:b]))` decodes a UTF-8 JSON byte slice; trailing ASCII spaces used for alignment are valid JSON whitespace.
+- `d.pop(key, None)` removes an optional key from a dictionary in place and returns its value (or `None` if absent).
+- `math.prod(shape)` multiplies all dimensions together, returning `1` for an empty scalar shape `[]` and `0` when any dimension is `0`.
+- `np.dtype(code)` builds an explicit little-endian NumPy dtype (such as `"<u2"` or `"<f4"`) whose byte width is `dtype.itemsize`.
+- `np.frombuffer(buf, dtype=dtype, count=n, offset=byte_offset)` followed by `.reshape(shape)` creates a zero-copy NumPy array viewing `buf` directly (including a read-only `mmap`).
+
+> [!CHECK In a safetensors file with an 8-byte length prefix and an $n$-byte JSON header, if a tensor entry has `data_offsets = [begin, end]`, what file offset does `np.frombuffer` start at?]
+> It starts at `8 + n + begin`, not `begin`. Every `data_offsets` pair is relative to the start of the raw data section immediately following the 8-byte prefix and the $n$-byte header.
+
 ## Example
 
 Consider a complete 170-byte file containing a `BF16` vector and a `U8` matrix:

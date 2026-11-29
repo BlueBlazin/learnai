@@ -31,6 +31,19 @@ Parameters and return types:
 
 Concatenating every `emit` (plus the return value of `stop_flush` if the stream did not stop) must equal the visible output defined above, **regardless of how `text` was split into pieces**.
 
+## Toolkit
+
+A holdback filter only needs Python string search, prefix checks, and tuple ordering on a small rolling buffer `buf`:
+
+- **`state or ""`** normalizes the initial `None` state (or an empty state) to an empty string before appending the incoming piece.
+- **`buf.find(sub)`** returns the lowest start index of `sub` in `buf`, or `-1` if not found. Because any single stop string `sub` has fixed length, its earliest occurrence also has its smallest end index `start + len(sub)`.
+- **Lexicographic tuple comparison `(end, start)`** compares `end` first and breaks ties on `end` by smallest `start`, matching the earliest-completing, longest-match tie rule in one comparison.
+- **`buf.endswith(sub[:n])`** tests whether the last `n` characters of `buf` form a proper prefix of `sub`. Scanning `n` downward from `min(len(sub) - 1, len(buf))` stops as soon as the longest overlap for `sub` is found.
+- **Splitting with `cut = len(buf) - hold`** separates the safe output `buf[:cut]` from the retained suffix `buf[cut:]`, including when `hold == 0` (`buf[len(buf):]` is `""`).
+
+> [!CHECK Why must a streaming stop detector hold back only the longest suffix matching a proper prefix of a stop string, instead of emitting every piece immediately or always holding back `max_len - 1` characters?]
+> Emitting pieces immediately leaks partial stop markers (such as `"\nUs"`) that cannot be retracted once streamed. Always holding back `max_len - 1` characters prevents leaks but delays ordinary text that cannot start any stop string. Holding only the longest proper-prefix suffix guarantees zero leaks with minimal latency.
+
 ## Example
 
 ```python

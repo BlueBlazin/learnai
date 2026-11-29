@@ -35,6 +35,25 @@ Entries in `logits` may be `-inf` (for example, banned tokens or outputs at padd
 | `lengths` | `(B,)` | integer |
 | result | `(B, V)` | float32 |
 
+## Toolkit
+
+Indexing `logits[rows, last]` with two 1D index tensors of shape `(B,)` pairs `rows[b]` with `last[b]` and returns one `(V,)` vector per batch item. Indexing with a slice instead (`logits[:, last]`) takes every selected position for every batch row, producing shape `(B, B, V)`.
+
+> [!FRAMEWORK torch]
+> - `torch.arange(B, device=logits.device)` builds the paired batch indices `0 .. B - 1`.
+> - `torch.full_like(lengths, T - 1)` creates a `(B,)` vector of `T - 1` for left padding (or slice `logits[:, -1]` directly).
+
+> [!FRAMEWORK jax]
+> - `jnp.arange(B)` builds the paired batch indices `0 .. B - 1`.
+> - `jnp.full_like(lengths, T - 1)` creates a `(B,)` vector of `T - 1` for left padding (or slice `logits[:, -1]` directly).
+
+> [!FRAMEWORK mlx]
+> - `mx.arange(B)` builds the paired batch indices `0 .. B - 1`.
+> - `mx.full(lengths.shape, T - 1, dtype=lengths.dtype)` creates a `(B,)` vector of `T - 1` for left padding (MLX uses `mx.full` rather than `full_like`, or you can slice `logits[:, -1]` directly).
+
+> [!CHECK If `logits` has shape `(4, 8, 16)` and `last` has shape `(4,)`, what shape does `logits[:, last]` return compared to `logits[arange(4), last]`?]
+> `logits[:, last]` returns `(4, 4, 16)` because a slice on axis 0 keeps every row for every entry of `last`. Pairing with `arange(4)` returns the desired `(4, 16)`.
+
 ## Example
 
 Consider two rows with `T = 3` and `V = 2`. Each entry is set to `100 * b + 10 * t + v` so its value encodes its row `b`, position `t`, and vocabulary index `v`:
