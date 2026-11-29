@@ -1,4 +1,5 @@
 import { RuledList } from "@/components/app/ruled-list";
+import { ProblemTitle, plainTitle } from "@/components/problem/problem-title";
 import { Button } from "@/components/ui/button";
 import type { ReviewEntry } from "@/lib/reviews";
 import { overdueLabel, reviewLabel } from "@/lib/reviews";
@@ -29,8 +30,8 @@ export function ReviewList({
             onClick={() => onOpen(entry)}
           >
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="truncate font-serif text-md text-foreground" title={entry.title}>
-                {entry.title}
+              <span className="truncate font-serif text-md text-foreground" title={plainTitle(entry.title)}>
+                <ProblemTitle text={entry.title} />
               </span>
               <span className="flex items-center gap-3 text-xs text-muted-foreground">
                 {entry.track ? <span className="truncate">{entry.track}</span> : null}

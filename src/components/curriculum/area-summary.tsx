@@ -1,4 +1,5 @@
 import { AppLink } from "@/components/app/app-link";
+import { ProblemTitle } from "@/components/problem/problem-title";
 import type { CurriculumArea, RouteEntry } from "@/lib/curriculum";
 import { pluralize } from "@/lib/format";
 import { routes } from "@/lib/routes";
@@ -13,7 +14,11 @@ import { ModuleProgressBar } from "./module-progress-bar";
  * an ancestor.
  */
 export function AreaSummary({ area, next }: { area: CurriculumArea; next?: RouteEntry | null }) {
-  const link = next ? <AppLink to={routes.problem(next.problem.id)}>{next.problem.title}</AppLink> : null;
+  const link = next ? (
+    <AppLink to={routes.problem(next.problem.id)}>
+      <ProblemTitle text={next.problem.title} />
+    </AppLink>
+  ) : null;
   const modules = pluralize(area.modules.length, "module");
   return (
     <div className="flex flex-col gap-4">

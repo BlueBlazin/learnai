@@ -5,6 +5,7 @@ import type { ProblemSummary } from "@/lib/api";
 import { routes } from "@/lib/routes";
 import { DifficultyMark } from "./difficulty-mark";
 import { PrerequisiteNote } from "./prerequisite-note";
+import { ProblemTitle } from "./problem-title";
 import { StatusMark } from "./status-mark";
 
 /**
@@ -51,7 +52,7 @@ export function ProblemRowList({
                 // The base button does not shrink; a long title has to, so that it wraps.
                 className={cn("min-w-0 shrink text-left", isNext && "font-medium")}
               >
-                {problem.title}
+                <ProblemTitle text={problem.title} />
               </AppLink>
               <PrerequisiteNote unmet={unmet?.get(problem.id) ?? []} />
             </span>

@@ -4,6 +4,7 @@ import { EmptyState, ErrorState, LoadingLines } from "@/components/app/states";
 import { EditorialPanel } from "@/components/problem/editorial-panel";
 import { HintList } from "@/components/problem/hint-list";
 import { ProblemHeader } from "@/components/problem/problem-header";
+import { plainTitle } from "@/components/problem/problem-title";
 import { SubmissionList } from "@/components/problem/submission-list";
 import { SubmissionView } from "@/components/problem/submission-view";
 import { ProblemFigures } from "@/components/prose/problem-figures";
@@ -113,14 +114,14 @@ export function StatementPane({
           </TabsList>
           <div className="flex shrink-0 items-center">
             <IconButton
-              label={previous ? `Previous: ${previous.title}` : "No previous problem"}
+              label={previous ? `Previous: ${plainTitle(previous.title)}` : "No previous problem"}
               disabled={!previous}
               onClick={() => previous && onNavigate(previous)}
             >
               <ChevronLeft />
             </IconButton>
             <IconButton
-              label={next ? `Next: ${next.title}` : "No next problem"}
+              label={next ? `Next: ${plainTitle(next.title)}` : "No next problem"}
               disabled={!next}
               onClick={() => next && onNavigate(next)}
             >

@@ -1,6 +1,7 @@
 import { AppLink } from "@/components/app/app-link";
 import { InlineButton } from "@/components/app/inline-button";
 import { RuledList } from "@/components/app/ruled-list";
+import { ProblemTitle } from "@/components/problem/problem-title";
 import { StatusMark } from "@/components/problem/status-mark";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { Skill } from "@/lib/api";
@@ -117,7 +118,7 @@ export function SkillDetail({
                       stretched
                       className="min-w-0 shrink text-left"
                     >
-                      {problem.title}
+                      <ProblemTitle text={problem.title} />
                     </AppLink>
                   </li>
                 ))}

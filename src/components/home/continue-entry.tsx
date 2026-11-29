@@ -2,6 +2,7 @@ import { ArrowRight } from "lucide-react";
 import { AppLink } from "@/components/app/app-link";
 import { ModuleSwatch } from "@/components/curriculum/module-swatch";
 import { DifficultyMark } from "@/components/problem/difficulty-mark";
+import { ProblemTitle } from "@/components/problem/problem-title";
 import { StatusMark } from "@/components/problem/status-mark";
 import { Button } from "@/components/ui/button";
 import type { ProblemSummary, Submission, Track } from "@/lib/api";
@@ -55,7 +56,7 @@ export function ContinueEntry({
       </p>
       <h1 className="selectable mt-2 max-w-measure font-serif text-3xl font-medium tracking-tight text-balance">
         <AppLink to={routes.problem(problem.id)} tone="quiet">
-          {problem.title}
+          <ProblemTitle text={problem.title} />
         </AppLink>
       </h1>
       <p className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-muted-foreground">

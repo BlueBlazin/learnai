@@ -8,6 +8,7 @@ import { routes } from "@/lib/routes";
 import { DifficultyMark } from "./difficulty-mark";
 import { JudgeList } from "./judge-list";
 import { PrerequisiteList } from "./prerequisite-list";
+import { ProblemTitle } from "./problem-title";
 import { StatusMark } from "./status-mark";
 
 /**
@@ -52,7 +53,7 @@ export function ProblemHeader({
         {problem.status !== "todo" ? <StatusMark status={problem.status} showLabel /> : null}
       </p>
       <h1 className="selectable mt-2.5 font-serif text-2xl font-medium tracking-tight text-balance @2xl:text-3xl">
-        {problem.title}
+        <ProblemTitle text={problem.title} />
       </h1>
       <MetaList ruled className="mt-5">
         <MetaItem label="Difficulty">

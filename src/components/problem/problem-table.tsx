@@ -9,6 +9,7 @@ import { DifficultyMark } from "./difficulty-mark";
 import { FrameworkList } from "./framework-list";
 import { JudgeList } from "./judge-list";
 import { PrerequisiteNote } from "./prerequisite-note";
+import { ProblemTitle } from "./problem-title";
 import { StatusMark } from "./status-mark";
 
 /** Row height in pixels before a rendered row has been measured. */
@@ -42,7 +43,7 @@ const ProblemRow = memo(function ProblemRow({
       <TableCell className="max-w-0 font-serif text-md">
         <span className="flex items-baseline gap-3">
           <AppLink tone="quiet" to={routes.problem(problem.id)} truncate className="min-w-0">
-            {problem.title}
+            <ProblemTitle text={problem.title} />
           </AppLink>
           <PrerequisiteNote unmet={unmet} className="min-w-0 shrink-0" />
         </span>

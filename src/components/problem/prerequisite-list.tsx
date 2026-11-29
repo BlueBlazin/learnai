@@ -1,6 +1,7 @@
 import { AppLink } from "@/components/app/app-link";
 import type { ProblemSummary } from "@/lib/api";
 import { routes } from "@/lib/routes";
+import { ProblemTitle } from "./problem-title";
 import { StatusMark } from "./status-mark";
 
 /**
@@ -14,7 +15,9 @@ export function PrerequisiteList({ prerequisites }: { prerequisites: ProblemSumm
       {prerequisites.map((prerequisite) => (
         <li key={prerequisite.id} className="flex items-center gap-1.5">
           <StatusMark status={prerequisite.status} />
-          <AppLink to={routes.problem(prerequisite.id)}>{prerequisite.title}</AppLink>
+          <AppLink to={routes.problem(prerequisite.id)}>
+            <ProblemTitle text={prerequisite.title} />
+          </AppLink>
         </li>
       ))}
     </ul>

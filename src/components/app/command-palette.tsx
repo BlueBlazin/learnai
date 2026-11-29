@@ -14,6 +14,7 @@ import {
   Sun,
 } from "lucide-react";
 import { useEffect, useMemo } from "react";
+import { ProblemTitle, plainTitle } from "@/components/problem/problem-title";
 import { StatusMark } from "@/components/problem/status-mark";
 import {
   Command,
@@ -105,7 +106,7 @@ export function CommandPalette() {
         <CommandList className="max-h-96">
           <CommandEmpty>Nothing matches. Try a title, a tag, or a track.</CommandEmpty>
           {workspace ? (
-            <CommandGroup heading={workspace.problemTitle}>
+            <CommandGroup heading={plainTitle(workspace.problemTitle)}>
               <CommandItem disabled={workspace.busy} onSelect={() => act(workspace.run)}>
                 <Play />
                 Run public cases
@@ -139,13 +140,13 @@ export function CommandPalette() {
           {nextReview && nextReviewTitle ? (
             <CommandGroup heading="Review">
               <CommandItem
-                value={`Start next review ${nextReviewTitle}`}
+                value={`Start next review ${plainTitle(nextReviewTitle)}`}
                 onSelect={() => navigate(routes.problem(nextReview.problemId, { review: true }))}
               >
                 <RotateCw />
                 Start next review
                 <span className="ml-auto shrink-0 truncate pl-4 text-xs text-muted-foreground">
-                  {nextReviewTitle}
+                  <ProblemTitle text={nextReviewTitle} />
                 </span>
               </CommandItem>
             </CommandGroup>
@@ -190,11 +191,13 @@ export function CommandPalette() {
             {(problems.data ?? []).map((problem) => (
               <CommandItem
                 key={problem.id}
-                value={`${problem.title} ${problem.tags.join(" ")} ${trackTitle.get(problem.track) ?? ""} ${problem.id}`}
+                value={`${plainTitle(problem.title)} ${problem.tags.join(" ")} ${trackTitle.get(problem.track) ?? ""} ${problem.id}`}
                 onSelect={() => navigate(routes.problem(problem.id))}
               >
                 <StatusMark status={problem.status} />
-                <span className="truncate">{problem.title}</span>
+                <span className="truncate">
+                  <ProblemTitle text={problem.title} />
+                </span>
                 <span className="ml-auto shrink-0 pl-4 text-xs text-muted-foreground">
                   {trackTitle.get(problem.track)}
                 </span>
