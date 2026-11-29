@@ -188,13 +188,30 @@ def _difference(got: Any, want: Any, tol: float, at: tuple[int, ...] = ()) -> tu
     return None if _same(got, want, tol) else (at, got, want)
 
 
+def contiguity(x: Any) -> bool | None:
+    """``x.is_contiguous()``, or None when the library does not have the method yet.
+
+    "Not yet" is a missing method and also one that raises ``NotImplementedError``:
+    the stub of the lesson that writes ``is_contiguous``. The cases of the lessons
+    before it then compare everything but contiguity, as they did before the stub was
+    put into the file.
+    """
+    if not hasattr(x, "is_contiguous"):
+        return None
+    try:
+        return bool(x.is_contiguous())
+    except NotImplementedError:
+        return None
+
+
 def describe(x: Any) -> str:
     """One line of state for a dyad or torch tensor: shape, strides, offset, contiguity."""
     try:
         parts = [f"shape {tuple(x.shape)}", f"strides {tuple(x.stride())}"]
         parts.append(f"offset {x.storage_offset()}")
-        if hasattr(x, "is_contiguous"):
-            parts.append("contiguous" if x.is_contiguous() else "not contiguous")
+        contiguous = contiguity(x)
+        if contiguous is not None:
+            parts.append("contiguous" if contiguous else "not contiguous")
         return ", ".join(parts)
     except Exception as exc:  # noqa: BLE001 - a half-built library may fail anywhere
         return f"(state not readable: {type(exc).__name__}: {exc})"
@@ -278,6 +295,7 @@ def check_view(
     """``check`` with exact values, plus the layout: strides, offset, and contiguity.
 
     The order is shape, dtype, strides, offset, contiguity, values, then storage.
+    Contiguity is compared when the library has ``is_contiguous`` (``contiguity``).
 
     ``root=(root_d, root_t)``: the tensors the operation was applied to. Then ``d``
     must share storage with ``root_d`` exactly when torch's result shares it, and when
@@ -291,8 +309,9 @@ def check_view(
         _fail("strides", what, tuple(t.stride()), tuple(d.stride()), rule, d, t)
     if d.storage_offset() != t.storage_offset():
         _fail("offset", what, t.storage_offset(), d.storage_offset(), rule, d, t)
-    if hasattr(d, "is_contiguous") and d.is_contiguous() != t.is_contiguous():
-        _fail("contiguity", what, t.is_contiguous(), d.is_contiguous(), rule, d, t)
+    contiguous = contiguity(d)
+    if contiguous is not None and contiguous != t.is_contiguous():
+        _fail("contiguity", what, t.is_contiguous(), contiguous, rule, d, t)
     _check_values(d, t, what, 0.0, rule)
     if root is None:
         return
@@ -346,8 +365,8 @@ def check_new_view(d: Any, source: Any, what: str = "the operation") -> None:
 def check_fresh(d: Any, what: str = "the operation", rule: str | None = None) -> None:
     """``d`` owns a storage of exactly its elements: a new contiguous tensor, not a view."""
     ok = d._base is None and d.storage_offset() == 0 and d._storage.size == d.numel()
-    if ok and hasattr(d, "is_contiguous"):
-        ok = d.is_contiguous()
+    if ok and contiguity(d) is False:
+        ok = False
     if not ok:
         state = f"{describe(d)}, storage of {d._storage.size} elements"
         state += ", `_base` set" if d._base is not None else ""

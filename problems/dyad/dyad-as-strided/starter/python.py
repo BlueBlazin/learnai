@@ -791,8 +791,9 @@ class Tensor:
         ``size`` and ``stride`` are sequences of equal length. ``storage_offset`` is
         a position in the storage, not relative to ``self``, and ``None`` means the
         offset of ``self``. Nothing of the record of ``self`` is used beyond that.
-        Raises ``RuntimeError`` when the lengths differ, when a stride is negative,
-        and when the view has elements and its last one lies beyond the storage.
+        Raises ``RuntimeError`` when the lengths differ, when a stride, a size, or
+        ``storage_offset`` is negative, and when the view has elements and its last
+        one lies beyond the storage.
         """
         raise NotImplementedError
 
@@ -814,8 +815,8 @@ class Tensor:
         Axis ``dim`` of the result counts the windows that fit,
         ``(n - size) // step + 1`` for an axis of size ``n``, and a new last axis of
         size ``size`` runs inside a window. Raises ``RuntimeError`` when ``size``
-        exceeds ``n`` and when ``step`` is below 1, and ``IndexError`` for ``dim`` out
-        of range. A 0-d tensor counts as one axis of size 1.
+        exceeds ``n`` or is negative and when ``step`` is below 1, and ``IndexError``
+        for ``dim`` out of range. A 0-d tensor counts as one axis of size 1.
         """
         raise NotImplementedError
 
@@ -915,25 +916,42 @@ def ones(*size, dtype=None, device=None):
     return full(_unpack(size), 1, dtype=dtype or float32, device=device)
 
 
-def arange(start, end=None, step=1, dtype=None, device=None):
+def arange(start, end=None, step=None, dtype=None, device=None):
     """A 1-d tensor of ``start``, ``start + step``, ... up to but not including ``end``.
 
-    ``arange(end)`` counts from 0. There are ``ceil((end - start) / step)`` elements,
-    and ``step`` may be negative. Without ``dtype``, the dtype is int64 when
-    ``start``, ``end``, and ``step`` are all ints and float32 otherwise. A step of 0
-    raises ``RuntimeError``, and so does an ``end`` on the wrong side of ``start``
-    for the sign of ``step``.
+    ``arange(end)`` counts from 0, and ``step`` is 1 when it is not given. A ``step``
+    without an ``end``, as in ``arange(6, step=2)``, raises ``TypeError``. ``step``
+    may be negative. A step of 0 raises ``RuntimeError``, and so does an ``end`` on
+    the wrong side of ``start`` for the sign of ``step``.
+
+    There are ``ceil((end - start) / step)`` elements: counted exactly when the
+    three numbers are ints, and otherwise with that expression in Python floats.
+
+    Without ``dtype``, the dtype is int64 when ``start``, ``end``, and ``step`` are
+    all ints and float32 otherwise. With ``dtype=int64``, ``start`` and ``step`` are
+    truncated to ints before the elements are computed, after the count is taken
+    from the numbers as given. ``dtype=bool`` raises ``RuntimeError``.
     """
     if end is None:
+        if step is not None:
+            raise TypeError("arange() received an invalid combination of arguments: step needs end")
         start, end = 0, start
+    if step is None:
+        step = 1
+    if dtype is bool:
+        raise RuntimeError("\"arange_cpu\" not implemented for 'Bool'")
     if step == 0:
         raise RuntimeError("step must be nonzero")
     if (end - start) * step < 0:
         raise RuntimeError("upper bound and lower bound inconsistent with step sign")
-    count = max(math.ceil((end - start) / step), 0)
+    whole = all(isinstance(value, int) for value in (start, end, step))
+    # PyTorch counts in double precision, which is a Python float. The count of an
+    # integer range is done in integers, so that it is exact for any size.
+    count = -((start - end) // step) if whole else math.ceil((end - start) / step)
     if dtype is None:
-        whole = all(isinstance(value, int) for value in (start, end, step))
         dtype = int64 if whole else float32
+    if dtype is int64:
+        start, step = int(start), int(step)
     return tensor([start + i * step for i in range(count)], dtype=dtype, device=device)
 
 

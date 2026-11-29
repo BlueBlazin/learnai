@@ -4,6 +4,8 @@ class Tensor:
     def unfold(self, dim, size, step):
         dim = _normalize_dim(dim, self.ndim)
         length = self.shape[dim] if self.ndim else 1
+        if size < 0:
+            raise RuntimeError(f"size is {size} but must be >= 0")
         if size > length:
             raise RuntimeError(
                 f"maximum size for tensor at dimension {dim} is {length} but size is {size}"

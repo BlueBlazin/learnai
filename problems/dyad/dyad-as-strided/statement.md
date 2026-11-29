@@ -18,9 +18,9 @@ $$
 \text{last} = \text{offset} + \sum_d (\text{size}_d - 1) \cdot \text{stride}_d .
 $$
 
-The record is valid when `last` is below the number of cells in the storage. A record with no elements reaches no cell and is always valid.
+The record is valid when `last` is below the number of cells in the storage. A record with no elements reaches no cell, so its reach is not checked.
 
-Nothing else is required. Two elements may be the same cell, and the cells need not lie inside the tensor that `as_strided` was called on. That freedom is what the next two views use.
+Nothing else is required of a record whose sizes, strides, and offset are all 0 or more. Two elements may be the same cell, and the cells need not lie inside the tensor that `as_strided` was called on. That freedom is what the next two views use.
 
 **A diagonal.** In a tensor with two axes, the element `(k, k)` is at `offset + k * strides[0] + k * strides[1]`, which is `offset + k * (strides[0] + strides[1])`. The diagonal is therefore a view with one axis whose stride is the sum of two strides: one step along it is one step along each axis at once.
 
@@ -52,11 +52,12 @@ Returns the view with shape `size`, strides `stride`, and offset `storage_offset
 - `storage_offset` is a position in the storage. It is not relative to `self`. When it is `None`, the offset of `self` is used.
 - The shape and strides of `self` are not used at all.
 
-It raises `RuntimeError` in three cases:
+It raises `RuntimeError` in four cases:
 
 - `size` and `stride` differ in length.
 - A stride is negative. PyTorch's message is `as_strided: Negative strides are not supported at the moment, got strides: [-1, 1]`.
-- The view has one element or more and `last`, as defined above, is not below `self._storage.size`. A 0-d view has one element, at the offset. A view in which some size is 0 is never refused for its reach, whatever its strides and offset.
+- A size is negative, or the offset is negative: `x.as_strided((2,), (1,), -1)`. This holds also for a view with no elements.
+- The view has one element or more and `last`, as defined above, is not below `self._storage.size`. A 0-d view has one element, at the offset. A view in which some size is 0 is never refused for its reach, whatever its strides and however large its offset.
 
 ### `diagonal(offset=0, dim1=0, dim2=1)`
 
@@ -77,7 +78,7 @@ Returns the sliding windows of axis `dim` as a view. Let `n` be the size of that
 - Axis `dim` of the result counts the windows. There are `(n - size) // step + 1` of them: a window that would run past the end of the axis is left out.
 - A new last axis of size `size` runs inside a window.
 - Element `[..., w, ..., j]` of the result, with `w` on axis `dim` and `j` on the last axis, is the element of `self` with index `w * step + j` on axis `dim` and the same index everywhere else.
-- `size` is from 0 to `n`. A `size` above `n` raises `RuntimeError`, as does a `step` below 1. `dim` goes through `_normalize_dim`.
+- `size` is from 0 to `n`. A `size` above `n` raises `RuntimeError`, as do a negative `size` and a `step` below 1. `dim` goes through `_normalize_dim`.
 - A 0-d tensor counts as one axis of size 1: `dim` is 0 or -1, `size` is 0 or 1, and the result has shape `(size,)` and strides `(1,)` at the offset of `self`.
 
 The strides of the result are yours to derive from the third point, the way the diagonal's stride was derived above. The offset does not change.
@@ -148,7 +149,7 @@ A view whose elements share cells is safe to read and to write one element at a 
 
 - Views are compared with PyTorch 2.15 exactly: shape, strides, offset, contiguity, values, shared storage, and `_base`.
 - The hidden cases are the gauntlet of this group. They apply seeded random chains of every view operation of lessons 2 to 5 (indexing, `permute`, `transpose`, `mT`, `squeeze`, `unsqueeze`, `contiguous`, `as_strided`, `diagonal`, `unfold`) to your tensors and to PyTorch's and compare after every step. An operation that PyTorch refuses must be refused with the same kind of error.
-- Tests pass sizes and a `storage_offset` that are 0 or more to `as_strided`, and a `size` that is 0 or more to `unfold`. PyTorch raises `RuntimeError` for negative ones. The reference does not check them.
+- No test passes a negative size together with a size of 0 to `as_strided`: PyTorch 2.15 fails on that input with an internal `SystemError`.
 - Tensors have at most 6 axes and a few hundred elements.
 - No NumPy and no PyTorch in your file.
 

@@ -826,14 +826,21 @@ def ones(*size, dtype=None, device=None):
     raise NotImplementedError
 
 
-def arange(start, end=None, step=1, dtype=None, device=None):
+def arange(start, end=None, step=None, dtype=None, device=None):
     """A 1-d tensor of ``start``, ``start + step``, ... up to but not including ``end``.
 
-    ``arange(end)`` counts from 0. There are ``ceil((end - start) / step)`` elements,
-    and ``step`` may be negative. Without ``dtype``, the dtype is int64 when
-    ``start``, ``end``, and ``step`` are all ints and float32 otherwise. A step of 0
-    raises ``RuntimeError``, and so does an ``end`` on the wrong side of ``start``
-    for the sign of ``step``.
+    ``arange(end)`` counts from 0, and ``step`` is 1 when it is not given. A ``step``
+    without an ``end``, as in ``arange(6, step=2)``, raises ``TypeError``. ``step``
+    may be negative. A step of 0 raises ``RuntimeError``, and so does an ``end`` on
+    the wrong side of ``start`` for the sign of ``step``.
+
+    There are ``ceil((end - start) / step)`` elements: counted exactly when the
+    three numbers are ints, and otherwise with that expression in Python floats.
+
+    Without ``dtype``, the dtype is int64 when ``start``, ``end``, and ``step`` are
+    all ints and float32 otherwise. With ``dtype=int64``, ``start`` and ``step`` are
+    truncated to ints before the elements are computed, after the count is taken
+    from the numbers as given. ``dtype=bool`` raises ``RuntimeError``.
     """
     raise NotImplementedError
 

@@ -664,6 +664,10 @@ class TestL04Contiguity:
             lambda m, **k: m.zeros([], **k),
             lambda m, **k: m.zeros(0, 3, **k),
             lambda m, **k: m.zeros(-1, **k),
+            lambda m, **k: m.zeros(-2, -3, **k),  # the product of the sizes is positive
+            lambda m, **k: m.zeros(-1, 0, **k),  # the product of the sizes is 0
+            lambda m, **k: m.ones(-1, 0, **k),
+            lambda m, **k: m.full((-2, -3), 1, **k),
             lambda m, **k: m.ones(4, **k),
             lambda m, **k: m.ones((2, 1, 3), **k),
             lambda m, **k: m.full((2, 3), 3, **k),
@@ -680,6 +684,8 @@ class TestL04Contiguity:
             lambda m, **k: m.arange(2, 2, **k),
             lambda m, **k: m.arange(0, 5, 0, **k),
             lambda m, **k: m.arange(5, 0, **k),
+            lambda m, **k: m.arange(6, step=2, **k),  # a step needs an end: TypeError
+            lambda m, **k: m.arange(0, 6, step=2, **k),
         ]
         for case in cases:
             result = both(lambda: case(dd, device=device), lambda: case(torch))
@@ -693,6 +699,55 @@ class TestL04Contiguity:
             check(full, torch.full((2,), 2.7, dtype=TORCH[dtype]))
             if dtype is not dd.bool:
                 check(dd.arange(3, dtype=dtype, device=device), torch.arange(3, dtype=TORCH[dtype]))
+
+    def test_arange_counts_as_pytorch_counts(self, device):
+        # ceil((end - start) / step) in double precision: 10 elements here, where a loop
+        # that adds 0.1 until it reaches 1 makes 11.
+        for args in [(0, 1, 0.1), (0, 2, 0.1), (1, 0, -0.1), (0, 0.3, 0.1), (1, 1.3, 0.1)]:
+            for dtype in FLOATS:
+                d = dd.arange(*args, dtype=dtype, device=device)
+                check(d, torch.arange(*args, dtype=TORCH[dtype]))
+        assert dd.arange(0, 1, 0.1).shape == (10,) and dd.arange(1, 1.3, 0.1).shape == (4,)
+        rng = random.Random(44)
+        for _ in range(300):
+            step = rng.choice([0.1, 0.2, 0.3, 0.7, 0.25, 0.01, 1.5, 2, 3, round(rng.uniform(0.01, 2), 2)])
+            start = rng.choice([0, 1, -3, round(rng.uniform(-5, 5), rng.randint(0, 2))])
+            end = round(start + rng.randint(0, 40) * step, 2)
+            if rng.random() < 0.3:
+                start, end, step = end, start, -step
+            for dtype in [None, dd.float32, dd.float64, dd.int64]:
+                result = both(
+                    lambda: dd.arange(start, end, step, dtype=dtype, device=device),
+                    lambda: torch.arange(start, end, step, dtype=dtype and TORCH[dtype]),
+                )
+                if result:
+                    check(*result)
+
+    def test_arange_int64_from_floats_truncates_start_and_step(self, device):
+        # PyTorch counts with the numbers as given and computes with truncated ones.
+        d = dd.arange(0.5, 3, 0.7, dtype=dd.int64, device=device)
+        assert d.tolist() == [0, 0, 0, 0]
+        for args in [(0.5, 3, 0.7), (1.5, 6.2, 1.7), (-1.5, 6.2, 2.7), (6.9, -1.5, -2.7), (2.5,)]:
+            d = dd.arange(*args, dtype=dd.int64, device=device)
+            check(d, torch.arange(*args, dtype=torch.int64), exact=True)
+
+    def test_arange_has_no_bool(self, device):
+        # PyTorch raises NotImplementedError, which is a RuntimeError. dyad raises a plain
+        # RuntimeError: in the course a NotImplementedError is a stub.
+        for args in [(4,), (0,), (1, 3)]:
+            with pytest.raises(NotImplementedError):
+                torch.arange(*args, dtype=torch.bool)
+            with pytest.raises(RuntimeError, match="not implemented for 'Bool'") as caught:
+                dd.arange(*args, dtype=dd.bool, device=device)
+            assert not isinstance(caught.value, NotImplementedError)
+
+    def test_arange_step_needs_end(self):
+        for call in [lambda m: m.arange(6, step=2), lambda m: m.arange(6, step=1)]:
+            with pytest.raises(TypeError):
+                call(torch)
+            with pytest.raises(TypeError):
+                call(dd)
+        check(dd.arange(1, 6, step=2), torch.arange(1, 6, step=2))
 
     def test_seeded_random_factories(self, device):
         a = dd.rand(2, 3, generator=random.Random(5), device=device)
@@ -718,6 +773,41 @@ class TestL05AsStrided:
             assert (
                 both(lambda: d.as_strided(size, stride), lambda: t.as_strided(size, stride)) is None
             )
+
+    def test_as_strided_refuses_negative_sizes_and_offsets(self, device):
+        d, t = pair(random.Random(54), (24,), device=device)
+        for size, stride, offset, message in [
+            ((2,), (1,), -1, "invalid storage offset -1"),
+            ((0,), (1,), -1, "invalid storage offset -1"),
+            ((), (), -3, "invalid storage offset -3"),
+            ((-1,), (1,), 0, "Storage size calculation overflowed"),
+            ((2, -1), (1, 1), 0, "Storage size calculation overflowed"),
+            ((-2, -3), (1, 1), 0, "Storage size calculation overflowed"),
+            ((-1,), (-1,), 0, "Negative strides"),
+            ((2,), (-1,), -1, "Negative strides"),
+            ((-1,), (1, 1), 0, "mismatch in length"),
+        ]:
+            with pytest.raises(RuntimeError, match=message):
+                t.as_strided(size, stride, offset)
+            with pytest.raises(RuntimeError, match=message):
+                d.as_strided(size, stride, offset)
+        # A size that is negative beside a size of 0: the product of the sizes is 0, and
+        # dyad still refuses. (PyTorch 2.15 fails there with a SystemError.)
+        with pytest.raises(RuntimeError):
+            d.as_strided((-1, 0), (1, 1), 0)
+
+    def test_unfold_refuses_a_negative_size(self, device):
+        for shape in [(), (6,), (3, 5)]:
+            d, t = pair(random.Random(55), shape, device=device)
+            for size, step in [(-1, 1), (-2, 3), (-1, 0)]:
+                with pytest.raises(RuntimeError, match=f"size is {size} but must be >= 0"):
+                    t.unfold(0, size, step)
+                with pytest.raises(RuntimeError, match=f"size is {size} but must be >= 0"):
+                    d.unfold(0, size, step)
+        d, t = pair(random.Random(55), (6,), device=device)
+        assert both(lambda: d.unfold(3, -1, 1), lambda: t.unfold(3, -1, 1)) is None  # IndexError
+        with pytest.raises(IndexError):
+            d.unfold(3, -1, 1)
 
     @pytest.mark.parametrize("shape", [(2, 3), (3, 1), (2, 3, 4), (1, 3, 4), (2, 3, 4, 5)])
     def test_diagonal(self, shape, device):

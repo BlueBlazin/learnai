@@ -87,7 +87,21 @@ def contiguous(self):
 
 `clone` allocates through `zeros`, so the destination is contiguous at offset 0 and its walk is `0, 1, 2, ...`. The front end computes two records and hands them over. It does not know what a buffer is, and the opaque device of the tests proves it.
 
-The factories are bookkeeping around `Storage(device, dtype, size=n)`, which allocates zeros, and the `fill` kernel. `arange` counts its elements with `math.ceil((end - start) / step)` and builds them as `start + i * step`.
+The factories are bookkeeping around `Storage(device, dtype, size=n)`, which allocates zeros, and the `fill` kernel. `arange` counts its elements first and builds them as `start + i * step`:
+
+```python
+whole = all(isinstance(value, int) for value in (start, end, step))
+count = -((start - end) // step) if whole else math.ceil((end - start) / step)
+if dtype is None:
+    dtype = int64 if whole else float32
+if dtype is int64:
+    start, step = int(start), int(step)
+return tensor([start + i * step for i in range(count)], dtype=dtype, device=device)
+```
+
+The count is one division in Python floats, which are doubles, and that is PyTorch's rule: the size of a float32 range is also computed in double precision. For three ints the reference counts in integers, which gives the same number without a float. The truncation for int64 comes after the count, so `arange(0.5, 3, 0.7, dtype=dd.int64)` is four elements of `0 + i * 0`. The checks before these lines refuse a `step` without an `end`, `dtype=dd.bool`, a step of 0, and an `end` on the wrong side.
+
+The elements are where the reference and PyTorch part in the last bit. PyTorch 2.15 does not round `start + i * step` from double precision for every element: `arange(0, 2, 0.1)` differs from that at indices 9, 13, and 14 by one float32 step, and float64 ranges differ in the same way. Over 6,000 random ranges the largest difference was 3e-7 of the value for float32 and 6e-15 for float64, and the count never differed. That is why the tests compare float elements with a tolerance and the count exactly.
 
 ## Common mistakes
 
@@ -105,6 +119,9 @@ The factories are bookkeeping around `Storage(device, dtype, size=n)`, which all
 - **A clone that keeps the layout** (`clone_keeps_layout`). Copying the storage cell for cell and reusing the offset and strides gives an independent tensor that still is not contiguous and may hold cells it never reads.
 - **A clone built from `tolist()`** (`clone_reads_elements`). It is correct on every device and makes one device call per element. On the counting device that is 24 reads where one `copy` is expected.
 - **`full` always float32** (`full_always_float32`), **`arange` with a floor** (`arange_floors_count`), **`arange` typed by `start`** (`arange_dtype_from_start`). `full((2,), 3)` is int64. `arange(0, 5, 2)` has three elements. `arange(0, 5, 2.0)` is float32, because one float among the three arguments is enough.
+- **`arange` that counts by adding** (`arange_counts_by_adding`). `while value < end: value += step` is the definition most people have in mind, and it is exact for ints. With floats every addition rounds: ten additions of `0.1` give `0.9999999999999999`, which is below 1, so `arange(0, 1, 0.1)` gets an eleventh element. In `arange(1, 1.3, 0.1)` the sum overshoots, and the loop stops at three elements where PyTorch has four.
+- **int64 by casting the elements** (`arange_int64_casts_elements`). Computing `0.5 + i * 0.7` and truncating each element gives `[0, 1, 1, 2]`. PyTorch truncates `start` and `step` once and gets `[0, 0, 0, 0]`.
+- **A negative size found on the product** (`negative_size_by_product`). `zeros(-2, -3)` has a product of 6 and `zeros(-1, 0)` a product of 0. Each size has to be tested by itself.
 
 ## Complexity
 

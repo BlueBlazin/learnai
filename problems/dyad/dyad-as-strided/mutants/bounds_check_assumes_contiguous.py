@@ -15,6 +15,13 @@ class Tensor:
                 "as_strided: Negative strides are not supported at the moment, "
                 f"got strides: {list(stride)}"
             )
+        if offset < 0:
+            raise RuntimeError(f"Tensor: invalid storage offset {offset}")
+        if any(n < 0 for n in size):
+            raise RuntimeError(
+                f"Storage size calculation overflowed with sizes={list(size)} and "
+                f"strides={list(stride)}"
+            )
         if math.prod(size) > 0:
             last = offset + math.prod(size) - 1
             if last >= self._storage.size:

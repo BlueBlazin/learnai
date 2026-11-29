@@ -19,8 +19,18 @@ Which case is written for which mutant:
     copy_writes_row_major                                       kernels
     contiguous_always_copies, clone_shares_storage              copies
     full_always_float32, arange_floors_count                    factories
-    arange_dtype_from_start                                     factories
+    arange_dtype_from_start, arange_counts_by_adding            factories
+    negative_size_by_product                                    factories
+    arange_int64_casts_elements                                 arange_arguments
     clone_reads_elements                                        kernel_calls
+
+A float `arange` is compared with PyTorch within the tolerance of the dtype
+(`dc.tolerance`), not exactly: PyTorch 2.15 differs from the statement's
+`start + i * step` in the last bit (`arange(0, 2, 0.1)` at indices 9, 13, and 14). The
+number of elements is compared exactly.
+
+No case passes an input whose result the statement does not define. In particular the
+arguments of `arange` are ints and floats, never bools.
 """
 
 # ruff: noqa: B023
@@ -44,7 +54,11 @@ CARRY = (
     ORDER + "; a reset takes back size * stride of the axis that overflowed, and then the "
     "axis to its left advances by its own stride"
 )
-ZERO_STRIDE = "a stride of 0 needs no special case: the index advances and the position stays"
+ZERO_STRIDE = (
+    "with a stride of 0 the index still advances and the position stays, so one position is "
+    "yielded once per index; arithmetic on the position does that by itself, and a run made "
+    "with `range` needs its own branch, because `range` cannot step by 0"
+)
 NO_ELEMENTS = "a shape with a 0 in it has no elements, so strided_positions yields nothing"
 ZERO_D = "a 0-d view has one element, at its offset"
 COPY = (
@@ -73,6 +87,16 @@ FACTORY = (
 DTYPE = (
     "zeros and ones are float32 unless dtype is given; full takes the dtype of its Python "
     "scalar; arange is int64 when start, end, and step are all ints and float32 otherwise"
+)
+COUNT = (
+    "arange has ceil((end - start) / step) elements, with the division done once in Python "
+    "floats; adding step until end is reached counts differently, because the sum collects "
+    "rounding errors"
+)
+NEGATIVE = "a negative size raises RuntimeError, whatever the other sizes are"
+INT64 = (
+    "with dtype=dd.int64 the count comes from start, end, and step as given, and then start "
+    "and step are truncated to ints before the elements are computed"
 )
 KERNEL = (
     "clone is one call of the copy kernel, full and ones are one call of the fill kernel, "
@@ -112,13 +136,21 @@ def check_positions(dd, offset, shape, strides, rule):
     if len(got) != len(want):
         count = f"more than {len(want)}" if len(got) > len(want) else str(len(got))
         check.that(False, f"{what}: expected {len(want)} positions, got {count}; {rule}", detail)
+    indices = list(itertools.product(*map(range, shape)))
     for k, (g, w) in enumerate(zip(got, want, strict=True)):
-        check.that(
-            g == w,
-            f"{what}: the position at place {k} of the walk (counting from 0): expected {w}, "
-            f"got {g}; {rule}",
-            detail,
-        )
+        if g == w:
+            continue
+        # The index of the place and of the one before it show which axes carried.
+        where = f"the position at place {k} of the walk (counting from 0), index {indices[k]}"
+        if k:
+            before, here = indices[k - 1], indices[k]
+            changed = [d for d in range(len(shape)) if before[d] != here[d]]
+            resets = [f"axis {d} resets to 0" for d in reversed(changed[1:])]
+            moves = ", ".join([*resets, f"axis {changed[0]} advances"])
+            where += f", which follows index {before}"
+            detail += f"  place {k - 1}  index {before}  position {want[k - 1]}\n"
+            detail += f"  place {k}  index {here}  position {w}, got {g}  ({moves})\n"
+        check.that(False, f"{what}: {where}: expected {w}, got {g}; {rule}", detail)
 
 
 def run_kernel(call, what, rule):
@@ -547,12 +579,28 @@ FACTORIES = [
     ("arange(0, 1, 0.25)", lambda m: m.arange(0, 1, 0.25)),
     ("arange(1, 0, -0.25)", lambda m: m.arange(1, 0, -0.25)),
     ("arange(0, 1, 0.3)", lambda m: m.arange(0, 1, 0.3)),
+    ("arange(0, 6, step=2)", lambda m: m.arange(0, 6, step=2)),
+]
+# Ranges whose count shows how it was computed: (end - start) / step is a whole number,
+# or just beside one, and a sum of steps lands on the other side of `end`.
+COUNTED = [
+    ((0, 1, 0.1), 10),
+    ((1, 1.3, 0.1), 4),
+    ((0, 0.3, 0.1), 3),
+    ((0, 2, 0.1), 20),
+    ((1, 0, -0.1), 10),
+    ((0, 0.7, 0.1), 7),
+    ((0, 1.1, 0.1), 11),
 ]
 REFUSED = [
     ("zeros(-1)", lambda m: m.zeros(-1), "a negative size raises RuntimeError"),
     ("zeros(2, -3)", lambda m: m.zeros(2, -3), "a negative size raises RuntimeError"),
     ("ones((2, -1))", lambda m: m.ones((2, -1)), "a negative size raises RuntimeError"),
     ("full((-1,), 2)", lambda m: m.full((-1,), 2), "a negative size raises RuntimeError"),
+    ("zeros(-2, -3)", lambda m: m.zeros(-2, -3), NEGATIVE),
+    ("zeros(-1, 0)", lambda m: m.zeros(-1, 0), NEGATIVE),
+    ("ones(0, -1)", lambda m: m.ones(0, -1), NEGATIVE),
+    ("full((-2, -3), 1)", lambda m: m.full((-2, -3), 1), NEGATIVE),
     ("zeros()", lambda m: m.zeros(), "zeros and ones need a size and raise TypeError without one"),
     ("ones()", lambda m: m.ones(), "zeros and ones need a size and raise TypeError without one"),
     ("full(2, 3)", lambda m: m.full(2, 3), "the size of full is a tuple or a list, and anything else raises TypeError"),
@@ -561,6 +609,19 @@ REFUSED = [
     ("arange(0, 5, -1)", lambda m: m.arange(0, 5, -1), "an end on the wrong side of start for the sign of step raises RuntimeError"),
     ("arange(-3)", lambda m: m.arange(-3), "an end on the wrong side of start for the sign of step raises RuntimeError"),
 ]  # fmt: skip
+
+
+def check_count(dd, args, count, dtype=None):
+    """The number of elements of an `arange`, with the quotient the count comes from."""
+    start, end, step = args
+    what = f"arange({start}, {end}, {step}" + (f", dtype=dd.{dtype})" if dtype else ")")
+    d = dd.arange(*args, dtype=dc.dyad_dtype(dd, dtype)) if dtype else dd.arange(*args)
+    got = tuple(d.shape) if isinstance(d, dd.Tensor) else type(d).__name__
+    check.that(
+        got == (count,),
+        f"shape after {what}: expected ({count},), got {got}; {COUNT}",
+        f"{what}\n  (end - start) / step in Python floats: {(end - start) / step!r}\n",
+    )
 
 
 def check_factory(dd, d, t, what):
@@ -577,6 +638,10 @@ def factories(ctx):
     dd = ctx.solution
     for what, make in FACTORIES:
         check_factory(dd, make(dd), make(torch), what)
+    for args, count in COUNTED:
+        check_count(dd, args, count)
+        what = f"arange({', '.join(map(str, args))})"
+        check_factory(dd, dd.arange(*args), torch.arange(*args), what)
     for what, make, rule in REFUSED:
         dc.check_raises(lambda: make(dd), lambda: make(torch), what, rule)
     named = "device= takes None, a registered name, or a Device (`_find_device`)"
@@ -619,8 +684,54 @@ def factory_dtypes(ctx):
             dc.check(make(dd, mine), make(torch, theirs), what, dd=dd, rule=cast)
     d = dd.arange(0, 1, 0.125, dtype=dd.float64)
     dc.check(d, torch.arange(0, 1, 0.125, dtype=torch.float64), "arange(0, 1, 0.125, dtype=dd.float64)", dd=dd)
-    whole = "arange(end) and arange(start, end) step by 1, and bools count as ints"
-    dc.check(dd.arange(True), torch.arange(True), "arange(True)", dd=dd, rule=whole)
+    for args, count in COUNTED:
+        check_count(dd, args, count, "float64")
+        what = f"arange({', '.join(map(str, args))}, dtype=dd.float64)"
+        dc.check(dd.arange(*args, dtype=dd.float64), torch.arange(*args, dtype=torch.float64), what, dd=dd)
+
+
+@case("arange: dtype=dd.int64 with float arguments, dtype=dd.bool, and a step without an end")
+def arange_arguments(ctx):
+    dd = ctx.solution
+    for args in [(0.5, 3, 0.7), (1.5, 6.2, 1.7), (-1.5, 6.2, 2.7), (6.9, -1.5, -2.7), (2.5,), (0, 2.5)]:
+        what = f"arange({', '.join(map(str, args))}, dtype=dd.int64)"
+        d, t = dd.arange(*args, dtype=dd.int64), torch.arange(*args, dtype=torch.int64)
+        dc.check(d, t, what, dd=dd, exact=True, rule=INT64)
+        dc.check_fresh(d, what, FACTORY)
+    no_bool = "arange has no bool version: dtype=dd.bool raises RuntimeError"
+    for args in [(4,), (0,), (1, 3)]:
+        what = f"arange({', '.join(map(str, args))}, dtype=dd.bool)"
+        dc.check_raises(
+            lambda: dd.arange(*args, dtype=dd.bool), lambda: torch.arange(*args, dtype=torch.bool), what, no_bool
+        )
+    lone = "a step without an end raises TypeError: arange(6, step=2) is not arange(0, 6, 2)"
+    for what, make in [
+        ("arange(6, step=2)", lambda m: m.arange(6, step=2)),
+        ("arange(6, step=1)", lambda m: m.arange(6, step=1)),
+        ("arange(2.5, step=0.5)", lambda m: m.arange(2.5, step=0.5)),
+    ]:
+        dc.check_raises(lambda: make(dd), lambda: make(torch), what, lone)
+
+
+@case("the given rand and randn: shape, dtype, and elements drawn in row-major order")
+def given_random(ctx):
+    dd = ctx.solution
+    given = "rand and randn are given complete: they draw their elements in row-major order from the generator"
+    for what, make, draw in [
+        ("rand(2, 3, generator=random.Random(5))", lambda g, **k: dd.rand(2, 3, generator=g, **k), lambda g: g.random()),
+        ("rand((2, 3), generator=random.Random(5))", lambda g, **k: dd.rand((2, 3), generator=g, **k), lambda g: g.random()),
+        ("randn(3, 2, generator=random.Random(5))", lambda g, **k: dd.randn(3, 2, generator=g, **k), lambda g: g.gauss(0.0, 1.0)),
+    ]:  # fmt: skip
+        generator = random.Random(5)
+        drawn = [draw(generator) for _ in range(6)]
+        shape = (3, 2) if "randn" in what else (2, 3)
+        for name in ("float32", "float64"):
+            typed = what if name == "float32" else what[:-1] + ", dtype=dd.float64)"
+            kwargs = {} if name == "float32" else {"dtype": dd.float64}
+            d = make(random.Random(5), **kwargs)
+            want = torch.tensor(drawn, dtype=dc.torch_dtype(name)).reshape(shape)
+            dc.check(d, want, typed, dd=dd, exact=True, rule=given)
+            dc.check_fresh(d, typed, FACTORY)
 
 
 @case("strided_positions on seeded random records, strides of 0 and sizes of 0 and 1 included")
@@ -633,6 +744,22 @@ def random_positions(ctx):
             shape = rng.sample([1, 2, 3, 4, 5], len(shape))
         strides = [rng.randint(0, 6) for _ in shape]
         check_positions(dd, rng.randint(0, 9), shape, strides, CARRY)
+
+
+@case("arange on seeded random ranges: the number of elements, and the elements")
+def random_ranges(ctx):
+    dd = ctx.solution
+    rng = random.Random(ctx.seed)
+    steps = [0.1, 0.2, 0.3, 0.7, 0.25, 0.01, 0.05, 1.5, 1, 2, 3]
+    for _ in range(200):
+        step = rng.choice(steps)
+        start = rng.choice([0, 1, -3, round(rng.uniform(-5, 5), 1)])
+        end = round(start + rng.randint(0, 40) * step, 2)
+        if rng.random() < 0.3:
+            start, end, step = end, start, -step
+        t = torch.arange(start, end, step)
+        check_count(dd, (start, end, step), t.numel())
+        dc.check(dd.arange(start, end, step), t, f"arange({start}, {end}, {step})", dd=dd, rule=DTYPE)
 
 
 @case("copy and fill on seeded random pairs of views and every pair of dtypes")

@@ -14,4 +14,4 @@ The odometer keeps one invariant: after every move, the running position equals 
 
 ---
 
-`clone` is three things in order: a new tensor of the same shape and dtype on the same device, which is contiguous because every factory result is; the `View` of each tensor; one call of the device's `copy`. For `arange`, count the elements first, with a ceiling and not a floor: `arange(0, 5, 2)` has the elements 0, 2, 4, and $5 / 2 = 2.5$.
+`clone` is three things in order: a new tensor of the same shape and dtype on the same device, which is contiguous because every factory result is; the `View` of each tensor; one call of the device's `copy`. For `arange`, count the elements first, with a ceiling and not a floor: `arange(0, 5, 2)` has the elements 0, 2, 4, and $5 / 2 = 2.5$. Count with that one division. A loop that adds `step` until it passes `end` collects a rounding error with every addition and ends one element early or late.

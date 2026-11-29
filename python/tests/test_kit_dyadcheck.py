@@ -155,6 +155,37 @@ def test_offset_storage_and_base_failures(dd):
     )
 
 
+def test_a_stub_of_is_contiguous_counts_as_not_there_yet(dd):
+    # Lesson 4's starter has `is_contiguous` as a stub. The cases of lessons 1 to 3 must
+    # judge such a file as they judge a file without the method.
+    stubbed = library(
+        "        if self.numel() == 0:\n            return True\n        expected = 1\n",
+        "        raise NotImplementedError\n        expected = 1\n",
+    )
+    d, t = dc.pair(stubbed, dc.nest(list(range(12)), (3, 4)), "int64")
+    with pytest.raises(NotImplementedError):
+        d.is_contiguous()
+    assert dc.contiguity(d) is None and dc.contiguity(dd.tensor([1, 2])) is True
+    assert dc.describe(d) == "shape (3, 4), strides (4, 1), offset 0"
+    dc.check_view(d[1:], t[1:], "x[1:]", root=(d, t))
+    dc.check_view(d.permute(1, 0), t.permute(1, 0), "x.permute(1, 0)", root=(d, t))
+    dc.check_fresh(d, "tensor(...)")
+    # The rest is still compared, and the state line is still readable.
+    error = failure(lambda: dc.check_view(d[1:], t[2:], "x[2:]", root=(d, t)))
+    assert error.message.startswith("shape after x[2:]: expected (1, 4), got (2, 4); ")
+    assert "dyad   shape (2, 4), strides (4, 1), offset 4\n" in error.detail
+    error = failure(lambda: dc.check_fresh(d[1:], "clone()"))
+    assert "got shape (2, 4), strides (4, 1), offset 4, storage of 12 elements" in error.message
+    # Any other error from the method is not swallowed by the comparison.
+    broken = library(
+        "        if self.numel() == 0:\n            return True\n        expected = 1\n",
+        "        raise ZeroDivisionError\n        expected = 1\n",
+    )
+    d, t = dc.pair(broken, [1, 2], "int64")
+    with pytest.raises(ZeroDivisionError):
+        dc.check_view(d, t, "tensor(...)")
+
+
 def test_check_new_view_wants_a_new_object_with_the_root_as_base(dd):
     d, _ = dc.pair(dd, dc.nest(list(range(12)), (3, 4)), "int64")
     view = d[1:]

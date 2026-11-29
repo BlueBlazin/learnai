@@ -100,7 +100,7 @@ class Tensor:
 def zeros(*size, dtype=None, device=None): ...
 def ones(*size, dtype=None, device=None): ...
 def full(size, fill_value, dtype=None, device=None): ...
-def arange(start, end=None, step=1, dtype=None, device=None): ...
+def arange(start, end=None, step=None, dtype=None, device=None): ...
 ```
 
 Each returns a tensor that owns a new storage of exactly its elements: offset 0, contiguous strides, `_base` `None`. `device` goes through `_find_device`.
@@ -112,12 +112,15 @@ Each returns a tensor that owns a new storage of exactly its elements: offset 0,
 | `full(size, fill_value)` | `fill_value` | that of the Python scalar `fill_value`: bool, int64, or float32 |
 | `arange(start, end, step)` | `start + i * step` | int64 when `start`, `end`, and `step` are all ints, otherwise float32 |
 
-With `dtype=`, the elements are cast to it: `full((2,), 2.7, dtype=dd.int64)` holds `2`.
+With `dtype=`, the elements of `zeros`, `ones`, and `full` are cast to it: `full((2,), 2.7, dtype=dd.int64)` holds `2`. `arange` with `dtype=` has two rules of its own, below.
 
-- **`zeros` and `ones`** take the sizes as separate integers or as one tuple or list: `zeros(2, 3)`, `zeros((2, 3))`. `_unpack` handles both and raises `TypeError` when no size is given. `zeros(())` is a 0-d tensor. A negative size raises `RuntimeError`.
+- **`zeros` and `ones`** take the sizes as separate integers or as one tuple or list: `zeros(2, 3)`, `zeros((2, 3))`. `_unpack` handles both and raises `TypeError` when no size is given. `zeros(())` is a 0-d tensor. A negative size raises `RuntimeError`, whatever the other sizes are: `zeros(-2, -3)` and `zeros(-1, 0)` are errors, although the product of their sizes is not negative.
 - **`zeros`** runs no kernel, because a newly allocated buffer is already zero.
 - **`full`** takes `size` as a tuple or a list, and anything else raises `TypeError`: `full(2, 3)` is an error and not a tensor of two threes. A negative size raises `RuntimeError`. It sets its elements with one call of the `fill` kernel. `ones` does the same with the value 1.
-- **`arange(end)`** counts from 0. `arange(start, end, step)` has $\lceil (\text{end} - \text{start}) / \text{step} \rceil$ elements and never includes `end`. `step` may be negative: `arange(5, 0, -2)` is `[5, 3, 1]`. `arange(2, 2)` is empty. A `step` of 0 raises `RuntimeError`, and so does an `end` on the wrong side of `start` for the sign of `step`, as in `arange(5, 0)`.
+- **`arange(end)`** counts from 0, and the step is 1 when none is given. `arange(start, end, step)` stops before `end`. `step` may be negative: `arange(5, 0, -2)` is `[5, 3, 1]`. `arange(2, 2)` is empty. A `step` of 0 raises `RuntimeError`, and so does an `end` on the wrong side of `start` for the sign of `step`, as in `arange(5, 0)`. A `step` without an `end` raises `TypeError`: `arange(6, step=2)` is an error and not `arange(0, 6, 2)`. That is why the default of `step` is `None` and not 1.
+- **The number of elements** of `arange` is $\lceil (\text{end} - \text{start}) / \text{step} \rceil$. PyTorch computes it once, in double precision, whatever the dtype of the result, and a Python float is a double: `math.ceil((end - start) / step)`. So `arange(0, 1, 0.1)` has 10 elements, because `(1 - 0) / 0.1` is exactly `10.0`. A loop that adds `0.1` until it reaches 1 makes 11, because ten additions of `0.1` give `0.9999999999999999`. The rule cuts the other way too: `arange(1, 1.3, 0.1)` has 4 elements, because `(1.3 - 1) / 0.1` is `3.0000000000000004`.
+- **`arange` with `dtype=dd.int64`** and a float among its arguments takes the count from the arguments as given and then truncates `start` and `step` to ints before it computes the elements. `arange(0.5, 3, 0.7, dtype=dd.int64)` has $\lceil 2.5 / 0.7 \rceil = 4$ elements, and they are `0 + i * 0`: `[0, 0, 0, 0]`.
+- **`arange` with `dtype=dd.bool`** raises `RuntimeError`. PyTorch has no bool `arange` and raises `NotImplementedError` there, which is a subclass of `RuntimeError`; `dyad` raises a plain `RuntimeError`, because in this course `NotImplementedError` marks a stub.
 
 The front end still never touches a buffer. `clone` and `full` hand a `View` of the new tensor to the device, and the judge runs them on a device with opaque buffers and on one that counts kernel calls.
 
@@ -175,6 +178,7 @@ The factories:
 dd.arange(5)                  # tensor([0, 1, 2, 3, 4])           int64
 dd.arange(1, 2.5, 0.5)        # tensor([1.0000, 1.5000, 2.0000])  float32
 dd.arange(0, 5, 2.0)          # tensor([0., 2., 4.])              float32: one float is enough
+dd.arange(0, 1, 0.1).shape    # (10,)                             ceil(1 / 0.1), one division
 dd.full((2,), 3)              # tensor([3, 3])                    int64
 dd.full((2,), 3.5).dtype      # dyad.float32
 dd.ones(2, dtype=dd.int64)    # tensor([1, 1])
@@ -186,7 +190,7 @@ dd.ones(2, dtype=dd.int64)    # tensor([1, 1])
 - Tests call `strided_positions`, `fill`, and `copy` directly with `View` records that have unusual strides and offsets, strides of 0, sizes of 1 and 0, and no axes.
 - On a device that counts calls, `clone()` is one `copy` call, `full` and `ones` are one `fill` call each, `zeros` and a `contiguous()` that returns `self` are no kernel call, and none of them reads or writes single elements.
 - Tensors have at most 4 axes and a few hundred elements.
-- `arange` is tested with ints, and with floats when the dtype is a float dtype. PyTorch's `arange` has no bool version and computes an integer range from float arguments in its own way. The reference does not copy either behavior, and no case uses them.
+- `start`, `end`, and `step` of `arange` are ints and floats in the tests, never bools. The number of elements must be PyTorch's exactly. Float elements are compared within a tolerance of 2e-6 for float32 and 1e-12 for float64, relative for values above 1, because PyTorch's float elements differ from `start + i * step` in the last bit (`arange(0, 2, 0.1)` at index 9).
 - No NumPy and no PyTorch in your file.
 
 ## Why this matters
