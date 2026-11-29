@@ -638,6 +638,12 @@ Rules that came out of the first batches:
   function whose final version was lesson 2's solution. Check each cut reference for
   code the next lessons ask the learner to write; move the ownership, or use a hand-off
   line.
+- **Budget the lesson before cutting the library.** The first cut of `dyad` was by
+  mechanism only. Its first lesson had a 2,278-word statement and 22 functions to write,
+  and the owner asked on opening it whether all of that belonged in one lesson. It did
+  not; the chain was re-cut to the size budget of `CURRICULUM.md` 11.2. Set the budget
+  when the reference library is cut, and check each lesson's statement length and
+  function count against it at acceptance.
 - **Small batches at the start.** The first batch was three lessons and set the format;
   its review found two accepted wrong solutions, one rejected correct solution, and a
   statement that disagreed with its reference, in lessons that validated cleanly.
@@ -672,7 +678,8 @@ The complete reference library already exists and is tested against PyTorch: `li
 ## What each lesson needs
 
 **Statement** (house style of section 8, plus this area's rules):
-- Open by saying what the learner's library can do after this lesson that it could not before, and where the lesson sits (for example "Lesson 2 of 16, the memory group").
+- Open by saying what the learner's library can do after this lesson that it could not before, and which group the lesson is in ("the memory group"). Do not write the lesson's number: the app's header shows it.
+- **Size budget** (CURRICULUM 11.2, set by the owner on opening lesson 1): the statement is at most about 1,500 words (`wc -w statement.md`), everything included. Say each thing once; "What is already in your file" lists only what this lesson uses, in a few lines; the specification is a signature, the result, and the errors, without restating the mental model. If every tested behavior cannot be stated within the limit, the lesson is too big: do not pad and do not leave tested behavior unstated; finish it and report where it should be cut in two. Report each statement's word count.
 - **What is already in your file**: a short section listing the given definitions and earlier pieces this lesson relies on, so the learner need not re-read the file. In lesson 1 this section introduces the given code (the dtypes, `View`, the `Device` contract, the helpers) and says which of it matters now and which can wait.
 - The full specification of every piece: signature, result, errors (exception type; PyTorch's message where the tests check it). Every behavior a test checks is stated. State the fixed data layout the judge relies on (attribute names such as `_storage`, `shape`, `_strides`, `_offset`, `_base`) and any helper a later lesson uses by name (chain.toml's header lists five).
 - `## Mental model`: the mechanism, with ONE `[!CHECK]` prediction aimed at the most likely mistake, placed before the specification is used. Use the same picture and words as the primer: a flat storage, and an offset, a shape, and strides that say which cells a tensor covers.
@@ -754,7 +761,7 @@ You report. You change nothing in the repository.
    - Statement against tests: list every behavior a case checks that the statement does not state, and every statement claim no case checks.
    - Truth: run PyTorch 2.15 (it is installed) for every claim the statement and editorial make about PyTorch's behavior. For every PyTorch source file and function the editorial names, open it on GitHub (pytorch/pytorch) and confirm it exists and does what the editorial says.
    - The worked examples: recompute every number.
-5. **Judge the teaching** against the rules the course set for itself: docs/CURRICULUM.md section 11.2 and the 20 design rules at the end of docs/research/from-scratch-learning-science.md. In particular: is the domain explained fully with no programming hand-holding; does the `[!CHECK]` target the likeliest mistake; does the worked example fade across the lessons of a group; is the difficulty label right by the rubric of docs/PROBLEM_AUTHORING.md section 2; is anything "dumbed down" (a mechanism simplified away from what PyTorch does without saying so); is anything needlessly hard for a reason that teaches nothing.
+5. **Judge the teaching** against the rules the course set for itself: docs/CURRICULUM.md section 11.2 and the 20 design rules at the end of docs/research/from-scratch-learning-science.md. In particular: is the domain explained fully with no programming hand-holding; does the `[!CHECK]` target the likeliest mistake; does the worked example fade across the lessons of a group; is the difficulty label right by the rubric of docs/PROBLEM_AUTHORING.md section 2; is the lesson within the size budget of 11.2 (statement words, functions to write, one mechanism), and if not, where would you cut it; is anything "dumbed down" (a mechanism simplified away from what PyTorch does without saying so); is anything needlessly hard for a reason that teaches nothing.
 6. **Writing**: plain words, said once; no marketing language, slogans, or sales adjectives; no em-dashes; no noun phrase followed by a comma and a second phrase that only repeats it; no mention of NumPy's behavior in statements; American English.
 
 ## Commands (from the repository root; always pass the extras)
