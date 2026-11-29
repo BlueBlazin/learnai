@@ -1645,7 +1645,7 @@ computing (80 to 140), devices (150), milestone (160).
 | 10 | `dyad-storage-and-strides` | Storage, Shape, and Strides | medium 2 | numeric | - |
 | 20 | `dyad-index-views` | Indexing Makes Views | medium 2 | numeric, property | `dyad-storage-and-strides` |
 | 30 | `dyad-permute-squeeze` | Permute, Squeeze, Unsqueeze | easy 3 | numeric, property | `dyad-index-views` |
-| 40 | `dyad-contiguity` | Contiguity and the Strided Copy | medium 2 | numeric, property | `dyad-permute-squeeze` |
+| 40 | `dyad-contiguity` | Contiguity and the Strided Copy | medium 3 | numeric, property, cost | `dyad-permute-squeeze` |
 | 50 | `dyad-as-strided` | Every View Is `as_strided` | medium 2 | numeric, property | `dyad-contiguity` |
 | 60 | `dyad-expand-broadcast` | Expand and Broadcasting | medium 1 | numeric, property | `dyad-contiguity` |
 | 70 | `dyad-view-reshape` | `view` and `reshape` | hard 1 | numeric, property | `dyad-expand-broadcast` |
@@ -1826,6 +1826,17 @@ one-element integer or bool tensor of any rank); a Python bool as an index raise
 `x['a']` raise PyTorch's exception types; `size(dim)` and `stride(dim)` refuse a 0-d
 tensor. `dyad-storage-and-strides` is medium 2 (about 70 lines of logic). The lessons
 gained five mutants; the statements are the record.
+
+**Corrections from the second review (2026-12-01, lessons 40 and 50).**
+`dyad-contiguity` is medium 3 (about 64 lines of logic) and has a cost case: `clone` is
+one `copy` call, `full` and `ones` one `fill`, `zeros` no kernel. Fixed after the
+review: an `arange` that counted its elements with a loop was accepted; a hidden case
+used an input the statement did not define; negative sizes were checked only on their
+product; a wrong carry in the odometer was reported without the index; a failure in the
+gauntlet of `dyad-as-strided` did not name the operation that went wrong. The library
+now raises where PyTorch does for the `as_strided`, `unfold`, and `arange` arguments
+that it used to accept. Both reviews found every defect in lessons that validated
+cleanly, which is why every batch gets a cold review.
 
 ### 11.6 Track `backprop-by-hand` Backpropagation by Hand (order 320)
 
