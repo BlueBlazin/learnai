@@ -169,7 +169,7 @@ def check_chain(root: Path, problem: Problem, report: Report) -> None:
         report.checks.append(
             f"chain {chain.id}: reference and starter match the library; {stubs} stubs"
         )
-    if not plan.stubbed(lesson):
+    if not plan.stubbed(lesson) and not plan.handed(lesson):
         err(f"{where}: lesson {lesson.id} has no function in `pieces` or `extends`")
     for mutant in problem.mutant_paths():
         try:

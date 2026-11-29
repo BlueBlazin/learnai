@@ -20,6 +20,13 @@ class Tally:
         """How many values there are."""
         return len(self.values)
 
+    def summary(self, mean=False):
+        """The values as text, with ``mean`` followed by their mean."""
+        text = " ".join(map(str, self.values))
+        if mean:
+            return f"{text} (mean {self.mean()})"  # tally-mean
+        return text
+
     # ---- tally-total ----
 
     def total(self):

@@ -83,7 +83,7 @@ def test_load_chain_reads_the_manifest(plan):
 def test_a_bare_class_owns_its_unnamed_members(plan):
     first = lesson(plan, "tally-count")
     assert [u.name for u in plan.units_of(first, "pieces")] == [
-        "Tally", "Tally.__init__", "Tally.count", "tally",
+        "Tally", "Tally.__init__", "Tally.count", "Tally.summary", "tally",
     ]  # fmt: skip
     assert [u.name for u in plan.units_of(first, "given")] == ["LIMIT"]
 
@@ -157,7 +157,8 @@ def test_starter_keeps_given_definitions_and_attached_comments(plan):
     assert "# The one place that divides.\ndef mean(values):" in text
     assert stubs(text) == {"Tally.mean", "mean"}
     first = plan.starter_text(lesson(plan, "tally-count"))
-    assert "LIMIT = 1000" in first and stubs(first) == {"Tally.__init__", "Tally.count", "tally"}
+    assert "LIMIT = 1000" in first
+    assert stubs(first) == {"Tally.__init__", "Tally.count", "Tally.summary", "tally"}
 
 
 def test_starter_leaks_reports_a_body_that_is_not_a_stub(plan):
@@ -166,6 +167,93 @@ def test_starter_leaks_reports_a_body_that_is_not_a_stub(plan):
         "Tally.total",
         "tally",
     ]
+
+
+# -- hand-off lines ----------------------------------------------------------------------
+
+
+def test_a_hand_off_line_is_a_stub_line_before_its_lesson(plan):
+    first, second, third = plan.chain.lessons
+    line = 'return f"{text} (mean {self.mean()})"  # tally-mean'
+    stub = "            raise NotImplementedError  # tally-mean\n"
+    for item in (first, second):
+        text = plan.reference_text(item)
+        assert stub in text and line not in text
+        module = run_module(text)
+        assert module["tally"](1, 2).summary() == "1 2"  # the path of the earlier lessons
+        with pytest.raises(NotImplementedError):
+            module["tally"](1, 2).summary(mean=True)
+    assert stub in plan.starter_text(second)
+    assert line in plan.reference_text(third) and stub not in plan.reference_text(third)
+
+
+def test_a_lesson_id_on_a_compound_header_is_left_alone(plan):
+    header = "    if len(values) == 1 and isinstance(values[0], (list, tuple)):  # tally-total\n"
+    for item in plan.chain.lessons:
+        assert header in plan.reference_text(item)
+    marks = {(m.function, m.lesson, m.simple) for m in plan.hand_offs}
+    assert marks == {("Tally.summary", "tally-mean", True), ("tally", "tally-total", False)}
+
+
+def test_starter_keeps_a_function_extended_only_in_hand_off_lines(plan):
+    second, third = plan.chain.lessons[1:]
+    assert plan.handed(third) == ["Tally.summary"] and plan.handed(second) == []
+    assert plan.stubbed(third) == ["Tally.mean", "mean"]  # `Tally.summary` is not stubbed
+    assert plan.stubbed(second) == ["Tally.total", "tally"]  # no hand-off line: stubbed whole
+    starter = plan.starter_text(third)
+    before = chains.Outline(plan.reference_text(second)).name_lines("Tally.summary")
+    assert chains.Outline(starter).name_lines("Tally.summary") == before
+    assert '        text = " ".join(map(str, self.values))\n' in starter
+    assert "            raise NotImplementedError  # tally-mean\n" in starter
+    assert stubs(starter) == {"Tally.mean", "mean"}
+    assert chains.starter_leaks(plan, third, starter) == []
+    # The reference gives the hand-off line away; so does a starter that stubs nothing.
+    assert chains.starter_leaks(plan, third, plan.reference_text(third)) == [
+        "Tally.mean", "mean", "Tally.summary",
+    ]  # fmt: skip
+
+
+def test_hand_offs_cover_multi_line_and_one_line_statements():
+    text = (
+        "def f(x):\n"
+        "    if x: return g(x)  # two\n"
+        "    value = h(\n        x,\n    )  # two\n"
+        "    note = '# two'\n"
+        "    # two\n"
+        "    return value  # one\n"
+    )
+    out = chains.stub_hand_offs(text, {"two"})
+    assert out == (
+        "def f(x):\n"
+        "    if x: raise NotImplementedError  # two\n"
+        "    raise NotImplementedError  # two\n"
+        "    note = '# two'\n"
+        "    # two\n"
+        "    return value  # one\n"
+    )
+    assert chains.stub_hand_offs(text, {"two"}, within={"g"}) == text
+    assert chains.stub_hand_offs("x = 1  # two\n", {"two"}) == "x = 1  # two\n"  # not in a function
+
+
+def test_a_hand_off_needs_the_function_under_extends(root):
+    errors = manifest_errors(root, 'extends = ["Tally.summary"]', "extends = []")
+    (error,) = errors
+    assert error == (
+        "`Tally.summary` hands off to tally-mean (line 27), so lesson tally-mean must list it "
+        "under `extends`"
+    )
+
+
+def test_adopt_replaces_a_handed_function_and_seed_leaves_the_learners(plan):
+    second, third = plan.chain.lessons[1:]
+    mine = plan.reference_text(second).replace(
+        "raise NotImplementedError  # tally-mean", 'raise NotImplementedError("later")'
+    )
+    seeded = chains.seed(plan, third, mine).text
+    assert 'raise NotImplementedError("later")' in seeded  # the learner changes their own
+    adopted = chains.adopt(plan, third, seeded)
+    assert "Tally.summary" in adopted.extra["replaced"]
+    assert run_module(adopted.text)["tally"](1.0, 3.0).summary(mean=True) == "1.0 3.0 (mean 2.0)"
 
 
 def test_a_piece_that_is_an_assignment_is_left_out_of_the_starter(root):
@@ -299,7 +387,8 @@ def test_seed_puts_method_stubs_at_the_end_of_an_existing_class(plan):
     result = chains.seed(plan, lesson(plan, "tally-total"), LEARNER_COUNT)
     assert result.extra["added"] == ["Tally.total"] and result.extra["parsed"]
     text = result.text
-    assert "return n  # my own loop\n\n    def total(self):" in text
+    assert "return n  # my own loop\n\n    # ---- tally-total ----\n\n    def total(self):" in text
+    assert text.count("# ---- tally-total ----") == 1
     assert text.index("def total(self)") < text.index("def tally(")
     assert stubs(text) == {"Tally.total"}
     # A name the base defines is left alone, also one this lesson extends.
@@ -311,8 +400,13 @@ def test_seed_puts_method_stubs_at_the_end_of_an_existing_class(plan):
 def test_seed_appends_functions_and_given_names_at_the_end_with_their_imports(plan):
     base = chains.adopt(plan, lesson(plan, "tally-total"), LEARNER_COUNT).text
     result = chains.seed(plan, lesson(plan, "tally-mean"), base)
-    assert result.extra["added"] == ["Tally.mean", "EMPTY_MEAN", "mean"]
+    assert result.extra["added"] == ["Tally.summary", "Tally.mean", "EMPTY_MEAN", "mean"]
     text = result.text
+    # One banner in each place: above the first method put into the class, and above
+    # the first definition appended to the file.
+    assert text.count("# ---- tally-mean ----") == 2
+    assert "\n\n    # ---- tally-mean ----\n\n    def summary(self, mean=False):" in text
+    assert "\n\n\n# ---- tally-mean ----\n\n\nEMPTY_MEAN = 0.0\n\n\n# The one place" in text
     assert text.rstrip().endswith("def mean(values):\n"
                                   '    """The mean of a list; ``EMPTY_MEAN`` for an empty one."""\n'
                                   "    raise NotImplementedError")  # fmt: skip
@@ -406,7 +500,8 @@ def test_adopt_replaces_the_pieces_and_inserts_what_is_missing(plan):
 def test_adopt_of_a_class_piece_replaces_its_members_in_place(plan):
     result = chains.adopt(plan, lesson(plan, "tally-count"), LEARNER_COUNT)
     assert result.extra["replaced"] == ["Tally.__init__", "Tally.count", "tally"]
-    assert result.extra["inserted"] == []  # LIMIT is given: there already, so left alone
+    # LIMIT is given: there already, so left alone.
+    assert result.extra["inserted"] == ["Tally.summary"]
     assert "LIMIT = 10  # mine" in result.text and "my own loop" not in result.text
     assert '"""Keep a copy of ``values``."""' in result.text
 
@@ -439,10 +534,12 @@ def test_blank_stubs_the_pieces_and_keeps_the_learners_signatures(plan):
     learner = LEARNER_COUNT.replace("def count(self):", 'def count(self):\n        """Mine."""')
     result = chains.blank(plan, lesson(plan, "tally-count"), learner)
     assert result.extra == {
-        "blanked": ["Tally.__init__", "Tally.count", "tally"], "inserted": [], "skipped": [],
-    }  # fmt: skip
+        "blanked": ["Tally.__init__", "Tally.count", "tally"],
+        "inserted": ["Tally.summary"],
+        "skipped": [],
+    }
     text = result.text
-    assert stubs(text) == {"Tally.__init__", "Tally.count", "tally"}
+    assert stubs(text) == {"Tally.__init__", "Tally.count", "Tally.summary", "tally"}
     assert 'def count(self):\n        """Mine."""\n        raise NotImplementedError' in text
     assert "my own loop" not in text and 'return "mine"' in text and "LIMIT = 10  # mine" in text
 
@@ -970,6 +1067,26 @@ def test_the_dyad_chain_cuts_cleanly():
             assert starter != reference
         blanked = chains.blank(plan, item, reference).text
         assert chains.adopt(plan, item, blanked).text == reference
+    # The three functions that hand off: a stub line before the marked lesson, the
+    # library's line from it on, and a complete function in that lesson's starter.
+    by_id = {item.id: item for item in chain.lessons}
+    assert {(m.function, m.lesson) for m in plan.hand_offs if m.simple} == {
+        ("Tensor.__getitem__", "dyad-index-tensors"),
+        ("Tensor.__setitem__", "dyad-index-tensors"),
+        ("Tensor.__setitem__", "dyad-inplace"),
+        ("Tensor.to", "dyad-devices"),
+    }
+    second = plan.reference_text(by_id["dyad-index-views"])
+    assert second.count("raise NotImplementedError  # dyad-inplace") == 2
+    assert second.count("raise NotImplementedError  # dyad-index-tensors") == 2
+    assert "_getitem_tensors" not in second.replace("``_getitem_tensors``", "")
+    inplace = plan.starter_text(by_id["dyad-inplace"])
+    assert plan.handed(by_id["dyad-inplace"]) == ["Tensor.__setitem__"]
+    assert inplace.count("raise NotImplementedError  # dyad-inplace") == 2
+    assert "storage.device.write(storage.buffer, target._offset, value)" in inplace
+    assert "target.copy_(value)  # dyad-inplace" in plan.reference_text(by_id["dyad-inplace"])
+    assert "Storage.__init__" in plan.stubbed(by_id["dyad-devices"])
+    assert plan.handed(by_id["dyad-devices"]) == ["Tensor.to"]
 
 
 def test_dyad_library_tests():

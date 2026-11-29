@@ -5354,9 +5354,11 @@ given = []
 - **`given`**: what the starter hands over complete (the data layout, constants, a
   formatter that is not the point of the lesson).
 - **`extends`**: functions owned by an earlier lesson that this lesson changes. The
-  library holds one version of each function, the final one, and it must also be
-  correct before the change is needed. Mark the lines of the later lesson with a
-  comment (`# tally-total`), as the libraries do.
+  library holds one version of each function, the final one. Mark the lines of the
+  later lesson with a trailing comment that is exactly its id (`# tally-total`). There
+  are two kinds of marked line (next heading): a hand-off line, which is cut out of
+  earlier lessons, and a marked `if` line, which stays in every lesson and so must be
+  correct before the change is needed.
 - Every definition of the library is in exactly one lesson's `pieces` or `given`.
   Statements that define no name (the module docstring, imports, a registration such as
   `_devices["python"] = PythonDevice()`) are in every lesson, so they may use only what
@@ -5365,19 +5367,59 @@ given = []
 
 The cut must leave a working library at every lesson: the library without the `pieces`
 and `given` of later lessons imports, and the cases of that lesson and of every earlier
-one pass on it. A function may call into a later lesson only on a path that an earlier
-lesson's cases never take (the branch for tensor indices in `Tensor.__getitem__`).
-`learnai validate` checks this, lesson by lesson, through the regression rows.
+one pass on it. `learnai validate` checks this, lesson by lesson, through the regression
+rows.
+
+### Hand-off lines
+
+A function of an early lesson often has a path that a later lesson writes: the branch
+for tensor indices in `Tensor.__getitem__`, the summary with a mean in the fixture's
+`Tally.summary`. Write that path as one simple statement (an expression statement, a
+`return`, or an assignment) that calls into the later lesson, and end it with the later
+lesson's id as a comment:
+
+```python
+def summary(self, mean=False):
+    text = " ".join(map(str, self.values))
+    if mean:
+        return f"{text} (mean {self.mean()})"  # tally-mean
+    return text
+```
+
+- In the reference and the starter of every lesson **before** the marked one, the
+  statement is replaced by `raise NotImplementedError  # tally-mean` at the same
+  indentation. The earlier lesson's statement can then say "raise `NotImplementedError`
+  on this path", its reference does exactly that, and its cases can test it.
+- **From the marked lesson on**, the line is the library's.
+- The marked lesson lists the function under `extends`; `chain.toml` is in error if it
+  does not. When the hand-off lines marked with the lesson's id are the only lines of
+  the function that carry its id, the lesson's starter keeps the function complete, as
+  the previous lesson's reference has it, and the learner replaces the stub lines.
+- A lesson id on the header of a compound statement (`if ...:  # tally-total`) is not a
+  hand-off line. The line stays in every lesson, and the starter of the lesson that
+  extends the function stubs the function whole. Use it when the change is a new branch
+  and not one statement.
+- Only a trailing comment that is exactly a lesson id counts, and only inside a
+  function. Keep the statement free of side effects that the earlier lesson needs: the
+  whole statement goes.
+
+Say in the statement of the early lesson which paths raise `NotImplementedError` and
+that each is one line, and in the statement of the marked lesson which lines to
+replace. Overlay mutants of the early lesson that replace such a function carry the
+stub lines, as its reference does.
 
 ### What is generated
 
 - **`reference/python.py`**: the library with the definitions of later lessons removed,
   the comment lines directly above a removed definition with it, a section banner (a
   comment block set off by blank lines) when everything under it is removed, and the
-  imports that nothing left uses. The last lesson's reference is the library itself.
+  imports that nothing left uses. Each hand-off line to a later lesson is a stub line.
+  The last lesson's reference is the library itself.
 - **`starter/python.py`**: the reference with each function of this lesson's `pieces`
   and `extends` reduced to a stub: decorators, signature, and docstring kept, the body
-  replaced by `raise NotImplementedError`. A piece that is an assignment cannot be a
+  replaced by `raise NotImplementedError`. A function under `extends` that the lesson
+  changes only in hand-off lines is the exception: it is kept complete, with those
+  lines as stub lines. A piece that is an assignment cannot be a
   stub, so the starter leaves it out; say in the statement that the learner defines
   it, or list it under `given`. `given` definitions are complete. Imports are again
   only those the file itself uses, so a starter does not hint at an implementation by
@@ -5421,8 +5463,12 @@ in `docs/ARCHITECTURE.md` section 3.7). They merge by name:
 
 - `seed` adds this lesson's stubs and given definitions to the learner's file of the
   previous lesson. A method goes at the end of its class, a function or assignment at
-  the end of the file. A name the file already defines is left alone, also a function
-  this lesson extends: the learner changes their own version.
+  the end of the file. One comment line that names the lesson, written like the
+  library's banners (`# ---- tally-total ----`), goes above the first definition put
+  into each class and above the first one appended to the file, so the learner can
+  find what is new. A name the file already defines is left alone, also a function
+  this lesson extends: the learner changes their own version, which holds their own
+  `raise NotImplementedError` lines if they followed the earlier statement.
 - `adopt` replaces the learner's definitions of this lesson's `pieces` and `extends`
   with the reference's, in place, and inserts those the file lacks. Everything else in
   the file stays, including the learner's helpers.
@@ -5546,7 +5592,8 @@ Every function takes the library as its first argument: `dd = ctx.solution`.
 | `dc.strided_pair(dd, rng, shape, dtype, device)` | the same as permuted, stepped views with an offset (needs slicing and `permute`) |
 | `dc.raw_pair(dd, flat, shape, strides, offset, dtype, device)` | a tensor laid directly over flat storage: `dd.Tensor(dd.Storage(...), ...)` and `torch.tensor(flat).as_strided(...)`; works from the first lesson |
 | `dc.check(d, t, what, exact=False, rule=None, dd=None)` | shape, dtype, values (floats within the dtype's tolerance) |
-| `dc.check_view(d, t, what, root=(d0, t0), rule=None, dd=None)` | shape, dtype, strides, offset, contiguity, exact values; with `root`, shared storage and `_base` |
+| `dc.check_view(d, t, what, root=(d0, t0), rule=None, dd=None)` | shape, dtype, strides, offset, contiguity, exact values; with `root`, shared storage and `_base`, and `d` must not be `d0` itself unless `t` is `t0` itself |
+| `dc.check_new_view(d, source, what)` | `d` is a new tensor object over the storage of the dyad tensor `source`, with the root as `_base`; for operations that change nothing in the record (`x[...]`, `x.transpose(1, 1)`), where PyTorch returns a new view too |
 | `dc.check_fresh(d, what)` | `d` owns a storage of exactly its elements |
 | `dc.both(dyad_call, torch_call, what)` | runs both; returns `(d, t)`, or `None` when both raise the same kind of error (`IndexError`, `ValueError`, `TypeError`, `RuntimeError`); fails when only one raises |
 | `dc.check_raises(dyad_call, torch_call, what)` | both must raise the same kind |
@@ -5627,7 +5674,9 @@ Besides everything in section 1:
 - `reference/python.py` and `starter/python.py` are exactly what `learnai chain build`
   gives.
 - The starter holds only stubs for this lesson's functions (it gives nothing of the
-  lesson away), and the lesson has at least one function to write.
+  lesson away), and the lesson has at least one function to write. A function that
+  the lesson extends in hand-off lines must equal the previous lesson's reference,
+  where those lines are stub lines.
 - The reference is accepted on a full submit, regression included. The starter imports
   and is rejected by this lesson's own cases.
 - Every overlay mutant applies to the reference and is rejected by this lesson's own

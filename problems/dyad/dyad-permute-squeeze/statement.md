@@ -2,6 +2,8 @@ After this lesson your library can reorder the axes of a tensor with `permute`, 
 
 ## What is already in your file
 
+The five stubs of this lesson are at the end of your `Tensor` class, under the comment line `# ---- dyad-permute-squeeze ----`. They use:
+
 - `Tensor._make_view(shape, strides, offset)` from lesson 2 returns a tensor over the same storage and sets `_base` to the root. Every function of this lesson ends in one call of it.
 - The record of a tensor: `shape`, `_strides`, `_offset`.
 - `_normalize_dim(dim, ndim)` (given) wraps a negative axis number and raises PyTorch's `IndexError` when it is outside `[-ndim, ndim - 1]`. For `ndim = 0` it accepts 0 and -1.
@@ -13,7 +15,7 @@ In the address formula each axis contributes one term, `index * stride`, and the
 
 ![Two records over one storage: the second lists the axes of the first in the opposite order.](assets/two-records.svg)
 
-That is all a transpose is. `x.permute(1, 0)` in Figure 1 has the same six cells as `x` and the same two (size, stride) pairs, `(2, 3)` and `(3, 1)`, listed in the other order. Its element `[j, i]` is at $0 + j \cdot 1 + i \cdot 3$, which is where `x[i, j]` is. No element moved, and no element was read.
+That is all a transpose is. `x.permute(1, 0)` in Figure 1 has the same six cells as `x` and the same two axes, one of size 2 with stride 3 and one of size 3 with stride 1, listed in the other order. Its element `[j, i]` is at $0 + j \cdot 1 + i \cdot 3$, which is where `x[i, j]` is. No element moved, and no element was read.
 
 An axis of size 1 only ever has index 0, so its term is always 0. Removing such an axis, or inserting one anywhere, changes no address.
 
@@ -32,22 +34,22 @@ class Tensor:
     def unsqueeze(self, dim): ...
 ```
 
-Every result is a view made with `_make_view`: same storage, same offset, `_base` the root. In every argument a negative axis number counts from the end. No NumPy and no PyTorch in your file.
+Every result is a view made with `_make_view`: same storage, same offset, `_base` the root. That holds also when the record does not change: `x.transpose(1, 1)`, `x.permute(0, 1, 2)`, and a `squeeze` that removes nothing return a new tensor object, as in PyTorch, and never `x` itself. In every argument a negative axis number counts from the end.
 
-**`permute(*dims)`**. Axis `k` of the result is axis `dims[k]` of `self`: it has that axis's size and that axis's stride. `dims` is given as separate arguments or as one tuple or list, and must name every axis exactly once.
+**`permute(*dims)`**. Axis `k` of the result is axis `dims[k]` of `self`: it has that axis's size and that axis's stride. `dims` is given as separate arguments or as one tuple or list, and must name every axis exactly once. A 0-d tensor has no axis to name, and its permutation is written `permute(())`.
 
 - A wrong number of entries raises `RuntimeError`.
 - An entry out of range raises `IndexError`.
 - A repeated axis raises `RuntimeError`. `-1` and `ndim - 1` are the same axis.
 
-**`transpose(dim0, dim1)`** swaps two axes and keeps the others. `transpose(d, d)` returns a view with the record unchanged. An axis out of range raises `IndexError`. On a 0-d tensor, where both arguments can only be 0 or -1, it returns a 0-d view.
+**`transpose(dim0, dim1)`** swaps two axes and keeps the others. `transpose(d, d)` returns a new view with the record unchanged. An axis out of range raises `IndexError`. On a 0-d tensor, where both arguments can only be 0 or -1, it returns a 0-d view.
 
 **`mT`** is a property: the view with the last two axes swapped. A tensor with one axis raises `RuntimeError`. A 0-d tensor returns itself, which PyTorch also does, with a deprecation warning.
 
 **`squeeze(dim=None)`** removes axes of size 1, each with its stride.
 
 - `squeeze()` removes all of them.
-- `squeeze(dim)` removes that axis if its size is 1. If its size is not 1, the result is a view with the record unchanged. That is not an error.
+- `squeeze(dim)` removes that axis if its size is 1. If its size is not 1, the result is a new view with the record unchanged. That is not an error.
 - `squeeze((d0, d1, ...))` with a tuple or list does the same for each named axis. Naming an axis twice raises `RuntimeError`.
 - An axis out of range raises `IndexError`.
 

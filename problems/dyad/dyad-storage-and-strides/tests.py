@@ -9,7 +9,8 @@ Which case is written for which mutant:
     strides_ignored, offset_ignored, tolist_assumes_contiguous   worked_example
     item_reads_first_cell                                        item_and_bool
     byte_strides                                                 from_nesting
-    float_default_float64, bool_read_as_int                      dtypes
+    float_default_float64, bool_read_as_int, dtype_from_last_value   dtypes
+    version_not_from_storage                                     storage_fields
     ragged_accepted                                              ragged_nesting
     uses_numpy                                                   every case (forbidden_source)
 """
@@ -127,7 +128,10 @@ def dtypes(ctx):
     same(dd.tensor([[3]]).item(), 3, "dd.tensor([[3]]).item()", kinds)
     same(dd.tensor(2, dtype=dd.float32).item(), 2.0, "dd.tensor(2, dtype=dd.float32).item()", kinds)
     infer = "without dtype: all bools give bool, bools and ints give int64, any float gives float32"
-    for data in [[True, False], [True, 2], [1, 2, 3], [1, 2.5, True], 3, 2.5, True, [[1.5], [2]]]:
+    for data in [
+        [True, False], [True, 2], [2, True], [1, 2, 3], [1, 2.5, True], [2.5, 1, True],
+        [[2, True], [False, 3]], [True, 0.5], 3, 2.5, True, [[1.5], [2]],
+    ]:  # fmt: skip
         d, t = dd.tensor(data), torch.tensor(data)
         dc.check_view(d, t, f"dd.tensor({data})", dd=dd, rule=infer)
     cast = "with dtype, each value is cast: to int64 by truncating toward zero, to bool by `!= 0`"
@@ -183,6 +187,18 @@ def accessors(ctx):
         "len() of a 0-d tensor",
         "a 0-d tensor has no axis 0, so len raises TypeError",
     )
+    none = "a 0-d tensor has no axis: size(dim) and stride(dim) raise IndexError for every dim"
+    for dim in (0, -1, 1):
+        dc.check_raises(
+            lambda: zero_d.size(dim), lambda: zero_t.size(dim), f"size({dim}) of a 0-d tensor", none
+        )
+        dc.check_raises(
+            lambda: zero_d.stride(dim),
+            lambda: zero_t.stride(dim),
+            f"stride({dim}) of a 0-d tensor",
+            none,
+        )
+    same((zero_d.size(), zero_d.stride()), ((), ()), "(size(), stride()) of a 0-d tensor", stored)
 
 
 @case("item() and bool() read the one element at the offset", public=True)
@@ -383,6 +399,13 @@ def storage_fields(ctx):
         "size of Storage(device, dd.bool)",
         "size defaults to 0",
     )
+    both = dd.Storage(device, dd.int64, size=7, values=[1, 2, 3])
+    same(
+        (both.size, both.tolist()),
+        (3, [1, 2, 3]),
+        "(size, tolist()) of Storage(device, dd.int64, size=7, values=[1, 2, 3])",
+        "with values, size is len(values), whatever `size` was passed",
+    )
     d = dd.Tensor(filled, (3,))
     same(
         (d.stride(), d.storage_offset()),
@@ -400,6 +423,15 @@ def storage_fields(ctx):
         ((1, 3), (5, 1)),
         "(shape, stride()) of Tensor(storage, [1, 3], [5, 1], 0)",
         "shape and strides are stored as tuples",
+    )
+    # Nothing writes in this lesson, so the counter is moved by hand to see who reads it.
+    other = dd.Tensor(filled, (2,), (1,), 1)
+    filled._version = 5
+    same(
+        (d._version, other._version),
+        (5, 5),
+        "`_version` of two tensors over a storage whose `_version` is 5",
+        "a tensor's `_version` is read from its storage, so every tensor over it reports the same",
     )
 
 

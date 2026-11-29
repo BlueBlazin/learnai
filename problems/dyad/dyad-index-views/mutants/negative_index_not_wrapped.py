@@ -4,7 +4,7 @@ class Tensor:
     def __getitem__(self, index):
         index = index if isinstance(index, tuple) else (index,)
         if _has_tensor_index(index):
-            return self._getitem_tensors(index)  # dyad-index-tensors
+            raise NotImplementedError  # dyad-index-tensors
         specified = sum(1 for item in index if item is not None and item is not Ellipsis)
         if specified > self.ndim:
             raise IndexError(f"too many indices for tensor of dimension {self.ndim}")

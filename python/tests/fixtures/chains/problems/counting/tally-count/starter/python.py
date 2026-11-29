@@ -18,6 +18,10 @@ class Tally:
         """How many values there are."""
         raise NotImplementedError
 
+    def summary(self, mean=False):
+        """The values as text, with ``mean`` followed by their mean."""
+        raise NotImplementedError
+
 
 # ---- tally-count ----
 

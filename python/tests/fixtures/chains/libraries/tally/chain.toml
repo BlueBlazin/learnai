@@ -23,5 +23,5 @@ id = "tally-mean"
 order = 30
 title = "Mean"
 pieces = ["Tally.mean", "mean"]
-extends = []
+extends = ["Tally.summary"]
 given = ["EMPTY_MEAN"]

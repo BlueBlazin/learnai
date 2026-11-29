@@ -6,17 +6,17 @@ The starter holds about 200 lines of finished code. You do not need to read all 
 
 Read now:
 
-- **`DType`** and the four dtypes `float32`, `float64`, `int64`, `bool`. A dtype has a `name`, a `typecode` (the `array.array` code that stores it), an `itemsize` in bytes, and a `python_type` that converts a Python value the way a cast does: `float`, `int` (truncates toward zero), or Python's `bool` (true for anything nonzero). After the line `bool = DType(...)` the name `bool` means the dtype. Python's own `bool` is `builtins.bool`.
+- **`DType`** and the four dtypes `float32`, `float64`, `int64`, `bool`. A dtype has a `name`, a `typecode` (the `array.array` code that stores it), an `itemsize` in bytes, a `category` (0 for bool, 1 for integers, 2 for floats: a higher category wins when dtypes are mixed), and a `python_type` that converts a Python value the way a cast does: `float`, `int` (truncates toward zero), or Python's `bool` (true for anything nonzero). After the line `bool = DType(...)` the name `bool` means the dtype. Python's own `bool` is `builtins.bool`.
 - **`_PYTHON_TYPE`**, the same conversion looked up by typecode. A buffer knows its typecode, so the device can cast without being told the dtype.
 - **The memory half of `Device`**: `allocate`, `upload`, `download`, `read`, and `write`, with their docstrings. This is the contract you implement in `PythonDevice`.
 - **`_find_device(spec)`**, which turns `None`, a registered name, or a `Device` into a `Device`. `None` means the device registered as `"python"`.
-- **`_normalize_dim(dim, ndim)`**, which wraps a negative axis number and raises PyTorch's `IndexError` when it is out of range.
+- **`_normalize_dim(dim, ndim)`**, which wraps a negative axis number and raises PyTorch's `IndexError` when it is out of range. With `ndim = 0` it accepts 0 and -1, which later lessons need.
 
 Skip until the lesson that needs it:
 
 - The kernels of `Device` (`fill` through `put_add`) and the `View` record they take. Lesson 4 writes the first two kernels.
 - `_unpack` and `_has_tensor_index`, helpers for later lessons.
-- `_format_tensor` and `Tensor.__repr__`. They print a tensor the way PyTorch does and work as soon as your `tolist()`, `numel()`, `ndim`, and `dtype` do. `print(t)` is then your debugging tool.
+- `_format_tensor` and `Tensor.__repr__`. They print a tensor in PyTorch's layout and work as soon as your `tolist()`, `numel()`, `ndim`, and `dtype` do. `print(t)` is then your debugging tool. Floats are always printed with four decimals, so very large and very small values look different from PyTorch, which switches to scientific notation.
 
 The starter does not import `array`. Add `import array` yourself.
 
@@ -102,7 +102,7 @@ The constructor stores what it is given and checks nothing. It sets `_storage`, 
 |---|---|
 | `dtype` (property) | the dtype of the storage |
 | `ndim` (property), `dim()` | the number of axes |
-| `_version` (property) | the storage's `_version` |
+| `_version` (property) | the storage's `_version`, read from the storage each time |
 | `size(dim=None)` | `shape`, or the size of axis `dim` |
 | `stride(dim=None)` | the strides as a tuple, or the stride of axis `dim` |
 | `storage_offset()` | the offset |
@@ -112,7 +112,7 @@ The constructor stores what it is given and checks nothing. It sets `_storage`, 
 | `bool(t)` | the truth of that one element |
 | `tolist()` | the elements as nested lists of Python values |
 
-- In `size(dim)` and `stride(dim)` a negative `dim` counts from the end, and a `dim` outside `[-ndim, ndim - 1]` raises `IndexError`. `_normalize_dim` does both.
+- In `size(dim)` and `stride(dim)` a negative `dim` counts from the end, and a `dim` outside `[-ndim, ndim - 1]` raises `IndexError`. `_normalize_dim` does both. A 0-d tensor has no axis, so on it `size(dim)` and `stride(dim)` raise `IndexError` for every `dim`, 0 and -1 included. That is PyTorch's behavior, and these two methods have to make the check themselves, because `_normalize_dim` accepts 0 and -1 there.
 - `item()` and `bool(t)` accept any number of axes as long as there is exactly one element, so `(1, 1)` is fine. Any other element count, 0 included, raises `RuntimeError`.
 - `tolist()` nests one level per axis and reads element $(i_0, \ldots, i_k)$ through the address formula. A 0-d tensor gives the bare value. An axis of size 0 gives an empty list at its depth.
 - `item()` and `tolist()` return the Python values the device's `read` returns.
@@ -128,14 +128,14 @@ def _flatten_nested(data): ...
 
 - The shape is the nesting: `[[1, 2, 3], [4, 5, 6]]` has shape `(2, 3)`, a bare number has shape `()`, `[]` has shape `(0,)`, and `[[], []]` has shape `(2, 0)`.
 - The result owns a new storage that holds exactly the elements in row-major order, with contiguous strides and offset 0.
-- Without `dtype`, the dtype comes from the values: all bools give `bool`, bools and ints give `int64`, and one float anywhere gives `float32`. No values at all give `float32`.
+- Without `dtype`, the dtype comes from all the values, in any order: all bools give `bool`, bools and ints give `int64` (`[2, True]` as much as `[True, 2]`), and one float anywhere gives `float32`. No values at all give `float32`. In terms of `DType.category`, the result is the dtype of the highest category among the values.
 - With `dtype`, every value is cast to it.
 - `device` goes through `_find_device`.
 - Ragged nesting is refused. Lists at one depth that differ in length raise `ValueError` (`[[1, 2], [3]]`). A number beside a list raises `TypeError` (`[[1, 2], 3]`).
 
 `_flatten_nested(data)` is the helper the reference uses for the first two points: it returns the pair `(shape, flat)`. Write it, or leave its stub alone and structure `tensor` your own way. Nothing else calls it.
 
-No NumPy and no PyTorch in your file. The library is pure Python on the standard library.
+The library is pure Python on the standard library.
 
 ## Example
 
@@ -176,6 +176,7 @@ dd.tensor([0.1]).item()                  # 0.10000000149011612
 - Results are compared with PyTorch 2.15 exactly: shape, dtype, strides, offset, and every value with its Python type.
 - Tests build tensors directly with `Tensor(storage, shape, strides, offset)`. Strides may be 0 or larger than any contiguous stride, and the storage may be longer than the tensor needs.
 - Tensors have at most 4 axes and a few hundred elements.
+- The values given to `dd.tensor` are Python bools, ints inside the int64 range, and floats. The docstrings of `tensor` and `_flatten_nested` say what the reference does with an int outside that range and with a string; neither is tested.
 - No NumPy and no PyTorch in your file.
 
 ## Why this matters

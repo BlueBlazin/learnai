@@ -69,6 +69,7 @@ def unsqueeze(self, dim):
 - **`squeeze(dim)` removing every axis of size 1** (`squeeze_dim_drops_all`). The argument must limit which axes are candidates.
 - **`unsqueeze` with a negative `dim` wrapped against `ndim`** (`unsqueeze_negative_off_by_one`). `unsqueeze(-1)` then inserts before the last axis: shape `(2, 3, 1, 4)` where `(2, 3, 4, 1)` is right. The result has `ndim + 1` positions, and `-1` means the last of those.
 - **Stride 1 for the new axis** (`unsqueeze_stride_one`). Every read is still right. The record no longer matches PyTorch's, which shows in `stride()`.
+- **Returning `self` when nothing changes** (`unchanged_view_is_self`). `x.transpose(1, 1)` and `x.squeeze(0)` on an axis that is not 1 have the record of `x`. PyTorch still returns a new view there, with `_base` set, and so does every function here, because each one ends in `_make_view` without asking whether anything changed.
 - **Copying** (`permute_copies`). Building a new tensor with the elements in their new order returns the right values and loses the view: a write to the result no longer reaches `x`, and the cost grows with the number of elements.
 
 ## Complexity

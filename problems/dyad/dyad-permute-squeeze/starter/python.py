@@ -14,9 +14,8 @@ The library has two halves.
   ``Device`` is the whole contract. ``PythonDevice`` implements it with
   ``array.array`` buffers and Python loops.
 
-The file is the reference for the 16 lessons of the course. Inside each class, and
-then among the module functions, the code is ordered by lesson. ``chain.toml`` names
-the lesson that owns every definition.
+Inside each class, and then among the module functions, the code stands in the order
+it was written in. A comment line of dashes with a name in it heads each part.
 """
 
 import array
@@ -284,7 +283,9 @@ def _scalar_dtype(value):
 def _normalize_dim(dim, ndim):
     """Wrap a negative ``dim`` and raise PyTorch's error when it is out of range.
 
-    A 0-d tensor accepts 0 and -1, as in PyTorch.
+    With ``ndim`` 0 it accepts 0 and -1 and returns 0, as most PyTorch methods do
+    for a 0-d tensor (``squeeze``, ``transpose``, ``sum``). ``size(dim)`` and
+    ``stride(dim)`` are exceptions in PyTorch: they refuse a 0-d tensor themselves.
     """
     limit = max(ndim, 1)
     if not -limit <= dim < limit:
@@ -305,14 +306,25 @@ def _unpack(args):
 
 
 def _has_tensor_index(index):
-    """Whether an index tuple holds a list or a tensor with axes. A 0-d tensor acts as an int."""
+    """Whether an index tuple holds a list or an index tensor.
+
+    Every tensor is an index tensor except a 0-d int64 tensor, which acts as an
+    integer, as in PyTorch.
+    """
     return any(
-        isinstance(item, list) or (isinstance(item, Tensor) and item.ndim > 0) for item in index
+        isinstance(item, list)
+        or (isinstance(item, Tensor) and not (item.ndim == 0 and item.dtype is int64))
+        for item in index
     )
 
 
 def _format_tensor(t):
-    """The text of ``repr(t)``, laid out the way PyTorch prints a tensor."""
+    """The text of ``repr(t)``, in PyTorch's layout.
+
+    Floats are printed with four decimals, or as ``1.`` when every float is whole.
+    PyTorch switches to scientific notation for very large and very small values;
+    this function does not, so those print differently.
+    """
 
     def flatten(value):
         if isinstance(value, list):
@@ -397,12 +409,26 @@ class Tensor:
         return len(self.shape)
 
     def size(self, dim=None):
-        """The shape, or the size of axis ``dim``. ``dim`` goes through ``_normalize_dim``."""
-        return self.shape if dim is None else self.shape[_normalize_dim(dim, self.ndim)]
+        """The shape, or the size of axis ``dim``. ``dim`` goes through ``_normalize_dim``.
+
+        A 0-d tensor has no axis: any ``dim`` raises ``IndexError``.
+        """
+        if dim is None:
+            return self.shape
+        if self.ndim == 0:
+            raise IndexError(f"Dimension specified as {dim} but tensor has no dimensions")
+        return self.shape[_normalize_dim(dim, self.ndim)]
 
     def stride(self, dim=None):
-        """The strides, or the stride of axis ``dim``. ``dim`` goes through ``_normalize_dim``."""
-        return self._strides if dim is None else self._strides[_normalize_dim(dim, self.ndim)]
+        """The strides, or the stride of axis ``dim``. ``dim`` goes through ``_normalize_dim``.
+
+        A 0-d tensor has no axis: any ``dim`` raises ``IndexError``.
+        """
+        if dim is None:
+            return self._strides
+        if self.ndim == 0:
+            raise IndexError(f"Dimension specified as {dim} but tensor has no dimensions")
+        return self._strides[_normalize_dim(dim, self.ndim)]
 
     def storage_offset(self):
         """The storage position of the element at index ``(0, ..., 0)``."""
@@ -433,7 +459,8 @@ class Tensor:
     def __bool__(self):
         """The truth of the one element. Any other number of elements raises ``RuntimeError``."""
         if self.numel() != 1:
-            raise RuntimeError("Boolean value of Tensor with more than one value is ambiguous")
+            count = "no values" if self.numel() == 0 else "more than one value"
+            raise RuntimeError(f"Boolean value of Tensor with {count} is ambiguous")
         return builtins.bool(self.item())
 
     def tolist(self):
@@ -468,15 +495,18 @@ class Tensor:
         """Basic indexing: ``self[index]`` as a view of the same storage.
 
         ``index`` is one item or a tuple of items: integers (a 0-d int64 tensor counts
-        as one), slices with a positive step, ``None``, and ``...``. Raises
+        as one), slices with a step of 1 or more, ``None``, and ``...``. Raises
         ``IndexError`` for an integer out of range, for more integers and slices than
-        axes, and for an item of any other type, and ``ValueError`` for a negative
-        step. An index that holds a list or a tensor with axes is handed to
-        ``_getitem_tensors``, which lesson dyad-index-tensors writes.
+        axes, and for a float or any other object that is not an integer, and
+        ``ValueError`` for a step below 1. Two items differ from that: a string raises
+        ``TypeError``, as in PyTorch, and a Python bool raises ``IndexError`` (PyTorch
+        reads it as a mask, which dyad does not support). An index that holds a list
+        or a tensor other than a 0-d int64 tensor is handed to ``_getitem_tensors``,
+        which lesson dyad-index-tensors writes.
         """
         index = index if isinstance(index, tuple) else (index,)
         if _has_tensor_index(index):
-            return self._getitem_tensors(index)  # dyad-index-tensors
+            raise NotImplementedError  # dyad-index-tensors
         specified = sum(1 for item in index if item is not None and item is not Ellipsis)
         if specified > self.ndim:
             raise IndexError(f"too many indices for tensor of dimension {self.ndim}")
@@ -504,6 +534,13 @@ class Tensor:
                 strides.append(self._strides[d] * step)
                 d += 1
             else:
+                if isinstance(item, builtins.bool):
+                    raise IndexError(
+                        "a Python bool index is not supported in dyad (PyTorch reads it as "
+                        "a mask)"
+                    )
+                if isinstance(item, str):
+                    raise TypeError("new(): invalid data type 'str'")
                 try:
                     i = operator.index(item)
                 except TypeError:
@@ -523,37 +560,40 @@ class Tensor:
         return self._make_view(shape, strides, offset)
 
     def __index__(self):
-        """The element of a 0-d int64 tensor, so that it can stand in for a Python int.
+        """The element of a one-element int64 or bool tensor as a Python ``int``.
 
-        Any other tensor raises ``TypeError``.
+        Python calls this where it needs an integer. The tensor may have any number
+        of axes. A float tensor, and any other number of elements, raises
+        ``TypeError``.
         """
-        if self.ndim != 0 or self.dtype is not int64:
-            raise TypeError("only a 0-d int64 tensor can be used as an integer")
-        return self.item()
+        if self.numel() != 1 or self.dtype.is_floating_point:
+            raise TypeError(
+                "only integer tensors of a single element can be converted to an index"
+            )
+        return int(self.item())
 
     def __setitem__(self, index, value):
         """``self[index] = value``: write through the view that ``index`` selects.
 
-        In lesson dyad-index-views: a basic index that selects one element and a
-        Python number. The number is cast to the dtype and written to the storage, and
-        the storage's ``_version`` goes up by 1. Lesson dyad-inplace adds a tensor
-        ``value`` (``copy_``) and an index that selects more than one element
-        (``fill_``). An index that holds a list or a tensor with axes is handed to
-        ``_setitem_tensors``, which lesson dyad-index-tensors writes.
+        When ``index`` selects a 0-d view and ``value`` is a Python number, the number
+        is cast to the dtype and written to the storage at the view's offset, and the
+        storage's ``_version`` goes up by 1. Lesson dyad-inplace writes the two other
+        basic paths: a tensor ``value`` is copied into the view (``copy_``), and a
+        number fills a view that has axes (``fill_``). An index that holds a list or a
+        tensor other than a 0-d int64 tensor is handed to ``_setitem_tensors``, which
+        lesson dyad-index-tensors writes.
         """
         index = index if isinstance(index, tuple) else (index,)
         if _has_tensor_index(index):
-            self._setitem_tensors(index, value)  # dyad-index-tensors
-            return
+            raise NotImplementedError  # dyad-index-tensors
         target = self[index]
         if isinstance(value, Tensor):
-            target.copy_(value)  # dyad-inplace
-        elif target.ndim > 0:
-            target.fill_(value)  # dyad-inplace
-        else:
-            storage = self._storage
-            storage.device.write(storage.buffer, target._offset, value)
-            storage._version += 1
+            raise NotImplementedError  # dyad-inplace
+        if target.ndim > 0:
+            raise NotImplementedError  # dyad-inplace
+        storage = self._storage
+        storage.device.write(storage.buffer, target._offset, value)
+        storage._version += 1
 
     # ---- dyad-permute-squeeze ----
 
@@ -612,12 +652,16 @@ def _flatten_nested(data):
 
     ``shape`` is the shape of the nesting and ``flat`` holds the values in row-major
     order. Ragged nesting raises ``ValueError`` when two lists at one depth differ in
-    length and ``TypeError`` when a number stands beside a list.
+    length and ``TypeError`` when a number stands beside a list. A string as the first
+    element of a list raises ``ValueError``: PyTorch reads it as one more level of
+    nesting.
     """
     if not isinstance(data, (list, tuple)):
         return (), [data]
     inner, flat = None, []
     for position, child in enumerate(data):
+        if position == 0 and isinstance(child, str):
+            raise ValueError("too many dimensions 'str'")
         shape, values = _flatten_nested(child)
         if inner is None:
             inner = shape
@@ -639,9 +683,12 @@ def tensor(data, dtype=None, device=None):
     gives float32. An empty list gives float32. With ``dtype``, every value is cast to
     it. ``device`` is ``None``, a registered name, or a ``Device``. The result owns a
     new storage of exactly its elements, with contiguous strides and offset 0. Ragged
-    nesting raises ``ValueError`` or ``TypeError``.
+    nesting raises ``ValueError`` or ``TypeError``. An int outside the range of int64
+    raises ``ValueError`` when the dtype is int64.
     """
     shape, flat = _flatten_nested(data)
     if dtype is None:
         dtype = max(map(_scalar_dtype, flat), key=lambda d: d.category, default=float32)
+    if dtype is int64 and any(isinstance(v, int) and not -(2**63) <= v < 2**63 for v in flat):
+        raise ValueError("Overflow when unpacking long long")
     return Tensor(Storage(_find_device(device), dtype, values=flat), shape)

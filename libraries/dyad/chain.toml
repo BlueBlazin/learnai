@@ -9,17 +9,26 @@
 # member that no other entry names.
 #
 #   pieces   what the learner writes in this lesson.
-#   extends  names owned by an earlier lesson that this lesson changes. dyad.py holds
-#            the final version, which also works before the change is needed.
+#   extends  functions owned by an earlier lesson that this lesson changes. dyad.py
+#            holds the final version of each.
 #   given    names the starter hands over complete.
 #
 # Every definition of dyad.py is in exactly one lesson's `pieces` or `given`.
 #
-# dyad.py with the `pieces` and `given` of all later lessons removed is the reference
-# library of a lesson: it imports, and the tests of that lesson and of the earlier ones
-# pass. Three functions hand off to a later lesson in one line marked with that
-# lesson's id: `Tensor.__getitem__` and `Tensor.__setitem__` (to dyad-index-tensors and
-# dyad-inplace) and `Tensor.to` (to dyad-devices).
+# The reference library of a lesson is dyad.py with the `pieces` and `given` of all
+# later lessons removed: it imports, and the tests of that lesson and of the earlier
+# ones pass.
+#
+# Hand-off lines. Three functions hand off to a later lesson in simple statements that
+# end with that lesson's id as a comment (`return self._getitem_tensors(index)
+# # dyad-index-tensors`): `Tensor.__getitem__` (to dyad-index-tensors),
+# `Tensor.__setitem__` (to dyad-index-tensors and dyad-inplace), and `Tensor.to` (to
+# dyad-devices). In the reference and starter of every lesson before the marked one,
+# such a line is `raise NotImplementedError  # <lesson id>`. The marked lesson lists
+# the function under `extends`, and its starter keeps the function complete with those
+# stub lines for the learner to replace. A lesson id on an `if` line
+# (`Storage.__init__`, to dyad-devices) is only a note: the line stays in every
+# lesson, and the starter of the lesson that extends the function stubs it whole.
 #
 # A piece uses the public interface of earlier pieces, the fixed data layout
 # (`_storage`, `shape`, `_strides`, `_offset`, `_base`, `Storage` fields), and the
@@ -160,7 +169,9 @@ pieces = [
     "Tensor.copy_", "_is_non_overlapping_and_dense", "_check_no_internal_overlap",
     "_check_no_partial_overlap", "_inplace_op",
 ]
-extends = []
+extends = [
+    "Tensor.__setitem__",
+]
 given = []
 
 [[lesson]]
@@ -197,7 +208,9 @@ pieces = [
     "_checked_index", "_axis_positions", "_split_index", "_index_positions", "_positions_along",
     "_scatter",
 ]
-extends = []
+extends = [
+    "Tensor.__getitem__", "Tensor.__setitem__",
+]
 given = []
 
 [[lesson]]
@@ -218,7 +231,7 @@ pieces = [
     "Tensor.device", "Tensor._to_device", "register_device", "device",
 ]
 extends = [
-    "Storage.__init__", "_common_device",
+    "Storage.__init__", "Tensor.to", "_common_device",
 ]
 given = []
 

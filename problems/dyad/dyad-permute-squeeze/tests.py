@@ -12,6 +12,7 @@ Which case is written for which mutant:
     transpose_keeps_strides, mT_swaps_first_two     transpose_and_mT
     squeeze_refuses_other_sizes, squeeze_drops_other_sizes, squeeze_dim_drops_all   squeeze
     unsqueeze_negative_off_by_one, unsqueeze_stride_one                             unsqueeze
+    unchanged_view_is_self                                                          unchanged
 """
 
 # ruff: noqa: B023
@@ -40,6 +41,10 @@ UNSQUEEZE = (
     "size * stride of the axis that follows it, or 1 at the end"
 )
 ROOT = "`_base` is the tensor that owns the storage (the root), not the view it was made from"
+NEW = (
+    "every operation of this lesson returns a new tensor object whose `_base` is the root, "
+    "also when the record does not change"
+)
 
 # Every axis has its own size, and a size of 1 appears in every position.
 SHAPES = [(4,), (1,), (3, 5), (1, 5), (3, 1), (2, 3, 4), (1, 3, 4), (2, 1, 4), (2, 3, 1)]
@@ -69,6 +74,8 @@ def apply(call, d, t, what, root, rule):
     """Run one operation on both. Returns the pair, or None when both refuse it."""
     result = dc.both(lambda: call(d), lambda: call(t), what, rule)
     if result is not None:
+        if result[1] is not t:  # PyTorch returns the tensor itself only for mT of a 0-d tensor
+            dc.check_new_view(result[0], d, what)
         compare(*result, what, root, rule)
     return result
 
@@ -121,6 +128,8 @@ def random_op(rng, ndim, shape):
         dims = list(range(ndim))
         rng.shuffle(dims)
         dims = [k - ndim if rng.random() < 0.3 else k for k in dims]
+        if not dims:  # a 0-d tensor: the statement's spelling, never `permute()`
+            return (lambda x: x.permute(())), ".permute(())"
         if rng.random() < 0.5:
             return (lambda x: x.permute(dims)), f".permute({dims})"
         return (lambda x: x.permute(*dims)), f".permute({', '.join(map(str, dims))})"
@@ -314,6 +323,42 @@ def unsqueeze(ctx):
             root,
             UNSQUEEZE,
         )
+
+
+@case("an operation that changes nothing still returns a new view", public=True)
+def unchanged(ctx):
+    dd = ctx.solution
+    d, t = counting(dd)
+    same = [
+        (lambda x: x.transpose(1, 1), "x.transpose(1, 1)"),
+        (lambda x: x.transpose(0, -3), "x.transpose(0, -3)"),
+        (lambda x: x.permute(0, 1, 2), "x.permute(0, 1, 2)"),
+        (lambda x: x.permute([0, -2, 2]), "x.permute([0, -2, 2])"),
+        (lambda x: x.squeeze(), "x.squeeze()"),
+        (lambda x: x.squeeze(0), "x.squeeze(0)"),
+        (lambda x: x.squeeze((0, 2)), "x.squeeze((0, 2))"),
+    ]
+    for call, what in same:
+        what += " on shape (2, 3, 4)"
+        got = call(d)
+        check.that(got is not d, f"{what}: expected a new tensor object, got x itself; {NEW}")
+        check.that(got._base is d, f"`_base` after {what}: expected x, the root; {NEW}")
+        apply(call, d, t, what, (d, t), NEW)
+    view_d, view_t = d[:, ::2], t[:, ::2]
+    for call, what in same:
+        what = what.replace("x.", "v.") + " with v = x[:, ::2]"
+        got = call(view_d)
+        check.that(got is not view_d, f"{what}: expected a new tensor object, got v itself; {NEW}")
+        check.that(got._base is d, f"`_base` after {what}: expected x, the root; {NEW}")
+        apply(call, view_d, view_t, what, (d, t), NEW)
+    zero_d, zero_t = dc.pair(dd, 5.0)
+    for call, what in [
+        (lambda x: x.permute(()), "permute(())"),
+        (lambda x: x.transpose(0, 0), "transpose(0, 0)"),
+        (lambda x: x.squeeze(), "squeeze()"),
+        (lambda x: x.squeeze(0), "squeeze(0)"),
+    ]:
+        apply(call, zero_d, zero_t, f"{what} on a 0-d tensor", (zero_d, zero_t), NEW)
 
 
 @case("errors: wrong or repeated dims, dims out of range, mT of a vector", public=True)

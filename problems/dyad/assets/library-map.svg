@@ -19,7 +19,7 @@
   <text x="448" y="205" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">devices</tspan> <tspan style="fill: var(--figure-muted)">lesson 15</tspan></text>
   <text x="32" y="224" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">allocate  read  write</text>
   <text x="448" y="224" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">memory</tspan> <tspan style="fill: var(--figure-muted)">lesson 1</tspan></text>
-  <text x="32" y="243" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">copy  binary  reduce</text>
+  <text x="32" y="243" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">binary  reduce  matmul</text>
   <text x="448" y="243" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">computing</tspan> <tspan style="fill: var(--figure-muted)">lessons 9 to 13</tspan></text>
   <!-- A tensor points at its storage, and a storage lives on its device -->
   <g fill="none" stroke="currentColor" stroke-width="1.5">

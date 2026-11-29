@@ -134,6 +134,14 @@ def test_offset_storage_and_base_failures(dd):
     assert error.message.startswith(
         "`_base` after x[1:]: expected the tensor that owns the storage, got None"
     )
+    # The tensor itself where torch returns a new view: `_base` cannot be compared, so the
+    # object is. Where torch also returns the tensor itself, that is right.
+    error = failure(lambda: dc.check_view(d, t[...], "x[...]", root=(d, t)))
+    assert error.message.startswith(
+        "the result after x[...]: expected a new tensor object, got the tensor the operation "
+        "was applied to (`result is x`); an operation that returns a view returns a new"
+    )
+    dc.check_view(d, t.contiguous(), "x.contiguous()", root=(d, t))
     error = failure(lambda: dc.check_view(d.contiguous(), t.t().contiguous().t(), "y", root=(d, t)))
     assert error.message.startswith("strides after y: expected (1, 3), got (4, 1); ")
     # A layout that reads outside the storage is a failure of the check, not a crash.
@@ -145,6 +153,24 @@ def test_offset_storage_and_base_failures(dd):
         "expected a new tensor that owns its storage" in error.message
         and "`_base` set" in error.message
     )
+
+
+def test_check_new_view_wants_a_new_object_with_the_root_as_base(dd):
+    d, _ = dc.pair(dd, dc.nest(list(range(12)), (3, 4)), "int64")
+    view = d[1:]
+    dc.check_new_view(d[...], d, "x[...]")
+    dc.check_new_view(view[...], view, "x[1:][...]")
+    error = failure(lambda: dc.check_new_view(view, view, "x[1:][...]"))
+    assert error.message.startswith(
+        "the result after x[1:][...]: expected a new tensor object, got the tensor the "
+        "operation was applied to"
+    )
+    parent = dd.Tensor(d._storage, (2, 4), (4, 1), 4)
+    parent._base = view  # the parent view, not the root
+    error = failure(lambda: dc.check_new_view(parent, view, "x[1:][...]"))
+    assert error.message.startswith("`_base` after x[1:][...]: expected the tensor that owns")
+    error = failure(lambda: dc.check_new_view(d.clone(), d, "x[...]"))
+    assert error.message.startswith("shared storage after x[...]: expected a view")
 
 
 def test_both_returns_results_or_none_when_both_raise(dd):

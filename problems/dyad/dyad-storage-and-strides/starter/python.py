@@ -14,9 +14,8 @@ The library has two halves.
   ``Device`` is the whole contract. ``PythonDevice`` implements it with
   ``array.array`` buffers and Python loops.
 
-The file is the reference for the 16 lessons of the course. Inside each class, and
-then among the module functions, the code is ordered by lesson. ``chain.toml`` names
-the lesson that owns every definition.
+Inside each class, and then among the module functions, the code stands in the order
+it was written in. A comment line of dashes with a name in it heads each part.
 """
 
 import builtins
@@ -264,7 +263,9 @@ def _scalar_dtype(value):
 def _normalize_dim(dim, ndim):
     """Wrap a negative ``dim`` and raise PyTorch's error when it is out of range.
 
-    A 0-d tensor accepts 0 and -1, as in PyTorch.
+    With ``ndim`` 0 it accepts 0 and -1 and returns 0, as most PyTorch methods do
+    for a 0-d tensor (``squeeze``, ``transpose``, ``sum``). ``size(dim)`` and
+    ``stride(dim)`` are exceptions in PyTorch: they refuse a 0-d tensor themselves.
     """
     limit = max(ndim, 1)
     if not -limit <= dim < limit:
@@ -285,14 +286,25 @@ def _unpack(args):
 
 
 def _has_tensor_index(index):
-    """Whether an index tuple holds a list or a tensor with axes. A 0-d tensor acts as an int."""
+    """Whether an index tuple holds a list or an index tensor.
+
+    Every tensor is an index tensor except a 0-d int64 tensor, which acts as an
+    integer, as in PyTorch.
+    """
     return any(
-        isinstance(item, list) or (isinstance(item, Tensor) and item.ndim > 0) for item in index
+        isinstance(item, list)
+        or (isinstance(item, Tensor) and not (item.ndim == 0 and item.dtype is int64))
+        for item in index
     )
 
 
 def _format_tensor(t):
-    """The text of ``repr(t)``, laid out the way PyTorch prints a tensor."""
+    """The text of ``repr(t)``, in PyTorch's layout.
+
+    Floats are printed with four decimals, or as ``1.`` when every float is whole.
+    PyTorch switches to scientific notation for very large and very small values;
+    this function does not, so those print differently.
+    """
 
     def flatten(value):
         if isinstance(value, list):
@@ -373,11 +385,17 @@ class Tensor:
         raise NotImplementedError
 
     def size(self, dim=None):
-        """The shape, or the size of axis ``dim``. ``dim`` goes through ``_normalize_dim``."""
+        """The shape, or the size of axis ``dim``. ``dim`` goes through ``_normalize_dim``.
+
+        A 0-d tensor has no axis: any ``dim`` raises ``IndexError``.
+        """
         raise NotImplementedError
 
     def stride(self, dim=None):
-        """The strides, or the stride of axis ``dim``. ``dim`` goes through ``_normalize_dim``."""
+        """The strides, or the stride of axis ``dim``. ``dim`` goes through ``_normalize_dim``.
+
+        A 0-d tensor has no axis: any ``dim`` raises ``IndexError``.
+        """
         raise NotImplementedError
 
     def storage_offset(self):
@@ -425,7 +443,9 @@ def _flatten_nested(data):
 
     ``shape`` is the shape of the nesting and ``flat`` holds the values in row-major
     order. Ragged nesting raises ``ValueError`` when two lists at one depth differ in
-    length and ``TypeError`` when a number stands beside a list.
+    length and ``TypeError`` when a number stands beside a list. A string as the first
+    element of a list raises ``ValueError``: PyTorch reads it as one more level of
+    nesting.
     """
     raise NotImplementedError
 
@@ -438,6 +458,7 @@ def tensor(data, dtype=None, device=None):
     gives float32. An empty list gives float32. With ``dtype``, every value is cast to
     it. ``device`` is ``None``, a registered name, or a ``Device``. The result owns a
     new storage of exactly its elements, with contiguous strides and offset 0. Ragged
-    nesting raises ``ValueError`` or ``TypeError``.
+    nesting raises ``ValueError`` or ``TypeError``. An int outside the range of int64
+    raises ``ValueError`` when the dtype is int64.
     """
     raise NotImplementedError

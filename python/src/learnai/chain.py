@@ -6,7 +6,8 @@ reference library and ``chain.toml`` says which lesson owns each of its definiti
 ``reference/python.py`` and ``starter/python.py`` from the library, and merges
 definitions into a learner's file by name:
 
-    reference_text   the library without the definitions of later lessons
+    reference_text   the library without the definitions of later lessons, and with
+                     each line that hands off to a later lesson replaced by a stub line
     starter_text     that, with this lesson's pieces reduced to stubs
     seed             a learner's file of the previous lesson plus this lesson's stubs
     adopt            a learner's file with this lesson's pieces replaced by the reference's
@@ -22,6 +23,8 @@ worker, and the scratchpad all use this module.
 from __future__ import annotations
 
 import ast
+import io
+import tokenize
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -450,6 +453,79 @@ def stub_units(text: str, names: list[str]) -> tuple[str, list[str]]:
     return _tidy(_apply(outline.lines, edits)), done
 
 
+# -- hand-off lines ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class HandOff:
+    """A trailing comment that names a lesson, on a line inside a function.
+
+    ``simple`` is whether the comment ends a simple statement (an expression statement,
+    a ``return``, an assignment): that statement is a hand-off line. A comment on the
+    header of a compound statement (an ``if`` line) only marks the lines of a lesson.
+    """
+
+    lesson: str
+    function: str  # the qualified name of the function the line is in
+    first: int
+    last: int
+    column: int  # where the statement starts in its first line, in bytes of UTF-8
+    simple: bool
+
+
+_SIMPLE = (ast.Expr, ast.Return, ast.Assign, ast.AugAssign, ast.AnnAssign)
+
+
+def hand_offs(outline: Outline, lesson_ids: set[str]) -> list[HandOff]:
+    """Every trailing comment of ``outline`` that is exactly a lesson id, in file order."""
+    marked: dict[int, str] = {}
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(outline.text).readline):
+            name = token.string[1:].strip()
+            trailing = token.line[: token.start[1]].strip()  # code before it on the line
+            if token.type == tokenize.COMMENT and name in lesson_ids and trailing:
+                marked[token.start[0]] = name
+    except tokenize.TokenError, IndentationError:  # pragma: no cover - the text parsed
+        return []
+    if not marked:
+        return []
+    functions = [unit for unit in outline.order if unit.kind == "function"]
+    ending: dict[int, ast.stmt] = {}
+    for node in ast.walk(outline.tree):
+        line = getattr(node, "end_lineno", None)
+        if not isinstance(node, _SIMPLE) or line not in marked:
+            continue
+        if line not in ending or node.col_offset > ending[line].col_offset:
+            ending[line] = node
+    found: list[HandOff] = []
+    for line, lesson_id in sorted(marked.items()):
+        inside = [unit for unit in functions if unit.node.lineno <= line <= unit.last]
+        if not inside:
+            continue
+        name = max(inside, key=lambda unit: unit.node.lineno).name
+        node = ending.get(line)
+        if node is None:
+            found.append(HandOff(lesson_id, name, line, line, 0, False))
+        else:
+            found.append(HandOff(lesson_id, name, node.lineno, line, node.col_offset, True))
+    return found
+
+
+def stub_hand_offs(text: str, lesson_ids: set[str], within: set[str] | None = None) -> str:
+    """``text`` with each hand-off line to one of ``lesson_ids`` replaced by
+    ``raise NotImplementedError  # <lesson id>``; with ``within``, only in those functions."""
+    if not lesson_ids:
+        return text
+    outline = Outline(text)
+    edits: list[tuple[int, int, list[str]]] = []
+    for mark in hand_offs(outline, lesson_ids):
+        if not mark.simple or (within is not None and mark.function not in within):
+            continue
+        head = outline.lines[mark.first - 1].encode()[: mark.column].decode()
+        edits.append((mark.first, mark.last, [f"{head}{STUB}  # {mark.lesson}"]))
+    return _tidy(_apply(outline.lines, edits)) if edits else text
+
+
 # -- imports -----------------------------------------------------------------------------
 
 
@@ -595,6 +671,17 @@ class Plan:
                         f"lesson {lesson.id}: extends `{name}`, which no earlier lesson owns "
                         "(a lesson's own definitions go in `pieces`)"
                     )
+        index = {lesson.id: lesson for lesson in self.chain.lessons}
+        self.hand_offs = hand_offs(outline, set(index))
+        for mark in self.hand_offs:
+            target = index[mark.lesson]
+            owners = [self.owner.get(id(u), (None,))[0] for u in outline.units[mark.function]]
+            earlier = any(owner is not None and owner < target.index for owner in owners)
+            if mark.simple and earlier and mark.function not in target.extends:
+                err(
+                    f"`{mark.function}` hands off to {target.id} (line {mark.first}), so "
+                    f"lesson {target.id} must list it under `extends`"
+                )
 
     def _require(self) -> None:
         if self.errors:
@@ -613,10 +700,25 @@ class Plan:
     def extended(self, lesson: Lesson) -> list[Unit]:
         return [unit for name in lesson.extends for unit in self.outline.units.get(name, [])]
 
+    def handed(self, lesson: Lesson) -> list[str]:
+        """The functions a lesson extends only in hand-off lines marked with its id.
+
+        The starter keeps such a function complete, with those lines as stub lines. A
+        function that also carries the lesson's id on the header of a compound
+        statement is changed in more than hand-off lines, so it is not one of these.
+        """
+        mine = [mark for mark in self.hand_offs if mark.lesson == lesson.id]
+        simple = {mark.function for mark in mine if mark.simple}
+        other = {mark.function for mark in mine if not mark.simple}
+        return [name for name in dict.fromkeys(lesson.extends) if name in simple - other]
+
     def stubbed(self, lesson: Lesson) -> list[str]:
-        """The functions a lesson's starter holds as stubs: its pieces and what it extends."""
+        """The functions a lesson's starter holds as stubs: its pieces, and what it
+        extends in more than hand-off lines."""
         units = [u for u in self.units_of(lesson, "pieces") if u.kind == "function"]
-        return list(dict.fromkeys(u.name for u in [*units, *self.extended(lesson)]))
+        handed = set(self.handed(lesson))
+        names = dict.fromkeys(u.name for u in [*units, *self.extended(lesson)])
+        return [name for name in names if name not in handed]
 
     def left_out(self, lesson: Lesson) -> list[str]:
         """Pieces that are assignments: a starter cannot hold a stub of one, so it has none."""
@@ -635,15 +737,22 @@ class Plan:
             for unit in self.outline.order
             if self.owner[id(unit)][0] > lesson.index or unit.name in also
         ]
-        return remove_units(self.outline, later)
+        after = {item.id for item in self.chain.lessons[lesson.index + 1 :]}
+        return stub_hand_offs(remove_units(self.outline, later), after)
 
     def reference_text(self, lesson: Lesson) -> str:
-        """The library with the pieces and given names of every later lesson removed."""
+        """The library with the pieces and given names of every later lesson removed,
+        and each line that hands off to a later lesson replaced by a stub line."""
         return prune_imports(self._cut(lesson))
 
     def starter_text(self, lesson: Lesson) -> str:
-        """The lesson's reference with its pieces, and what it extends, as stubs."""
+        """The lesson's reference with its pieces, and what it extends, as stubs.
+
+        A function the lesson extends only in hand-off lines stays complete, as the
+        previous lesson's reference has it: those lines are stub lines.
+        """
         text = self._cut(lesson, tuple(self.left_out(lesson)))
+        text = stub_hand_offs(text, {lesson.id}, set(self.handed(lesson)))
         text, _ = stub_units(text, self.stubbed(lesson))
         return prune_imports(text)
 
@@ -665,6 +774,10 @@ class _Merge:
         self.replaced: list[str] = []
         self.inserted: list[str] = []
         self._appended: set[str] = set()
+        #: A comment line to put above the first definition inserted in each place
+        #: (each class, and the end of the file).
+        self.banner: str | None = None
+        self._bannered: set[str] = set()
 
     def has(self, name: str) -> bool:
         return name in self.outline.units
@@ -688,12 +801,19 @@ class _Merge:
         if owner and owner in self.outline.classes:
             node = self.outline.classes[owner].node
             at = (node.end_lineno or node.lineno) + 1
+            new = [*self._banner_lines(owner, 1), *new]
             self.edits.append((at, at - 1, ["", *_indent(new, self.outline.body_indent(node))]))
         else:
-            self.tail += ["", "", *new]
+            self.tail += ["", "", *self._banner_lines("", 2), *new]
             if "." not in name:
                 self._appended.add(name)
         self.inserted.append(name)
+
+    def _banner_lines(self, place: str, blanks: int) -> list[str]:
+        if self.banner is None or place in self._bannered:
+            return []
+        self._bannered.add(place)
+        return [self.banner, *[""] * blanks]
 
     def add_imports(self, source: Outline) -> list[str]:
         after, new = _missing_imports(self.outline, source)
@@ -793,7 +913,9 @@ def seed(plan: Plan, lesson: Lesson, base: str | None) -> Result:
 
     ``base`` is their accepted file of the previous lesson. This lesson's stubs and
     given definitions are merged into it by name; a name the base already defines is
-    left alone. With no base, the result is the lesson's starter.
+    left alone. One comment line that names the lesson (``# ---- <lesson id> ----``)
+    goes above the first definition inserted into each class and above the first one
+    appended to the file. With no base, the result is the lesson's starter.
     """
     starter = plan.starter_text(lesson)
     result = Result("seed", plan.chain.id, lesson.id, starter)
@@ -808,6 +930,7 @@ def seed(plan: Plan, lesson: Lesson, base: str | None) -> Result:
     units = _lesson_names(plan, lesson, ("pieces", "extends", "given"))
     try:
         merge = _Merge(base)
+        merge.banner = f"# ---- {lesson.id} ----"
         _put(merge, source, units, replace=False, notes=result.notes)
         merge.add_imports(source)
         result.text = merge.text()
@@ -952,7 +1075,9 @@ def overlay(reference: str, mutant: str, label: str = "the mutant") -> str:
 
 def starter_leaks(plan: Plan, lesson: Lesson, starter: str) -> list[str]:
     """The names of this lesson that ``starter`` gives away: a piece, or a function the
-    lesson extends, whose body is more than the stub; a piece that is an assignment."""
+    lesson extends, whose body is more than the stub; a function the lesson extends in
+    hand-off lines that differs from the previous lesson's reference (where those lines
+    are stub lines); a piece that is an assignment."""
     try:
         outline = Outline(starter)
     except SyntaxError:
@@ -962,6 +1087,14 @@ def starter_leaks(plan: Plan, lesson: Lesson, starter: str) -> list[str]:
         for name in plan.stubbed(lesson)
         if any(not is_stub(unit.node) for unit in outline.units.get(name, []))
     ]
+    handed = plan.handed(lesson)
+    if handed:
+        before = Outline(plan.reference_text(plan.chain.lessons[lesson.index - 1]))
+        leaks += [
+            name
+            for name in handed
+            if name in outline.units and outline.name_lines(name) != before.name_lines(name)
+        ]
     return leaks + [name for name in plan.left_out(lesson) if name in outline.units]
 
 

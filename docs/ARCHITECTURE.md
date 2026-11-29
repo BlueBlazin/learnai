@@ -232,10 +232,19 @@ A lesson is an ordinary problem directory with `chain = "<chain>"` and
 `learnai chain build` and committed, so that everything else reads plain files:
 
 - `reference/python.py` is the library without the `pieces` and `given` of later
-  lessons (and without the imports that only they use).
+  lessons (and without the imports that only they use). A *hand-off line* is a simple
+  statement inside a function (an expression statement, a `return`, an assignment)
+  that ends with a later lesson's id as a comment, for example
+  `target.copy_(value)  # dyad-inplace`. In the files of every lesson before the
+  marked one it is replaced by `raise NotImplementedError  # <lesson id>` at the same
+  indentation. A lesson id on the header of a compound statement (an `if` line) is
+  left as it is.
 - `starter/python.py` is that file with the functions of this lesson's `pieces` and
   `extends` reduced to stubs: signature and docstring kept, body
-  `raise NotImplementedError`. A piece that is an assignment is left out.
+  `raise NotImplementedError`. A function under `extends` that the lesson changes
+  only in hand-off lines marked with its id is not stubbed: it stays complete, as the
+  previous lesson's reference has it, with those lines as stub lines. A piece that is
+  an assignment is left out.
 
 `learnai validate` fails a lesson whose two files differ from what the library gives.
 
@@ -498,7 +507,7 @@ stderr. A file argument of `-` reads standard input.
 |---|---|---|
 | `chain show <chain>` | describes a chain | `chain`, `module`, `library` and `manifest` (absolute paths), `lessons[]` with `id`, `order`, `title`, `problem_dir` (absolute, or null), `previous` (lesson id or null), `pieces`, `extends`, `given`; `errors[]` (what is wrong with `chain.toml`; `ok` is false and the exit code 1 when there are any) |
 | `chain build [<chain>...] [--check] [--out <dir>]` | writes `reference/python.py` and `starter/python.py` of every lesson that has a problem directory; `--check` writes nothing and fails when a file would change; `--out` writes every lesson to `<dir>/<lesson id>/` instead | `check`, `chains[]` with `chain`, `ok`, `files[]` (`lesson`, `kind` = `reference` or `starter`, `path`, `status` = `written`, `unchanged`, `stale`, or `missing`), `without_directory[]` (lesson ids), `errors[]` |
-| `chain seed <lesson> [--base <file>]` | the file a learner starts the lesson from: the base (their accepted file of the previous lesson) with this lesson's stubs and given definitions merged in by name; with no base, the lesson's starter | `chain`, `lesson`, `text`, `base` (whether one was given), `parsed`, `added[]` (names), `notes[]` |
+| `chain seed <lesson> [--base <file>]` | the file a learner starts the lesson from: the base (their accepted file of the previous lesson) with this lesson's stubs and given definitions merged in by name, and one comment line `# ---- <lesson id> ----` above the first definition inserted into each class and above the first one appended to the file; with no base, the lesson's starter | `chain`, `lesson`, `text`, `base` (whether one was given), `parsed`, `added[]` (names), `notes[]` |
 | `chain adopt <lesson> <file>` | the file with the definitions in the lesson's `pieces` and `extends` replaced by the reference's (inserted when missing); `given` names are inserted when missing | `chain`, `lesson`, `text`, `replaced[]`, `inserted[]`, `notes[]` |
 | `chain blank <lesson> <file>` | the file with the bodies of the lesson's pieces replaced by `raise NotImplementedError` (the learner's signatures and docstrings stay; a missing piece is inserted as its stub) | `chain`, `lesson`, `text`, `blanked[]`, `inserted[]`, `skipped[]`, `notes[]` |
 
@@ -548,7 +557,10 @@ each problem as `ok`, `FAIL`, or `SKIP` (nothing could run on this machine; does
 fail the command) and warns about every case it could not run. For a chain lesson it
 also checks the generated files against the library, the manifest, that the starter
 holds only stubs for the lesson, the reference including regression, and each overlay
-mutant against the lesson's own cases. `validate --all` first lists every chain under
+mutant against the lesson's own cases. For the starter that means: a stub for every
+function of `pieces` and for every function of `extends` that is stubbed whole, and
+for a function kept for its hand-off lines the exact text of the previous lesson's
+reference. `validate --all` first lists every chain under
 `libraries/` (`ok   libraries/<chain>`); a chain whose manifest does not match its
 library fails the command. Chains are not counted in the summary line.
 

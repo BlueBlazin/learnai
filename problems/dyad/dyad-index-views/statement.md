@@ -9,7 +9,9 @@ From lesson 1, this lesson uses:
 - `item()`, to read the element of a 0-d tensor;
 - `device.write(buffer, position, value)` and the storage's `_version`.
 
-Two given helpers matter now. `_has_tensor_index(index)` tells whether an index tuple holds a list or a tensor with axes, which is the indexing of lesson 13 and not of this one. `Tensor.__repr__` already prints any view your code returns.
+The four stubs of this lesson are at the end of your `Tensor` class, under the comment line `# ---- dyad-index-views ----`.
+
+Two given helpers matter now. `_has_tensor_index(index)` tells whether an index tuple holds a list or an index tensor, which is the indexing of lesson 13 and not of this one. Every tensor in an index is an index tensor except a 0-d int64 tensor, which acts as an integer. `Tensor.__repr__` already prints any view your code returns.
 
 ## Mental model
 
@@ -36,8 +38,6 @@ class Tensor:
     def __setitem__(self, index, value): ...
 ```
 
-No NumPy and no PyTorch in your file.
-
 ### `_make_view(shape, strides, offset)`
 
 Returns a tensor over the storage of `self` with the given record. It checks nothing. Its `_base` is the tensor that owns the storage: `self` when `self._base` is `None`, otherwise `self._base`.
@@ -48,7 +48,7 @@ Every later lesson that returns a view calls `_make_view`. Keep its name and mea
 
 ### `__getitem__(index)`
 
-`index` is one item or a tuple of items. The items are applied left to right, each to the next axis of `self` that has not been used. The result is `self._make_view(...)` with the record below. Indexing always returns a new tensor object, also for `x[...]` and `x[()]`.
+`index` is one item or a tuple of items. The items are applied left to right, each to the next axis of `self` that has not been used. The result is `self._make_view(...)` with the record below. Indexing always returns a new tensor object whose `_base` is the root, also when the record does not change: `x[...]`, `x[()]`, and `x[:]` are new views of `x`, as in PyTorch, and never `x` itself.
 
 | item | offset | shape | strides | uses an axis |
 |---|---|---|---|---|
@@ -59,7 +59,7 @@ Every later lesson that returns a view calls `_make_view`. Keep its name and mea
 
 Axes that no item reaches are kept unchanged at the end.
 
-**Integers.** A negative `i` means `i + size`. An `i` outside `[-size, size - 1]` raises `IndexError`, as in PyTorch: `index 3 is out of bounds for dimension 1 with size 3`. A 0-d int64 tensor is accepted as an integer (see `__index__`). A float raises `IndexError`.
+**Integers.** A negative `i` means `i + size`. An `i` outside `[-size, size - 1]` raises `IndexError`, as in PyTorch: `index 3 is out of bounds for dimension 1 with size 3`. A 0-d int64 tensor is accepted as an integer (see `__index__`). A float raises `IndexError`. A Python `bool` is where `dyad` leaves PyTorch: PyTorch reads `x[True]` as a mask and returns shape `(1, ...)`, and the reference raises `IndexError` for it, so that it never silently means `x[1]`.
 
 **Slices.** `start`, `stop`, and `step` are resolved against the size of the axis the way Python resolves them for a list of that length: missing parts get their defaults, negative values count from the end, and values beyond the ends are clamped. `slice.indices(size)` returns the three resolved numbers. A step below 1 raises `ValueError`. PyTorch has no negative strides, so `x[::-1]` is an error and not a reversed view. An empty slice is not an error: `x[:, 5:]` on an axis of size 3 resolves to `start = stop = 3`, the axis gets size 0, and the offset still moves by `3 * stride`.
 
@@ -69,21 +69,23 @@ Axes that no item reaches are kept unchanged at the end.
 
 **Too many.** More integers and slices than `ndim` raise `IndexError` (`too many indices for tensor of dimension 3`).
 
-**Not in this lesson.** When `_has_tensor_index(index)` is true, the index holds a list or a tensor with axes. Raise `NotImplementedError` on that path. Lesson 13 (`dyad-index-tensors`) replaces the line.
+**Not in this lesson.** When `_has_tensor_index(index)` is true, the index holds a list or an index tensor. Raise `NotImplementedError` on that path, before anything else. Lesson 13 (`dyad-index-tensors`) replaces the line.
 
 ### `__index__()`
 
-Python calls `__index__` when an object is used where an integer is required. A 0-d int64 tensor returns its element. Any other tensor raises `TypeError`. With it, `x[dd.tensor(1)]` is `x[1]`, and `operator.index(item)` turns either an `int` or such a tensor into an `int` and raises `TypeError` for anything else. The starter does not import `operator`.
+Python calls `__index__` when an object is used where an integer is required. The rule is PyTorch's: a tensor with exactly one element whose dtype is int64 or bool returns that element as an `int`, whatever its number of axes, and a float tensor or any other number of elements raises `TypeError`. So `[10, 20, 30][dd.tensor([1])]` is `20`. Inside `x[...]` only a 0-d int64 tensor reaches this path, because `_has_tensor_index` sends every other tensor to lesson 13: `x[dd.tensor(1)]` is `x[1]`. `operator.index(item)` turns an `int` or such a tensor into an `int` and raises `TypeError` for anything else. The starter does not import `operator`.
 
 ### `__setitem__(index, value)`
 
-In this lesson: `index` is a basic index that selects exactly one element, and `value` is a Python number. Find the view `self[index]`, write `value` at that view's offset with the device's `write`, and raise the storage's `_version` by 1. The device casts the value to the dtype, so `2.7` written into an int64 tensor is stored as `2`. An index that is out of range raises `IndexError` and writes nothing.
+`__setitem__` writes in this lesson in exactly one situation: `index` is a basic index, the view `self[index]` is 0-d, and `value` is a Python number. Then write `value` at that view's offset with the device's `write` and raise the storage's `_version` by 1. The device casts the value to the dtype, so `2.7` written into an int64 tensor is stored as `2`. An index that is out of range raises `IndexError` and writes nothing.
 
-Three other paths belong to later lessons. Raise `NotImplementedError` on each:
+Every other call belongs to a later lesson. For now it raises `NotImplementedError`, writes nothing, and leaves `_version` alone:
 
+- `_has_tensor_index(index)` is true: lesson 13. Test this first, before `self[index]`.
 - `value` is a tensor: lesson 10 (`dyad-inplace`) copies it into the view.
-- `index` selects a view with one or more axes, as in `x[0] = 1.0` on a matrix: lesson 10 fills the view.
-- `_has_tensor_index(index)` is true: lesson 13.
+- `self[index]` has one or more axes, as in `x[0] = 1.0` on a matrix: lesson 10 fills the view. In the reference the number of axes decides, not the number of elements, so `x[:1] = 1.0` on a vector of length 1 is this path too. Tests use views with two or more elements here, because writing the one cell of a one-element view gives the result the fill will give.
+
+Write each of the three as one line, `raise NotImplementedError`. Lessons 10 and 13 open with your file and ask you to replace exactly those lines.
 
 ## Example
 
@@ -126,7 +128,8 @@ x._version              # 1
 - Views are compared with PyTorch 2.15 exactly: shape, strides, offset, values, shared storage, and `_base`.
 - Tests index tensors built directly with unusual strides and offsets, and index views of views.
 - Tensors have at most 4 axes and a few hundred elements.
-- A Python `bool` as an index item is not tested.
+- A Python `bool` or a string as an index item is not tested.
+- `__index__` is tested on 0-d int64 tensors, which must work, and on float tensors and tensors with two or more elements, which must raise `TypeError`.
 - No NumPy and no PyTorch in your file.
 
 ## Why this matters

@@ -15,6 +15,7 @@ tensor they came from.
 
 import itertools
 import math
+import operator
 import random
 
 import dyad as dd
@@ -410,6 +411,46 @@ class TestL01StorageAndStrides:
         assert isinstance(dd.tensor([3], device=device).item(), int)
         assert dd.tensor([True], device=device).item() is True
 
+    def test_bool_messages_follow_pytorch(self):
+        for data in ([], [[], []], [1.0, 2.0]):
+            with pytest.raises(RuntimeError) as torch_error:
+                bool(torch.tensor(data))
+            with pytest.raises(RuntimeError) as dyad_error:
+                bool(dd.tensor(data))
+            assert str(dyad_error.value) == str(torch_error.value)
+
+    @pytest.mark.parametrize(
+        "data", [2**63, [2**63], -(2**63) - 1, [True, 2**63], ["a"], ["a", 1], [1, "a"], "a"]
+    )
+    def test_error_types_follow_pytorch(self, data):
+        with pytest.raises(Exception) as torch_error:
+            torch.tensor(data)
+        with pytest.raises(type(torch_error.value)) as dyad_error:
+            dd.tensor(data)
+        if type(torch_error.value) is ValueError:
+            assert str(dyad_error.value) == str(torch_error.value)
+
+    def test_the_ends_of_int64_and_large_floats(self):
+        for data in (2**63 - 1, -(2**63), [1.0, 2**64]):
+            check(dd.tensor(data), torch.tensor(data))
+        check(dd.tensor(2**63, dtype=dd.bool), torch.tensor(2**63, dtype=torch.bool))
+        assert both(
+            lambda: dd.tensor(2**63, dtype=dd.int64),
+            lambda: torch.tensor(2**63, dtype=torch.int64),
+        ) is None
+
+    def test_size_and_stride_refuse_a_0d_tensor(self, device):
+        d, t = dd.tensor(1, device=device), torch.tensor(1)
+        for dim in (0, -1, 1):
+            for name in ("size", "stride"):
+                with pytest.raises(IndexError) as torch_error:
+                    getattr(t, name)(dim)
+                with pytest.raises(IndexError) as dyad_error:
+                    getattr(d, name)(dim)
+                assert str(dyad_error.value) == str(torch_error.value)
+        assert d.size() == tuple(t.size()) == () and d.stride() == tuple(t.stride()) == ()
+        assert dd._normalize_dim(0, 0) == dd._normalize_dim(-1, 0) == 0
+
     @pytest.mark.parametrize(
         "data", [[1.5, 2, -3], [[1.0, 2.0], [3.0, 4.0]], [1, 20], [True, False], 2.5, [[]]]
     )
@@ -466,6 +507,65 @@ class TestL02IndexViews:
         result = both(lambda: d[index], lambda: t[index])
         if result:
             check_view(*result, d, t)
+
+    @pytest.mark.parametrize(
+        "data", [1, -2, True, False, [1], [[2]], [True], [[[False]]], 1.0, [1.0], [1, 2], [[1, 2]]]
+    )
+    def test_index_dunder_follows_pytorch(self, data, device):
+        """One element, int64 or bool, any number of axes; a float tensor never."""
+        d, t = dd.tensor(data, device=device), torch.tensor(data)
+        result = both(lambda: operator.index(d), lambda: operator.index(t))
+        if result:
+            assert result[0] == result[1] and type(result[0]) is int
+            assert [10, 20, 30][d] == [10, 20, 30][t]
+        else:
+            with pytest.raises(TypeError, match="only integer tensors of a single element"):
+                operator.index(d)
+        empty = dd.tensor([], dtype=dd.int64, device=device)
+        with pytest.raises(TypeError):
+            operator.index(empty)
+
+    def test_a_tensor_as_an_integer_or_a_slice_bound(self, device):
+        d, t = pair(random.Random(25), (3, 5), device=device)
+        check_view(d[dd.tensor(1, device=device)], t[torch.tensor(1)], d, t)
+        check_view(d[0, dd.tensor(-2, device=device)], t[0, torch.tensor(-2)], d, t)
+        # In a slice Python calls __index__, so any one-element integer tensor works.
+        for data in (1, [1], [[2]], True):
+            bound, tbound = dd.tensor(data, device=device), torch.tensor(data)
+            check_view(d[bound:], t[tbound:], d, t)
+            check_view(d[:, :bound], t[:, :tbound], d, t)
+        for data in (1.0, [1, 2]):
+            bound, tbound = dd.tensor(data, device=device), torch.tensor(data)
+            assert both(lambda: d[bound:], lambda: t[tbound:]) is None
+        assert dd._has_tensor_index((0, dd.tensor(1))) is False
+        for data in ([1], True, 1.0, [[1]], [True]):
+            assert dd._has_tensor_index((0, dd.tensor(data))) is True
+
+    def test_a_python_bool_index_is_refused(self, device):
+        """PyTorch reads `x[True]` as a mask. dyad refuses it, so it never returns `x[1]`."""
+        d, t = pair(random.Random(26), (3, 5), device=device)
+        assert tuple(t[True].shape) == (1, 3, 5)
+        for index in (True, False, (0, True), (True, 0), (Ellipsis, False), (None, True)):
+            with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
+                d[index]
+        with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
+            d[0, True] = 1.0
+        assert d._version == 0
+
+    @pytest.mark.parametrize("index", ["a", (0, "a"), (None, "a"), 1.5, (0, 1.5), {}, (0, 0, "a")])
+    def test_error_types_of_other_items_follow_pytorch(self, index, device):
+        d, t = pair(random.Random(27), (3, 5), device=device)
+        assert both(lambda: d[index], lambda: t[index]) is None
+
+    def test_an_index_that_changes_nothing_still_makes_a_view(self, device):
+        d, t = pair(random.Random(28), (2, 3, 4), device=device)
+        for index in (Ellipsis, (), slice(None), (slice(None), Ellipsis)):
+            view, tview = d[index], t[index]
+            assert tview is not t and view is not d and view._base is d
+            check_view(view, tview, d, t)
+        scalar, tscalar = dd.tensor(5.0, device=device), torch.tensor(5.0)
+        for index in (Ellipsis, ()):
+            assert tscalar[index]._base is tscalar and scalar[index]._base is scalar
 
     def test_writing_one_element_through_a_view(self, device):
         d, t = pair(random.Random(23), (2, 3, 4), device=device)
@@ -1427,6 +1527,24 @@ def indexed_ok(result, d, t):
 
 class TestL13IndexTensors:
     lesson = "dyad-index-tensors"
+
+    def test_which_tensors_are_index_tensors(self, device):
+        """A 0-d int64 tensor is an integer; a one-element tensor with axes is an index tensor."""
+        d, t = pair(random.Random(129), (3, 5), device=device)
+        for data in (1, [1], [[1]], [1, 2]):
+            index, tindex = dd.tensor(data, device=device), torch.tensor(data)
+            check(d[index], t[tindex])
+            check(d[0, index], t[0, tindex])
+            assert same_storage(d[index], d) == same_storage(t[tindex], t)
+        for data in (1.0, [1.0]):
+            index, tindex = dd.tensor(data, device=device), torch.tensor(data)
+            assert both(lambda: d[index], lambda: t[tindex]) is None
+        with pytest.raises(IndexError, match="0-d bool mask"):
+            d[dd.tensor(True, device=device)]
+        with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
+            d[True, [0, 1]]
+        with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
+            d[[0, 1], True] = 1.0
 
     def test_result_axes(self, device):
         d, t = strided_pair(random.Random(130), (2, 3, 4), device=device)

@@ -52,6 +52,8 @@ def _flatten_nested(data):
         return (), [data]
     inner, flat = None, []
     for position, child in enumerate(data):
+        if position == 0 and isinstance(child, str):
+            raise ValueError("too many dimensions 'str'")
         shape, values = _flatten_nested(child)
         if inner is None:
             inner = shape
@@ -63,7 +65,7 @@ def _flatten_nested(data):
     return (len(data), *(inner or ())), flat
 ```
 
-Every child must report the shape of the first one. The values come out in row-major order because a depth-first walk finishes each innermost list before it starts the next. The new tensor then gets the contiguous strides of its shape, which is the one layout where the address formula visits the cells in the order they were stored.
+Every child must report the shape of the first one. The check for a string only copies PyTorch's error type: PyTorch reads a string as one more level of nesting and gives up with `ValueError`. `tensor` has one more check of that kind: an int outside the int64 range raises `ValueError` when the dtype is int64, where `array.array` alone would raise `OverflowError`. No case tests either. The values come out in row-major order because a depth-first walk finishes each innermost list before it starts the next. The new tensor then gets the contiguous strides of its shape, which is the one layout where the address formula visits the cells in the order they were stored.
 
 ## Common mistakes
 
@@ -73,6 +75,8 @@ Every child must report the shape of the first one. The values come out in row-m
 - **Strides in bytes** (`byte_strides`). Multiplying by the item size gives `(12, 4)` for a float32 tensor of shape `(2, 3)`. PyTorch and `dyad` count in elements, so the same shape has the same strides in every dtype.
 - **`float64` for a Python float** (`float_default_float64`). A Python float is a float64, but PyTorch's default float dtype is float32, and `dd.tensor([0.1]).item()` is `0.10000000149011612`.
 - **Bools read back as integers** (`bool_read_as_int`). The `"B"` array holds 0 and 1. Without the conversion in `read` and `download`, `tolist()` of a bool tensor returns `[1, 0]`.
+- **The dtype from one value** (`dtype_from_last_value`). The dtype depends on all the values and not on their order: `[2, True]` and `[True, 2]` are both int64. Taking the highest `category` over every value gives that.
+- **`_version` kept on the tensor** (`version_not_from_storage`). The counter belongs to the storage, and a tensor only reports it. A copy of the number on each tensor is right until the first write through another tensor.
 - **Shape from the first element only** (`ragged_accepted`). Taking the length of the first child at each depth and never comparing the others accepts `[[1, 2], [3]]` as shape `(2, 2)` with three values behind it.
 - **Reaching for NumPy** (`uses_numpy`). The library is the thing NumPy would otherwise be.
 

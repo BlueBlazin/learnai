@@ -56,6 +56,10 @@ RULES = {
     "contiguity": "a tensor is contiguous when its elements lie in storage in row-major order",
     "storage": "a view shares the storage of the tensor it came from; a copy has its own",
     "base": "`_base` is the tensor the storage was first made for (the root), not the parent view",
+    "object": (
+        "an operation that returns a view returns a new tensor object, also when the view "
+        "has the offset, shape, and strides of the tensor it came from"
+    ),
     "fresh": "a new tensor owns a storage of exactly its elements, in row-major order",
     "error": "an operation fails where PyTorch fails, with the same kind of error",
 }
@@ -199,6 +203,7 @@ def describe(x: Any) -> str:
 def _fail(prop: str, what: str, expected: Any, got: Any, rule: str | None, d: Any, t: Any) -> None:
     label = {
         "storage": "shared storage", "base": "`_base`", "type": "type of the result",
+        "object": "the result",
     }.get(prop, prop)  # fmt: skip
     message = f"{label} after {what}: expected {expected}, got {got}; {rule or RULES[prop]}"
     detail = f"{what}\n  dyad   {describe(d)}\n  torch  {describe(t)}\n"
@@ -276,7 +281,8 @@ def check_view(
 
     ``root=(root_d, root_t)``: the tensors the operation was applied to. Then ``d``
     must share storage with ``root_d`` exactly when torch's result shares it, and when
-    it does, ``d._base`` must be the tensor that owns the storage.
+    it does, ``d._base`` must be the tensor that owns the storage. When torch returns
+    a new object and not ``root_t`` itself, ``d`` must not be ``root_d`` itself.
     """
     _check_kind(d, t, what, dd, rule)
     # The layout first: with wrong strides or a wrong offset the values are wrong too,
@@ -296,11 +302,45 @@ def check_view(
         expected = "a view of the same storage" if shared else "a new storage"
         got = "a new storage" if shared else "a view of the same storage"
         _fail("storage", what, expected, got, rule, d, t)
-    if shared and d is not root_d:
+    if d is root_d:
+        if t is not root_t:
+            got = "the tensor the operation was applied to (`result is x`)"
+            _fail("object", what, "a new tensor object", got, None, d, t)
+    elif shared:
         owner = root_d if root_d._base is None else root_d._base
         if d._base is not owner:
             got = "None" if d._base is None else "another tensor"
             _fail("base", what, "the tensor that owns the storage", got, rule, d, t)
+
+
+def check_new_view(d: Any, source: Any, what: str = "the operation") -> None:
+    """``d`` is a new tensor object over the storage of ``source``, with the root as ``_base``.
+
+    ``source`` is the dyad tensor the operation was applied to. Use it where PyTorch
+    returns a new view although nothing in the record changes: ``x[...]``,
+    ``x.transpose(1, 1)``, a ``squeeze`` that removes nothing.
+    """
+    state = f"{what}\n  dyad   {describe(d)}\n"
+    if d is source:
+        raise CheckFailure(
+            f"the result after {what}: expected a new tensor object, got the tensor the "
+            f"operation was applied to (`result is x`); {RULES['object']}",
+            state,
+        )
+    if getattr(d, "_storage", None) is not source._storage:
+        raise CheckFailure(
+            f"shared storage after {what}: expected a view of the same storage, got a new "
+            f"storage; {RULES['storage']}",
+            state,
+        )
+    owner = source if source._base is None else source._base
+    if d._base is not owner:
+        got = "None" if d._base is None else "another tensor"
+        raise CheckFailure(
+            f"`_base` after {what}: expected the tensor that owns the storage, got {got}; "
+            f"{RULES['base']}",
+            state,
+        )
 
 
 def check_fresh(d: Any, what: str = "the operation", rule: str | None = None) -> None:

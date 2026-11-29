@@ -1509,6 +1509,12 @@ These replace or add to the rules of section 1.
   data layout fixed by the course, never on a private helper of an earlier piece, so
   that a reference piece can replace a learner's piece. One source file per chain holds
   the complete reference library; lesson references and starters are cut from it.
+- **Hand-off lines.** Where an early function must reach a later lesson's code (indexing
+  that meets a tensor index before `dyad-index-tensors`), the library does it in one
+  simple statement marked with the later lesson's id in a trailing comment. Earlier
+  lessons' references and starters render that line as `raise NotImplementedError`, the
+  statement says which paths raise for now, and the later lesson lists the function
+  under `extends`.
 - **PyTorch is the model.** Names, signatures, results, error conditions, and conventions
   follow PyTorch 2.15 (`view`, `permute`, `expand`, strides counted in elements,
   `keepdim`, `dim`). Every behavior a lesson states was checked by running PyTorch.
@@ -1636,7 +1642,7 @@ computing (80 to 140), devices (150), milestone (160).
 
 | order | id | title | diff | judges | prereq |
 |---|---|---|---|---|---|
-| 10 | `dyad-storage-and-strides` | Storage, Shape, and Strides | medium 1 | numeric | - |
+| 10 | `dyad-storage-and-strides` | Storage, Shape, and Strides | medium 2 | numeric | - |
 | 20 | `dyad-index-views` | Indexing Makes Views | medium 2 | numeric, property | `dyad-storage-and-strides` |
 | 30 | `dyad-permute-squeeze` | Permute, Squeeze, Unsqueeze | easy 3 | numeric, property | `dyad-index-views` |
 | 40 | `dyad-contiguity` | Contiguity and the Strided Copy | medium 2 | numeric, property | `dyad-permute-squeeze` |
@@ -1808,6 +1814,18 @@ opaque device.
 - Measured on the `python` device (M1 Max): the milestone's forward pass and loss at
   `T = 8`, `H = 16`, `V = 12`, `B = 4` takes 3.7 ms; an add of 1e5 elements 13.8 ms; a
   64 by 64 `matmul` 6.1 ms.
+
+**Corrections from the first review (2026-12-01, lessons 10 to 30).** An independent
+reviewer solved the three lessons cold. Fixed: a no-op view returning `self` was
+accepted (cases now assert a new object whose `_base` is the root); a hidden case
+depended on a given helper's behavior that the statement did not state; lesson 20's
+reference raised `AttributeError` on paths the statement said raise
+`NotImplementedError` (hand-off lines, 11.2); `__index__` follows PyTorch's rule (a
+one-element integer or bool tensor of any rank); a Python bool as an index raises in
+`dyad`, where PyTorch reads it as a mask; `dd.tensor(2**63)`, `dd.tensor(['a'])`, and
+`x['a']` raise PyTorch's exception types; `size(dim)` and `stride(dim)` refuse a 0-d
+tensor. `dyad-storage-and-strides` is medium 2 (about 70 lines of logic). The lessons
+gained five mutants; the statements are the record.
 
 ### 11.6 Track `backprop-by-hand` Backpropagation by Hand (order 320)
 

@@ -13,6 +13,8 @@ Which case is written for which mutant:
     none_stride_one, ellipsis_counts_none                          none_and_ellipsis
     base_is_parent                                                 base_is_root
     version_not_raised                                             write_one_element
+    unchanged_view_is_self                                         whole_tensor
+    writes_first_cell_of_view                                      later_paths
 """
 
 # ruff: noqa: B023
@@ -39,6 +41,14 @@ NONE = (
 ELLIPSIS = "`...` stands for every axis that no integer or slice names; None names no axis"
 ROOT = "`_base` is the tensor that owns the storage (the root), not the view that was indexed"
 WRITE = "a write through a view changes the one storage that the base and every view share"
+NEW = (
+    "indexing always returns a new tensor object whose `_base` is the root, also when the "
+    "record does not change (x[...], x[()], x[:])"
+)
+LATER = (
+    "a path that a later lesson writes raises NotImplementedError for now, writes nothing, "
+    "and leaves `_version` alone"
+)
 
 SHAPES = [(4,), (1,), (3, 5), (1, 5), (3, 1), (2, 3, 4), (1, 3, 4), (2, 1, 4), (2, 3, 1)]
 SHAPES += [(2, 3, 4, 5), ()]
@@ -91,8 +101,28 @@ def index_both(d, t, index, root, rule, name="x"):
     what = f"{name}[{text(index)}]"
     result = dc.both(lambda: d[index], lambda: t[index], what, rule)
     if result is not None:
+        if result[1] is not t:  # PyTorch never returns the indexed tensor itself
+            dc.check_new_view(result[0], d, what)
         compare(*result, what, root, rule)
     return result
+
+
+def later(call, what, lesson):
+    """`call` takes a path that `lesson` writes: it must raise NotImplementedError."""
+    try:
+        call()
+    except NotImplementedError:
+        return
+    except Exception as error:  # noqa: BLE001
+        check.that(
+            False,
+            f"{what}: expected NotImplementedError until lesson {lesson}, got "
+            f"{type(error).__name__}; {LATER}",
+            f"{type(error).__name__}: {error}",
+        )
+    check.that(
+        False, f"{what}: expected NotImplementedError until lesson {lesson}, got no error; {LATER}"
+    )
 
 
 def random_index(rng, shape):
@@ -276,6 +306,30 @@ def write_one_element(ctx):
     )
 
 
+@case("an index that changes nothing still returns a new view: x[...], x[()], x[:]", public=True)
+def whole_tensor(ctx):
+    dd = ctx.solution
+    d, t = counting(dd)
+    s = slice
+    everything = [Ellipsis, (), s(None), (s(None), s(None), s(None)), (Ellipsis, s(None))]
+    for index in everything:
+        what = f"x[{text(index)}]"
+        check.that(d[index] is not d, f"{what}: expected a new tensor object, got x itself; {NEW}")
+        dc.check_new_view(d[index], d, what)
+        index_both(d, t, index, (d, t), NEW)
+    view_d, view_t = d[1, ::2], t[1, ::2]
+    for index in [Ellipsis, (), s(None), (s(None), s(None))]:
+        what = f"v[{text(index)}] with v = x[1, ::2]"
+        got = view_d[index]
+        check.that(got is not view_d, f"{what}: expected a new tensor object, got v itself; {NEW}")
+        check.that(got._base is d, f"`_base` after {what}: expected x, the root; {ROOT}")
+        index_both(view_d, view_t, index, (d, t), NEW, name="x[1, ::2]")
+    zero_d, zero_t = dc.pair(dd, 5.0)
+    for index in [Ellipsis, ()]:
+        dc.check_new_view(zero_d[index], zero_d, f"x[{text(index)}] on a 0-d tensor")
+        index_both(zero_d, zero_t, index, (zero_d, zero_t), NEW)
+
+
 @case("a 0-d int64 tensor works as an integer index", public=True)
 def tensor_as_integer(ctx):
     dd = ctx.solution
@@ -292,11 +346,16 @@ def tensor_as_integer(ctx):
     )
     got = [10, 20, 30][dd.tensor(2)]
     check.that(got == 30, f"[10, 20, 30][dd.tensor(2)]: expected 30, got {got!r}; {rule}")
-    refuse = "only a 0-d int64 tensor can be used as an integer; any other raises TypeError"
+    refuse = (
+        "a float tensor, or a tensor with two or more elements, cannot be used as an "
+        "integer: `__index__` raises TypeError"
+    )
     for bad, name in [
         (dd.tensor(1.0), "dd.tensor(1.0)"),
-        (dd.tensor([1]), "dd.tensor([1])"),
-        (dd.tensor(True), "dd.tensor(True)"),
+        (dd.tensor([1.0]), "dd.tensor([1.0])"),
+        (dd.tensor(2.5), "dd.tensor(2.5)"),
+        (dd.tensor([1, 2]), "dd.tensor([1, 2])"),
+        (dd.tensor([[0, 1], [2, 0]]), "dd.tensor([[0, 1], [2, 0]])"),
     ]:
         try:
             [10, 20, 30][bad]
@@ -313,6 +372,35 @@ def tensor_as_integer(ctx):
     floats = "an index item that is not an integer, a slice, None, or `...` raises IndexError"
     dc.check_raises(lambda: d[1.0], lambda: t[1.0], "x[1.0]", floats)
     dc.check_raises(lambda: d[0, 1.5], lambda: t[0, 1.5], "x[0, 1.5]", floats)
+
+
+@case("paths of later lessons raise NotImplementedError and write nothing")
+def later_paths(ctx):
+    dd = ctx.solution
+    d, t = dc.pair(dd, dc.nest([float(p) for p in range(6)], (2, 3)))
+    fill, copy, tensors = "10 (dyad-inplace)", "10 (dyad-inplace)", "13 (dyad-index-tensors)"
+    for index, what in [
+        (0, "x[0] = 1.0 on shape (2, 3)"),
+        ((slice(None), 1), "x[:, 1] = 1.0 on shape (2, 3)"),
+        (Ellipsis, "x[...] = 1.0 on shape (2, 3)"),
+        ((0, slice(1, None)), "x[0, 1:] = 1.0 on shape (2, 3)"),
+    ]:
+        later(lambda: d.__setitem__(index, 1.0), what, fill)
+    later(lambda: d.__setitem__((0, 0), dd.tensor(1.0)), "x[0, 0] = dd.tensor(1.0)", copy)
+    later(lambda: d.__setitem__(0, dd.tensor([1.0, 2.0, 3.0])), "x[0] = dd.tensor([...])", copy)
+    later(lambda: d[[0, 1]], "x[[0, 1]]", tensors)
+    later(lambda: d[0, [0, 2]], "x[0, [0, 2]]", tensors)
+    later(lambda: d[dd.tensor([1, 0])], "x[dd.tensor([1, 0])]", tensors)
+    later(lambda: d.__setitem__([0], 1.0), "x[[0]] = 1.0", tensors)
+    later(lambda: d.__setitem__((0, dd.tensor([0, 1])), 1.0), "x[0, dd.tensor([0, 1])] = 1.0", tensors)
+    dc.check_view(d, t, "x after writes that this lesson refuses", rule=LATER)
+    check.that(
+        d._version == 0,
+        f"`_version` after writes that this lesson refuses: expected 0, got {d._version}; {LATER}",
+    )
+    # The one path of this lesson still writes.
+    d[1, -1], t[1, -1] = 9.5, 9.5
+    dc.check_view(d, t, "x after x[1, -1] = 9.5", rule=WRITE)
 
 
 @case("random chains of indices on random shapes match PyTorch at every step")
