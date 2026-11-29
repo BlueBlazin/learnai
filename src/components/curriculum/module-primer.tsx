@@ -20,11 +20,9 @@ export function ModulePrimer({ trackId }: { trackId: string }) {
         <CollapsibleTrigger className="group/disclosure flex w-full cursor-pointer items-baseline justify-between gap-4 text-left outline-none">
           <span className="inline-flex items-center gap-2 text-sm font-semibold text-foreground transition-colors group-hover/disclosure:text-primary group-focus-visible/disclosure:text-primary">
             <DisclosureChevron className="group-hover/disclosure:text-foreground" />
-            Mental model &amp; primer
+            Module primer
           </span>
-          <span className="text-xs text-muted-foreground">
-            The core rules behind this module, on one page.
-          </span>
+          <span className="text-xs text-muted-foreground">Key concepts and rules for this module</span>
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div className="pt-5 pb-2">

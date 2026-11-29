@@ -167,7 +167,7 @@ function ModuleView({
         <ModuleHeader module={module} areaTitle={area.title} />
         {module.track.hasPrimer ? <ModulePrimer trackId={module.track.id} /> : null}
         {module.core.length > 0 ? (
-          <Section title="Core" aside="The spine of the module, in order.">
+          <Section title="Core" aside="Recommended problems in order">
             <ProblemRowList
               entries={module.core}
               nextId={nextId}
@@ -180,9 +180,7 @@ function ModuleView({
           <Section
             title="Further"
             aside={
-              module.core.length > 0
-                ? "More depth on the same ground, outside the recommended route."
-                : "This module has no core: all of it is outside the recommended route."
+              module.core.length > 0 ? "Optional extra practice" : "All problems in this module are optional"
             }
           >
             <ProblemRowList

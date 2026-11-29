@@ -64,8 +64,7 @@ export function EditorialPanel({
         <aside className="max-w-measure border-l-[1.5px] border-pass pl-4">
           <p className="text-xs font-semibold text-pass">Accepted</p>
           <p className="selectable mt-1 font-serif text-md text-pretty text-foreground">
-            Before moving on, compare your code with the reference solution below and skim{" "}
-            <em>Common mistakes</em> and <em>Idioms vs. workarounds</em> to lock in the pattern.
+            Compare your solution with the reference below and check the common mistakes.
           </p>
         </aside>
       ) : null}
