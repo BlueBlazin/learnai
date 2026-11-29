@@ -3,8 +3,14 @@
  * strings and search-parameter names exist in exactly one place.
  */
 
-export type StatementTab = "statement" | "hints" | "editorial" | "submissions";
-export const STATEMENT_TABS: readonly StatementTab[] = ["statement", "hints", "editorial", "submissions"];
+export type StatementTab = "statement" | "primer" | "hints" | "editorial" | "submissions";
+export const STATEMENT_TABS: readonly StatementTab[] = [
+  "statement",
+  "primer",
+  "hints",
+  "editorial",
+  "submissions",
+];
 
 export interface LibrarySearch {
   q?: string;

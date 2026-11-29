@@ -2,6 +2,7 @@ import { RuledList } from "@/components/app/ruled-list";
 import { EmptyState } from "@/components/app/states";
 import { Prose } from "@/components/prose/prose";
 import { Button } from "@/components/ui/button";
+import type { Framework } from "@/lib/api";
 
 /**
  * Hints, revealed one at a time and in order. Each hint gives away a little
@@ -10,11 +11,13 @@ import { Button } from "@/components/ui/button";
 export function HintList({
   hints,
   revealed,
+  framework,
   onReveal,
 }: {
   hints: string[];
   /** How many hints are currently shown. */
   revealed: number;
+  framework?: Framework | null;
   onReveal: (count: number) => void;
 }) {
   if (hints.length === 0) {
@@ -30,7 +33,9 @@ export function HintList({
             <p className="pb-1.5 text-xs font-semibold text-muted-foreground">
               Hint {index + 1} of {hints.length}
             </p>
-            <Prose size="compact">{hint}</Prose>
+            <Prose size="compact" framework={framework}>
+              {hint}
+            </Prose>
           </li>
         ))}
       </RuledList>

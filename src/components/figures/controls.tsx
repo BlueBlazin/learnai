@@ -71,12 +71,13 @@ export function FigureChoice<Value extends string>({
   onChange: (value: Value) => void;
 }) {
   return (
-    <div className="mt-4 flex flex-wrap items-center gap-3 font-sans text-sm text-muted-foreground">
+    <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 font-sans text-sm text-muted-foreground">
       <span>{name}</span>
       <ToggleGroup
         variant="outline"
         size="sm"
-        spacing={0}
+        spacing={1}
+        className="max-w-full flex-wrap"
         aria-label={label}
         value={[value]}
         onValueChange={(next) => {

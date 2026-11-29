@@ -17,9 +17,13 @@ export const INTERACTIVE_FIGURES: Readonly<
   Record<string, LazyExoticComponent<ComponentType<InteractiveFigureProps>>>
 > = {
   "batch-window": lazy(() => import("./batch-window")),
+  "broadcast-align": lazy(() => import("./broadcast-align")),
   "draft-overlap": lazy(() => import("./draft-overlap")),
+  "gather-scatter": lazy(() => import("./gather-scatter")),
+  "indexing-modes": lazy(() => import("./indexing-modes")),
   "quant-grid": lazy(() => import("./quant-grid")),
   "quant-grid-affine": lazy(() => import("./quant-grid-affine")),
+  "reshape-strides": lazy(() => import("./reshape-strides")),
   "rope-shift": lazy(() => import("./rope-shift")),
   "sampler-order": lazy(() => import("./sampler-order")),
 };

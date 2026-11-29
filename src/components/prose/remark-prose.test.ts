@@ -91,4 +91,105 @@ describe("remarkProse", () => {
     expect(children[0]?.children?.[1]?.value).toBe(",");
     expect(children[1]?.value).toBe(" it computes");
   });
+
+  it("turns [!FRAMEWORK ...] blockquotes into framework divs and drops empty header paragraphs", () => {
+    const tree = {
+      type: "root",
+      children: [
+        {
+          type: "blockquote",
+          children: [paragraph(text("[!FRAMEWORK jax,mlx]")), { type: "list", children: [] }],
+        },
+        {
+          type: "blockquote",
+          children: [paragraph(text("[!FRAMEWORK torch]\nUse expand."))],
+        },
+      ],
+    };
+    remarkProse()(tree);
+    const first = tree.children[0] as {
+      data?: { hName?: string; hProperties?: Record<string, unknown> };
+      children: { type: string }[];
+    };
+    const second = tree.children[1] as {
+      data?: { hName?: string; hProperties?: Record<string, unknown> };
+      children: { type: string; children: { value: string }[] }[];
+    };
+    expect(first.data?.hName).toBe("div");
+    expect(first.data?.hProperties?.["data-frameworks"]).toBe("jax,mlx");
+    expect(first.children.map((c) => c.type)).toEqual(["list"]);
+    expect(second.data?.hProperties?.["data-frameworks"]).toBe("torch");
+    expect(second.children[0]?.children[0]?.value).toBe("Use expand.");
+  });
+
+  it("turns [!WORKED ...] blockquotes into worked example divs with default or custom titles", () => {
+    const tree = {
+      type: "root",
+      children: [
+        {
+          type: "blockquote",
+          children: [
+            paragraph(text("[!WORKED Worked micro-example: expanding a 2D index]\nStep 1.")),
+            paragraph(text("Step 2.")),
+          ],
+        },
+        {
+          type: "blockquote",
+          children: [paragraph(text("[!WORKED]\nOnly body."))],
+        },
+      ],
+    };
+    remarkProse()(tree);
+    const custom = tree.children[0] as {
+      data?: { hName?: string; hProperties?: Record<string, unknown> };
+      children: { children: { value: string }[] }[];
+    };
+    const fallback = tree.children[1] as {
+      data?: { hName?: string; hProperties?: Record<string, unknown> };
+      children: { children: { value: string }[] }[];
+    };
+    expect(custom.data?.hName).toBe("div");
+    expect(custom.data?.hProperties?.["data-title"]).toBe("Worked micro-example: expanding a 2D index");
+    expect(custom.children).toHaveLength(2);
+    expect(custom.children[0]?.children[0]?.value).toBe("Step 1.");
+    expect(fallback.data?.hProperties?.["data-title"]).toBe("Worked example");
+    expect(fallback.children[0]?.children[0]?.value).toBe("Only body.");
+  });
+
+  it("turns [!CHECK ...] blockquotes into intuition checks, preserving inline code, brackets, and math", () => {
+    const tree = {
+      type: "root",
+      children: [
+        {
+          type: "blockquote",
+          children: [
+            paragraph(
+              text("[!CHECK If "),
+              { type: "inlineCode", value: "counts = [0, 0]" },
+              text(" and "),
+              { type: "inlineMath", value: "s = \\max_j |x_j|" },
+              text(", what is "),
+              { type: "inlineCode", value: "counts[0]" },
+              text("?]\n"),
+              { type: "inlineCode", value: "1" },
+              text(", not 2."),
+            ),
+          ],
+        },
+      ],
+    };
+    remarkProse()(tree);
+    const check = tree.children[0] as {
+      data?: { hName?: string; hProperties?: Record<string, unknown> };
+      children: { children: { type: string; value: string }[] }[];
+    };
+    expect(check.data?.hName).toBe("div");
+    expect(check.data?.hProperties?.["data-question"]).toBe(
+      "If `counts = [0, 0]` and $s = \\max_j |x_j|$, what is `counts[0]`?",
+    );
+    expect(check.children[0]?.children).toEqual([
+      { type: "inlineCode", value: "1" },
+      { type: "text", value: ", not 2." },
+    ]);
+  });
 });

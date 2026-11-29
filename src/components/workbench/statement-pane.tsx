@@ -12,7 +12,13 @@ import { ReviewHidden } from "@/components/review/review-hidden";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Framework, ProblemDetail, ProblemSummary } from "@/lib/api";
-import { useReference, useSubmission, useSubmissions, useUnlockEditorial } from "@/lib/api/queries";
+import {
+  useReference,
+  useSubmission,
+  useSubmissions,
+  useTrackPrimer,
+  useUnlockEditorial,
+} from "@/lib/api/queries";
 import type { Place } from "@/lib/curriculum";
 import type { StatementTab } from "@/lib/routes";
 import { usePreferences } from "@/stores/preferences";
@@ -40,6 +46,8 @@ export function StatementPane({
   place,
   prerequisites,
   framework,
+  hasPrimer = false,
+  justSolved = false,
   tab,
   submissionId,
   onTabChange,
@@ -56,6 +64,10 @@ export function StatementPane({
   place?: Place | null;
   prerequisites: ProblemSummary[];
   framework: Framework | null;
+  /** Whether the problem's module ships a primer (`primer.md`). */
+  hasPrimer?: boolean;
+  /** True right after an accepted submit in this session, to show a consolidation nudge. */
+  justSolved?: boolean;
   tab: StatementTab;
   /** The submission open in the Submissions tab, if any. */
   submissionId: number | null;
@@ -65,24 +77,31 @@ export function StatementPane({
   next: ProblemSummary | null;
   onNavigate: (problem: ProblemSummary) => void;
 }) {
+  const activeTab: StatementTab = tab === "primer" && !hasPrimer ? "statement" : tab;
   const hintsRevealed = usePreferences((state) => state.hintsRevealed[problem.id] ?? 0);
   const revealHint = usePreferences((state) => state.revealHint);
   const submissions = useSubmissions(problem.id);
   const submission = useSubmission(submissionId);
   const unlock = useUnlockEditorial(problem.id);
+  const primer = useTrackPrimer(problem.track, activeTab === "primer" && hasPrimer && !reviewing);
   const reference = useReference(
     problem.id,
     framework,
-    problem.editorialUnlocked && tab === "editorial" && !reviewing,
+    problem.editorialUnlocked && activeTab === "editorial" && !reviewing,
   );
 
   // Figures in the statement, hints, and editorial all resolve against this problem's assets.
   return (
     <ProblemFigures problemId={problem.id}>
-      <Tabs value={tab} onValueChange={(value) => onTabChange(value as StatementTab)} className="h-full">
-        <PaneToolbar className="items-stretch justify-between pr-2 pl-6">
-          <TabsList>
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => onTabChange(value as StatementTab)}
+        className="h-full"
+      >
+        <PaneToolbar className="@container items-stretch justify-between gap-2 pr-2 pl-4 @md:pl-6">
+          <TabsList className="min-w-0 flex-1 gap-3.5 overflow-x-auto [scrollbar-width:none] @md:gap-5 [&::-webkit-scrollbar]:hidden">
             <TabsTrigger value="statement">Statement</TabsTrigger>
+            {hasPrimer ? <TabsTrigger value="primer">Primer</TabsTrigger> : null}
             <TabsTrigger value="hints">Hints</TabsTrigger>
             <TabsTrigger value="editorial">Editorial</TabsTrigger>
             <TabsTrigger value="submissions">
@@ -92,7 +111,7 @@ export function StatementPane({
               ) : null}
             </TabsTrigger>
           </TabsList>
-          <div className="flex items-center">
+          <div className="flex shrink-0 items-center">
             <IconButton
               label={previous ? `Previous: ${previous.title}` : "No previous problem"}
               disabled={!previous}
@@ -113,9 +132,35 @@ export function StatementPane({
         <TabsContent value="statement">
           <PageScroll>
             <ProblemHeader problem={problem} place={place} prerequisites={prerequisites} />
-            <Prose>{problem.statement}</Prose>
+            <Prose framework={framework} hideScaffolds={reviewing}>
+              {problem.statement}
+            </Prose>
           </PageScroll>
         </TabsContent>
+
+        {hasPrimer ? (
+          <TabsContent value="primer">
+            <PageScroll>
+              {reviewing ? (
+                <ReviewHidden what="The module primer is" />
+              ) : primer.error ? (
+                <ErrorState
+                  title="The module primer could not be loaded"
+                  error={primer.error}
+                  onRetry={() => void primer.refetch()}
+                />
+              ) : primer.isPending ? (
+                <LoadingLines lines={8} className="max-w-measure" />
+              ) : primer.data ? (
+                <Prose framework={framework}>{primer.data}</Prose>
+              ) : (
+                <EmptyState title="No primer for this module">
+                  This module does not ship a primer yet.
+                </EmptyState>
+              )}
+            </PageScroll>
+          </TabsContent>
+        ) : null}
 
         <TabsContent value="hints">
           <PageScroll>
@@ -125,6 +170,7 @@ export function StatementPane({
               <HintList
                 hints={problem.hints}
                 revealed={hintsRevealed}
+                framework={framework}
                 onReveal={(count) => revealHint(problem.id, count)}
               />
             )}
@@ -146,6 +192,7 @@ export function StatementPane({
                   reference={reference.data}
                   referenceError={reference.error}
                   framework={framework}
+                  justSolved={justSolved}
                   revealing={unlock.isPending}
                   onReveal={() => unlock.mutate()}
                 />

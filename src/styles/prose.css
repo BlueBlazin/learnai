@@ -36,7 +36,10 @@
 .prose ol,
 .prose blockquote,
 .prose table,
-.prose .callout {
+.prose .callout,
+.prose .prose-framework,
+.prose .prose-worked,
+.prose .prose-check {
   margin-block: 0 0.9em;
 }
 
@@ -256,6 +259,130 @@
 }
 
 .prose .callout > :last-child {
+  margin-bottom: 0;
+}
+
+/* Framework-specific notes: seamless in flow when filtered, lightly ruled when all are shown. */
+.prose .prose-framework[data-filtered="false"] {
+  padding-inline-start: 1.1em;
+  border-inline-start: 1.5px solid var(--border);
+}
+
+.prose .prose-framework-label {
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--muted-foreground);
+  margin-block: 0 0.35em;
+}
+
+.prose .prose-framework > :last-child {
+  margin-bottom: 0;
+}
+
+/* Worked micro-examples: a quiet hairline disclosure, closed by default. */
+.prose .prose-worked {
+  margin-block: 1.2em;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.prose .prose-worked-trigger {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  width: 100%;
+  padding-block: 0.65rem;
+  text-align: left;
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  font-weight: 500;
+  color: var(--foreground);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  outline: none;
+  transition: color 120ms ease;
+}
+
+.prose .prose-worked-trigger:hover,
+.prose .prose-worked-trigger:focus-visible {
+  color: var(--primary);
+}
+
+.prose .prose-worked-title {
+  min-width: 0;
+  text-wrap: pretty;
+}
+
+.prose .prose-worked-body {
+  padding: 0.15rem 0 0.9rem 1.25rem;
+  font-size: 0.94em;
+  line-height: 1.6;
+}
+
+.prose .prose-worked-body > :last-child {
+  margin-bottom: 0;
+}
+
+/* Intuition checks: an indented hairline exercise with an inline answer reveal. */
+.prose .prose-check {
+  margin-block: 1.15em;
+  padding-inline-start: 1.1em;
+  border-inline-start: 1.5px solid var(--primary);
+  font-size: 0.94em;
+  line-height: 1.6;
+}
+
+.prose .prose-check-label {
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--primary);
+  margin-block: 0 0.25em;
+}
+
+.prose .prose-check-question {
+  margin-block: 0;
+  color: var(--foreground);
+}
+
+.prose .prose-check-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.55rem;
+  padding: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  font-weight: 500;
+  color: var(--muted-foreground);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  outline: none;
+  transition: color 120ms ease;
+}
+
+.prose .prose-check-trigger:hover,
+.prose .prose-check-trigger:focus-visible {
+  color: var(--foreground);
+}
+
+.prose .prose-check-answer {
+  margin-top: 0.65rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border);
+  color: var(--foreground);
+}
+
+.prose .prose-check-answer > :last-child {
   margin-bottom: 0;
 }
 

@@ -13,9 +13,12 @@ import { ReviewStrip } from "@/components/review/review-strip";
 import { TargetPicker } from "@/components/targets/target-picker";
 import { Button } from "@/components/ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EditorPane } from "@/components/workbench/editor-pane";
 import { HardwareNotice } from "@/components/workbench/hardware-notice";
+import { PaneToolbar } from "@/components/workbench/pane-toolbar";
 import { PanelToggle } from "@/components/workbench/panel-toggle";
+import { ScratchpadPanel } from "@/components/workbench/scratchpad-panel";
 import { StatementPane } from "@/components/workbench/statement-pane";
 import { SuggestionsStatus } from "@/components/workbench/suggestions-status";
 import { useCollapsiblePanel } from "@/hooks/use-collapsible-panel";
@@ -141,6 +144,7 @@ function ProblemScreen({ problemId }: { problemId: string }) {
   });
   const { expand: showStatement, toggle: toggleStatement } = statementPanel;
   const { expand: showResults, toggle: toggleResults } = resultsPanel;
+  const [bottomTab, setBottomTab] = useState<"results" | "scratchpad">("results");
   usePanelShortcuts(toggleStatement, toggleResults);
   // Save each layout, and remember the size a panel showed at for when it reopens.
   const { onLayoutChanged: saveColumns } = columns;
@@ -166,6 +170,7 @@ function ProblemScreen({ problemId }: { problemId: string }) {
     async (mode: RunMode) => {
       if (!framework || active) return;
       // A run reports into the results panel: show it.
+      setBottomTab("results");
       showResults();
       markFrameworkUsed(problemId, framework);
       setReviewed(reviewing && mode === "submit" ? review : null);
@@ -380,6 +385,8 @@ function ProblemScreen({ problemId }: { problemId: string }) {
             place={place}
             prerequisites={prerequisites}
             framework={framework}
+            hasPrimer={place?.module.track.hasPrimer ?? false}
+            justSolved={acceptedRun !== null}
             tab={tab}
             submissionId={tab === "submissions" ? (search.submission ?? null) : null}
             onTabChange={(next) => setSearch(next === "statement" ? {} : { tab: next })}
@@ -486,38 +493,55 @@ function ProblemScreen({ problemId }: { problemId: string }) {
               minSize="15%"
               {...resultsPanel.panelProps}
             >
-              <ResultsPanel
-                run={run.state}
-                onCancel={run.cancel}
-                idleHint={
-                  reviewing
-                    ? "Run checks your review attempt against the public cases. Submit runs every case; an accepted submit completes this review."
-                    : undefined
-                }
-                note={outcome ? <ReviewOutcomeNote outcome={outcome} /> : null}
-                resolution={
-                  <AssetNoticeList
-                    assets={sameTarget && host ? remoteSkippedFor : skippedFor}
-                    fetch={sameTarget ? targetFetch : fetch}
-                    host={sameTarget ? (host ?? undefined) : undefined}
-                    layout="inline"
-                    whenPresent={`${run.state.mode === "run" ? "Run" : "Submit"} again to judge the skipped cases.`}
+              <Tabs
+                value={bottomTab}
+                onValueChange={(value) => setBottomTab(value as "results" | "scratchpad")}
+                className="h-full"
+              >
+                <PaneToolbar className="items-stretch justify-between pr-2 pl-4">
+                  <TabsList>
+                    <TabsTrigger value="results">Results</TabsTrigger>
+                    <TabsTrigger value="scratchpad">Scratchpad</TabsTrigger>
+                  </TabsList>
+                </PaneToolbar>
+                <TabsContent value="results">
+                  <ResultsPanel
+                    run={run.state}
+                    onCancel={run.cancel}
+                    idleHint={
+                      reviewing
+                        ? "Run checks your review attempt against the public cases. Submit runs every case; an accepted submit completes this review."
+                        : undefined
+                    }
+                    note={outcome ? <ReviewOutcomeNote outcome={outcome} /> : null}
+                    resolution={
+                      <AssetNoticeList
+                        assets={sameTarget && host ? remoteSkippedFor : skippedFor}
+                        fetch={sameTarget ? targetFetch : fetch}
+                        host={sameTarget ? (host ?? undefined) : undefined}
+                        layout="inline"
+                        whenPresent={`${run.state.mode === "run" ? "Run" : "Submit"} again to judge the skipped cases.`}
+                      />
+                    }
+                    actions={
+                      run.state.submissionId !== null ? (
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          onClick={() =>
+                            setSearch({ tab: "submissions", submission: run.state.submissionId ?? undefined })
+                          }
+                        >
+                          View submission
+                        </Button>
+                      ) : null
+                    }
                   />
-                }
-                actions={
-                  run.state.submissionId !== null ? (
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      onClick={() =>
-                        setSearch({ tab: "submissions", submission: run.state.submissionId ?? undefined })
-                      }
-                    >
-                      View submission
-                    </Button>
-                  ) : null
-                }
-              />
+                </TabsContent>
+                <TabsContent value="scratchpad">
+                  <ScratchpadPanel framework={framework} solutionCode={editor.code} />
+                </TabsContent>
+              </Tabs>
             </ResizablePanel>
           </ResizablePanelGroup>
         </ResizablePanel>

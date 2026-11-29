@@ -8,6 +8,7 @@ import { AreaSummary } from "@/components/curriculum/area-summary";
 import { ModuleHeader } from "@/components/curriculum/module-header";
 import { ModuleNeighbors } from "@/components/curriculum/module-neighbors";
 import { ModulePlates } from "@/components/curriculum/module-plates";
+import { ModulePrimer } from "@/components/curriculum/module-primer";
 import { ModuleRowList } from "@/components/curriculum/module-row-list";
 import { ProblemRowList } from "@/components/problem/problem-row-list";
 import { useCurriculum } from "@/hooks/use-curriculum";
@@ -164,6 +165,7 @@ function ModuleView({
     <Page key={module.track.id}>
       <div style={moduleColorVars(around)}>
         <ModuleHeader module={module} areaTitle={area.title} />
+        {module.track.hasPrimer ? <ModulePrimer trackId={module.track.id} /> : null}
         {module.core.length > 0 ? (
           <Section title="Core" aside="The spine of the module, in order.">
             <ProblemRowList

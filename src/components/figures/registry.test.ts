@@ -12,9 +12,13 @@ describe("interactive figures", () => {
   it("names every figure in lowercase words joined by hyphens", () => {
     expect(Object.keys(INTERACTIVE_FIGURES).sort()).toEqual([
       "batch-window",
+      "broadcast-align",
       "draft-overlap",
+      "gather-scatter",
+      "indexing-modes",
       "quant-grid",
       "quant-grid-affine",
+      "reshape-strides",
       "rope-shift",
       "sampler-order",
     ]);
