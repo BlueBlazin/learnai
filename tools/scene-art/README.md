@@ -1,18 +1,24 @@
 # Scene art
 
-Twenty-one illustrations, one per module, drawn as flat screenprints in one style.
+Twenty-six illustrations, one per module, drawn as flat screenprints in one style.
 Each area has its own series, a journey through one kind of landscape:
 
 - "Inference and serving" (scenes 0 to 15): the mountains, from a cabin door before
   dawn and a trailhead at dawn to a summit observatory at night.
 - "Model architectures" (scenes 16 to 20): the sea, from a harbor at dawn to a
   tall ship under the moon.
+- "From Scratch" (scenes 21 to 25): the desert. Balanced rock among spires at
+  dusk, a campfire, colossi carved in a cliff, a canyon gate, land yachts on a
+  dry lake. The owner chose these five from many candidates (2026-11-30), so
+  they do not run from dawn to night as the other two series do.
 
 A module names its scene by slug in its `track.toml`. The places set a mood and
 a color for each module; they do not depict the module's topic. A new area gets
 a new landscape, so that its modules read as one set.
 
-One scene is deliberately not a landscape. `trailblazer` shows a person, and its
+Two scenes are deliberately not landscapes. `campfire` shows Richard Feynman as a
+teacher met on the way (the owner's request); its prompt is built like
+`trailblazer`'s and names its three reference images. `trailblazer` shows a person, and its
 prompt carries a modified style text (a hero figure instead of "no people"). That
 text is inside its `prompt` field, so it will not match `style.txt`.
 

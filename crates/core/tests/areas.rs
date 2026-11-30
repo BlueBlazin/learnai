@@ -362,7 +362,7 @@ fn track_field_issues_survive_the_parse_cache() {
 }
 
 /// Modules of the From Scratch area that are listed before their scenes exist.
-const AWAITING_SCENE: &[&str] = &["dyad"];
+const AWAITING_SCENE: &[&str] = &[];
 
 #[test]
 fn the_shipped_content_loads_without_issues_and_every_area_module_is_dressed() {

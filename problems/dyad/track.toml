@@ -2,7 +2,8 @@ id = "dyad"
 title = "Dyad: A Tensor Library"
 description = "A tensor is a flat buffer and three small pieces of bookkeeping: an offset, a shape, and strides. Build dyad, a tensor library that works the way PyTorch does, in pure Python. You will write views that copy nothing, the real rule for when a reshape is free, broadcasting, the strided loops behind every operator, and the device layer that keeps memory apart from everything else."
 order = 310
-color = "#9aa23a"
+scene = "spires"
+color = "#b92836"
 core = [
     "dyad-device-memory",
     "dyad-storage-and-strides",

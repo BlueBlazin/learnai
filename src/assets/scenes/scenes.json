@@ -84,11 +84,23 @@
     "accent": "#ebae23"
   },
   {
+    "slug": "spires",
+    "accent": "#b92836"
+  },
+  {
     "slug": "campfire",
     "accent": "#d14e15"
   },
   {
+    "slug": "colossi",
+    "accent": "#ed674a"
+  },
+  {
     "slug": "gate",
     "accent": "#6d35bc"
+  },
+  {
+    "slug": "yachts",
+    "accent": "#e9c411"
   }
 ]
