@@ -1375,11 +1375,17 @@ class Tensor:
         return _binary_op("lt", self, other)
 
     def logical_and(self, other):
-        """Whether both elements are nonzero, as a bool tensor, through ``_binary_op``."""
+        """Whether both elements are nonzero, as a bool tensor, through ``_binary_op``.
+
+        ``other`` is a tensor. The operands may have any dtype.
+        """
         return _binary_op("logical_and", self, other)
 
     def logical_not(self):
-        """Whether each element is zero, as a bool tensor. The operand is cast to bool first."""
+        """Whether each element is zero, as a new bool tensor with the shape of ``self``.
+
+        ``self`` may have any dtype.
+        """
         return _unary_op("logical_not", self.to(bool))
 
     def __and__(self, other):
@@ -1421,7 +1427,13 @@ class Tensor:
     # ---- dyad-masks ----
 
     def masked_fill(self, mask, value):
-        """A copy of ``self`` with ``value`` wherever the bool tensor ``mask`` is true."""
+        """A new tensor with ``value`` where ``mask`` is true and the elements of ``self`` elsewhere.
+
+        ``mask`` is a bool tensor, broadcast with ``self``: another dtype raises
+        ``RuntimeError``. ``value`` is a Python scalar or a 0-d tensor. It is cast to
+        the dtype of ``self``, which is the dtype of the result. ``self`` does not
+        change.
+        """
         if mask.dtype is not bool:
             raise RuntimeError(
                 f"masked_fill only supports boolean masks, but got dtype {mask.dtype.name}"
@@ -1434,8 +1446,9 @@ class Tensor:
     def nonzero(self):
         """The indices of the nonzero elements: an int64 tensor of shape ``(count, ndim)``.
 
-        The size of the result depends on the data, so the mask is downloaded and
-        the rows are built on the host.
+        Row ``r`` is the index of the ``r``-th nonzero element in row-major order.
+        A nan is nonzero and ``-0.0`` is zero. The result is a new contiguous tensor
+        on the device of ``self``. No element is read with the device's ``read``.
         """
         flags = (self != 0)._storage.tolist()  # a new tensor: its storage is exactly its elements
         every_index = itertools.product(*map(range, self.shape))
@@ -2131,7 +2144,12 @@ def _is_bool(operand):
 
 
 def _unary_op(op, t, floating=False):
-    """Allocate the result and run the ``unary`` kernel. ``floating`` computes ints in float32."""
+    """The result of the unary kernel operation ``op`` on the tensor ``t``.
+
+    A new contiguous tensor with the shape, dtype, and device of ``t``, filled by one
+    call of the device's ``unary`` kernel. With ``floating``, a ``t`` that is not
+    floating point is cast to float32 first, and the result is float32.
+    """
     if floating and not t.dtype.is_floating_point:
         t = t.to(float32)
     device = t._storage.device
@@ -2141,14 +2159,29 @@ def _unary_op(op, t, floating=False):
 
 
 def _binary_op(op, a, b):
-    """The front end of every binary operator: promote, broadcast, allocate, run the kernel.
+    """The result of the binary kernel operation ``op`` on ``a`` and ``b``.
 
-    ``a`` and ``b`` are tensors or Python scalars, and at least one is a tensor.
+    ``a`` and ``b`` are tensors or Python bools, ints, or floats, and at least one is
+    a tensor. An operand of any other type makes the function return
+    ``NotImplemented``. Both operands are cast to ``result_type(a, b)`` and broadcast
+    to one shape. The result is a new contiguous tensor of that shape and dtype on
+    the device of the operands, filled by one call of the device's ``binary`` kernel.
+
+    ``div`` computes in float32 when the result type is not floating point. ``add``
+    with the result type bool runs the kernel operation ``logical_or``. ``sub`` with
+    a bool operand raises ``RuntimeError``, and so does ``pow`` when the result type
+    is bool and the exponent is a tensor. Shapes that do not broadcast and tensors
+    on two devices raise ``RuntimeError``.
+
+    An ``op`` in ``_LOGICAL`` and an ``op`` in ``_COMPARISONS`` each have a dtype
+    rule of their own, tested right after the result type is known. They belong to
+    lesson dyad-comparisons: each is one line of this function,
+    ``raise NotImplementedError``, until that lesson replaces it.
     """
     if not all(isinstance(x, (Tensor, int, float)) for x in (a, b)):
         return NotImplemented
     dtype = out_dtype = result_type(a, b)
-    if op in _LOGICAL:
+    if op in _LOGICAL:  # noqa: SIM114, RUF100 (two branches, each with its own rule)
         dtype = out_dtype = bool  # dyad-comparisons
     elif op in _COMPARISONS:
         out_dtype = bool  # dyad-comparisons
@@ -2193,7 +2226,13 @@ def minimum(input, other):
 
 
 def _mask_op(op, a, b):
-    """``&``, ``|``, ``^``, and ``~``, which dyad defines for bool tensors only."""
+    """``&``, ``|``, ``^``, and ``~``, which dyad defines for bool tensors only.
+
+    ``op`` is ``logical_and``, ``logical_or``, ``logical_xor``, or ``logical_not``,
+    and ``logical_not`` uses only ``a``. When ``a`` or ``b`` is not a bool tensor the
+    function raises ``RuntimeError``. Otherwise the result is that of the logical
+    operation: a new bool tensor.
+    """
     if not all(isinstance(x, Tensor) and x.dtype is bool for x in (a, b)):
         raise RuntimeError("dyad supports &, |, ^ and ~ on bool tensors only")
     return _unary_op(op, a) if op == "logical_not" else _binary_op(op, a, b)
@@ -2203,7 +2242,14 @@ def _mask_op(op, a, b):
 
 
 def where(condition, input, other):
-    """Elements of ``input`` where the bool tensor ``condition`` is true, of ``other`` elsewhere."""
+    """Elements of ``input`` where ``condition`` is true and of ``other`` elsewhere.
+
+    ``condition`` is a bool tensor: another dtype raises ``RuntimeError``. ``input``
+    and ``other`` are tensors or Python scalars. The three are broadcast to one shape.
+    The result is a new contiguous tensor of that shape with the dtype
+    ``result_type(input, other)``, on the device of the tensors, filled by one call
+    of the device's ``where`` kernel.
+    """
     if condition.dtype is not bool:
         raise RuntimeError(
             "where expected condition to be a boolean tensor, but got a tensor with dtype "

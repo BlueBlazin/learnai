@@ -1,0 +1,16 @@
+id = "dyad-elementwise"
+title = "Elementwise Kernels"
+track = "dyad"
+order = 140
+difficulty = "medium"
+level = 3
+frameworks = ["python"]
+judges = ["numeric", "property", "cost"]
+tags = ["kernels", "broadcasting", "type-promotion", "strides", "from-scratch"]
+prerequisites = ["dyad-expand-broadcast", "dyad-dtypes"]
+requires = "cpu"
+entry = ["PythonDevice", "Tensor"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

@@ -1,0 +1,16 @@
+id = "dyad-comparisons"
+title = "Comparisons and Logical Operators"
+track = "dyad"
+order = 150
+difficulty = "easy"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property", "cost"]
+tags = ["comparisons", "bool", "kernels", "type-promotion", "from-scratch"]
+prerequisites = ["dyad-elementwise"]
+requires = "cpu"
+entry = ["Tensor"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 136">
+  <title>The nonzero elements of z and the rows of z.nonzero()</title>
+  <desc>A 2 by 3 grid z with three nonzero cells marked, and beside it the 3 by 2 result: one row of two indices per marked cell.</desc>
+  <!-- z: 2 rows of 3 cells, 46 wide with a gap of 2, x = 50 + 48 j, y = 44 + 30 i. Nonzero cells are filled. -->
+  <text x="50" y="16" font-size="13" style="font-family: var(--figure-mono)">z</text>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="73" y="36">0</text>
+    <text x="121" y="36">1</text>
+    <text x="169" y="36">2</text>
+    <text x="34" y="61.5">0</text>
+    <text x="34" y="91.5">1</text>
+  </g>
+  <g fill="none" stroke="currentColor" stroke-width="1">
+    <rect x="50" y="44" width="46" height="26" rx="4"/>
+    <rect x="98" y="44" width="46" height="26" rx="4"/>
+    <rect x="98" y="74" width="46" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="146" y="44" width="46" height="26" rx="4"/>
+    <rect x="50" y="74" width="46" height="26" rx="4"/>
+    <rect x="146" y="74" width="46" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="73" y="61.5">0.0</text>
+    <text x="121" y="61.5">-0.0</text>
+    <text x="169" y="61.5">nan</text>
+    <text x="73" y="91.5">1.5</text>
+    <text x="121" y="91.5">0.0</text>
+    <text x="169" y="91.5">-2.0</text>
+  </g>
+  <!-- The result: 3 rows of 2 cells, x = 290 + 48 k, y = 44 + 30 r. -->
+  <text x="290" y="16" font-size="13" style="font-family: var(--figure-mono)">z.nonzero()</text>
+  <g font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">
+    <text x="313" y="36">axis 0</text>
+    <text x="361" y="36">axis 1</text>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="290" y="44" width="46" height="26" rx="4"/>
+    <rect x="338" y="44" width="46" height="26" rx="4"/>
+    <rect x="290" y="74" width="46" height="26" rx="4"/>
+    <rect x="338" y="74" width="46" height="26" rx="4"/>
+    <rect x="290" y="104" width="46" height="26" rx="4"/>
+    <rect x="338" y="104" width="46" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="313" y="61.5">0</text>
+    <text x="361" y="61.5">2</text>
+    <text x="313" y="91.5">1</text>
+    <text x="361" y="91.5">0</text>
+    <text x="313" y="121.5">1</text>
+    <text x="361" y="121.5">2</text>
+  </g>
+</svg>

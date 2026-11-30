@@ -18,4 +18,7 @@ core = [
     "dyad-expand-broadcast",
     "dyad-view-reshape",
     "dyad-dtypes",
+    "dyad-elementwise",
+    "dyad-comparisons",
+    "dyad-masks",
 ]

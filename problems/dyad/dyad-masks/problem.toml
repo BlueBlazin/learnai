@@ -1,0 +1,16 @@
+id = "dyad-masks"
+title = "`where`, `masked_fill`, `nonzero`"
+track = "dyad"
+order = 160
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property", "cost"]
+tags = ["masks", "where", "kernels", "broadcasting", "from-scratch"]
+prerequisites = ["dyad-comparisons"]
+requires = "cpu"
+entry = ["PythonDevice", "Tensor", "where"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]
