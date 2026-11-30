@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 184">
+  <title>The forward, cache, and backward convention</title>
+  <desc>A forward function maps inputs to an output and an opaque cache, and its paired backward function maps the upstream gradient and cache to input and parameter gradients.</desc>
+  <!-- Forward row -->
+  <text x="20" y="42" font-size="13" style="font-family: var(--figure-mono)">x, W, b</text>
+  <path d="M84 37 H145" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="151,37 144.5,33.7 144.5,40.3"/>
+  <rect x="152" y="20" width="160" height="34" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="232" y="42" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">layer_forward</text>
+  <path d="M312 37 H385" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="391,37 384.5,33.7 384.5,40.3"/>
+  <text x="400" y="42" font-size="13" style="font-family: var(--figure-mono)">out</text>
+  <!-- Cache block between forward and backward -->
+  <path d="M232 54 V73" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="232,79 228.7,72.5 235.3,72.5"/>
+  <rect x="172" y="80" width="120" height="28" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="232" y="99" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">cache</text>
+  <text x="304" y="99" font-size="13" style="fill: var(--figure-muted)">opaque</text>
+  <path d="M232 108 V127" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="232,133 228.7,126.5 235.3,126.5"/>
+  <!-- Backward row (right to left) -->
+  <text x="400" y="156" font-size="13" style="font-family: var(--figure-mono)">dout</text>
+  <path d="M392 151 H319" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="313,151 319.5,147.7 319.5,154.3"/>
+  <rect x="152" y="134" width="160" height="34" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="232" y="156" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">layer_backward</text>
+  <path d="M152 151 H103" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="97,151 103.5,147.7 103.5,154.3"/>
+  <text x="20" y="156" font-size="13" style="font-family: var(--figure-mono)">dx, dW, db</text>
+</svg>

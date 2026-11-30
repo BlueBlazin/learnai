@@ -1,0 +1,11 @@
+id = "backprop-by-hand"
+title = "Backpropagation by Hand"
+description = "Derive every gradient of a recurrent language model with pencil-and-paper calculus and implement it in NumPy float64 with no autograd. Build a central-difference gradient checker, backpropagate through affine layers, tanh, softmax cross-entropy, embeddings, and time, measure vanishing and exploding norms, train an RNN with Adam to memorize a sequence, and see why an LSTM's cell state keeps gradients alive."
+order = 320
+scene = "campfire"
+color = "#d14e15"
+core = [
+    "gradient-checker",
+    "affine-tanh-backward",
+    "softmax-xent-backward",
+]

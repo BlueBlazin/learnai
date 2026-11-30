@@ -1,0 +1,15 @@
+id = "gradient-checker"
+title = "A Gradient Checker"
+track = "backprop-by-hand"
+order = 10
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["backprop", "finite-differences", "gradcheck", "from-scratch"]
+prerequisites = []
+requires = "cpu"
+entry = ["numeric_grad", "rel_error", "check_grad"]
+time_limit_s = 10
+chain = "backprop"
+forbidden_source = ["torch", "jax", "mlx", "autograd", "tensorflow"]

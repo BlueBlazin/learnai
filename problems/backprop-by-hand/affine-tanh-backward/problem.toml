@@ -1,0 +1,22 @@
+id = "affine-tanh-backward"
+title = "Backward Through an Affine Layer and `tanh`"
+track = "backprop-by-hand"
+order = 20
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["backprop", "affine", "tanh", "chain-rule", "from-scratch"]
+prerequisites = ["gradient-checker"]
+requires = "cpu"
+entry = [
+    "affine_forward",
+    "affine_backward",
+    "tanh_forward",
+    "tanh_backward",
+    "affine_tanh_forward",
+    "affine_tanh_backward",
+]
+time_limit_s = 10
+chain = "backprop"
+forbidden_source = ["torch", "jax", "mlx", "autograd", "tensorflow"]

@@ -1,0 +1,20 @@
+id = "softmax-xent-backward"
+title = "Softmax Cross-Entropy from Logits"
+track = "backprop-by-hand"
+order = 30
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["backprop", "softmax", "cross-entropy", "numerics", "from-scratch"]
+prerequisites = ["affine-tanh-backward"]
+requires = "cpu"
+entry = [
+    "softmax",
+    "log_softmax",
+    "softmax_cross_entropy_forward",
+    "softmax_cross_entropy_backward",
+]
+time_limit_s = 10
+chain = "backprop"
+forbidden_source = ["torch", "jax", "mlx", "autograd", "tensorflow"]

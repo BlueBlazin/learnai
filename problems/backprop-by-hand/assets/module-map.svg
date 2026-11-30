@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 308">
+  <title>The four groups of backprop-by-hand</title>
+  <desc>Four groups of the backprop library flow top to bottom: checking and layers, recurrence and diagnosis, the training milestone, and the gated cell.</desc>
+  <!-- Group 1: checking and layers -->
+  <rect x="20" y="12" width="440" height="66" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="32" y="31" font-size="13">Checking and layers</text>
+  <text x="448" y="31" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">lessons 1 to 3</tspan></text>
+  <text x="32" y="50" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">numeric_grad  rel_error  check_grad</text>
+  <text x="32" y="69" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">affine_tanh  softmax_cross_entropy</text>
+  <!-- Arrow 1 to 2 -->
+  <path d="M240 78 V91" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="240,97 236.7,90.5 243.3,90.5"/>
+  <!-- Group 2: recurrence and diagnosis -->
+  <rect x="20" y="98" width="440" height="66" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="32" y="117" font-size="13">Recurrence and diagnosis</text>
+  <text x="448" y="117" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">lessons 4 to 6</tspan></text>
+  <text x="32" y="136" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">embedding  rnn_step  rnn_loss_and_grads</text>
+  <text x="32" y="155" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">global_grad_norm  clip_grad_norm  norms</text>
+  <!-- Arrow 2 to 3 -->
+  <path d="M240 164 V177" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="240,183 236.7,176.5 243.3,176.5"/>
+  <!-- Group 3: training milestone -->
+  <rect x="20" y="184" width="440" height="46" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="32" y="203" font-size="13">Training milestone</text>
+  <text x="448" y="203" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">lesson 7</tspan></text>
+  <text x="32" y="222" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">Adam  train_rnn  greedy_generate</text>
+  <!-- Arrow 3 to 4 -->
+  <path d="M240 230 V243" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="240,249 236.7,242.5 243.3,242.5"/>
+  <!-- Group 4: gated cell -->
+  <rect x="20" y="250" width="440" height="46" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="32" y="269" font-size="13">Gated cell</text>
+  <text x="448" y="269" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">lesson 8</tspan></text>
+  <text x="32" y="288" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">sigmoid  lstm_step  lstm_state_grad_norms</text>
+</svg>
