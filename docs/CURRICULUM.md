@@ -1482,7 +1482,7 @@ named `nabla`. Both names are the owner's.
 
 | order | track | title | lessons | written in | ends with |
 |---|---|---|---|---|---|
-| 310 | `dyad` | Dyad: A Tensor Library | 16 | pure Python | a network's forward pass on `dyad` matches the reference |
+| 310 | `dyad` | Dyad: A Tensor Library | 27 | pure Python | a network's forward pass on `dyad` matches the reference |
 | 320 | `backprop-by-hand` | Backpropagation by Hand | 8 | NumPy, float64 | an RNN memorizes a sequence with hand-derived gradients |
 | 330 | `nabla` | Nabla: An Autodiff Engine | 15 | Python on `dyad` | `backward()` reproduces the hand-derived RNN gradients |
 | 340 | `nabla-internals` | Nabla: Inside a Real Engine | 11 | Python on `dyad` | a gated cell trains with no new backward code |
@@ -1850,6 +1850,52 @@ gauntlet of `dyad-as-strided` did not name the operation that went wrong. The li
 now raises where PyTorch does for the `as_strided`, `unfold`, and `arange` arguments
 that it used to accept. Both reviews found every defect in lessons that validated
 cleanly, which is why every batch gets a cold review.
+
+**Re-cut to the size budget (2026-11-30).** The table and paragraphs above are the first
+cut, 16 lessons by mechanism. After the owner opened lesson 10 (see the size budget in
+11.2) the chain was re-cut to 27 lessons; `libraries/dyad/chain.toml` is the record of
+which lesson owns which definition. The paragraphs above still describe the mechanisms
+and the mutants; the column "from" says which paragraph a lesson's content comes from.
+Difficulty is scored per lesson when it is written.
+
+| order | id | title | from |
+|---|---|---|---|
+| 10 | `dyad-device-memory` | A Device and Its Memory | `dyad-storage-and-strides` |
+| 20 | `dyad-storage-and-strides` | Storage, Shape, and Strides | same |
+| 30 | `dyad-from-nested-lists` | Tensors from Nested Lists | `dyad-storage-and-strides` |
+| 40 | `dyad-index-views` | Indexing Makes Views | same |
+| 50 | `dyad-index-newaxis` | `None`, `...`, and Writing One Element | `dyad-index-views` |
+| 60 | `dyad-permute-squeeze` | Permute, Squeeze, Unsqueeze | same |
+| 70 | `dyad-strided-loop` | The Strided Loop | `dyad-contiguity` |
+| 80 | `dyad-factories` | `zeros`, `full`, `ones`, `arange` | `dyad-contiguity` |
+| 90 | `dyad-contiguity` | Contiguity and the Strided Copy | same |
+| 100 | `dyad-as-strided` | Every View Is `as_strided` | same |
+| 110 | `dyad-expand-broadcast` | Expand and Broadcasting | same |
+| 120 | `dyad-view-reshape` | `view` and `reshape` | same |
+| 130 | `dyad-dtypes` | Dtypes, Casting, and Promotion | same |
+| 140 | `dyad-elementwise` | Elementwise Kernels | same |
+| 150 | `dyad-comparisons` | Comparisons and Logical Operators | `dyad-elementwise` |
+| 160 | `dyad-masks` | `where`, `masked_fill`, `nonzero` | `dyad-elementwise`, `dyad-index-tensors` |
+| 170 | `dyad-overlap` | When Views Overlap | `dyad-inplace` |
+| 180 | `dyad-inplace` | In-Place Operations | same |
+| 190 | `dyad-reductions` | Reductions | same |
+| 200 | `dyad-argmax` | `argmax`, `argmin`, and `max` with Indices | `dyad-reductions` |
+| 210 | `dyad-matmul` | `matmul` | same |
+| 220 | `dyad-index-tensors` | Indexing with Tensors | same |
+| 230 | `dyad-gather` | `gather` and `index_select` | `dyad-index-tensors` |
+| 240 | `dyad-index-put` | Writing with Index Tensors | `dyad-index-tensors` |
+| 250 | `dyad-join-split` | `cat`, `stack`, `split` | same |
+| 260 | `dyad-devices` | Devices | same |
+| 270 | `dyad-forward-pass` | A Forward Pass on `dyad` | same |
+
+Notes on the re-cut: `dyad-overlap` comes before `dyad-inplace` because the in-place
+operations call the overlap checks; one-line wrappers that only forward to a helper the
+learner writes are `given` in the lesson of that helper (the reflected and in-place
+operators, the mirror comparisons); `dyad-forward-pass` owns `Tensor.logsumexp`,
+`rnn_language_model_logits`, and `rnn_language_model_loss`; a case on a hand-off line
+accepts `NotImplementedError` with nothing written, or PyTorch's result, because earlier
+lessons are rerun unchanged against later files. The same budget applies to the lesson
+tables of 11.6 to 11.9, which are re-cut when each module's reference is built.
 
 ### 11.6 Track `backprop-by-hand` Backpropagation by Hand (order 320)
 
