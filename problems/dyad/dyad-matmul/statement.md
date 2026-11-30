@@ -5,6 +5,7 @@ After this lesson your library multiplies matrices: `a @ b` for vectors, matrice
 - The docstring of `matmul(dst, a, b)` in `Device`, the `View` record, and `_wrap_int64`.
 - `unsqueeze`, `expand`, `reshape`, `view`, and `dd.broadcast_shapes`.
 - `zeros(shape, dtype=..., device=...)`, `_common_device`, and `_operand()`.
+- New and complete in the starter: `_check_tensor(value, name)`, which raises `TypeError` unless `value` is a tensor.
 
 Search the file for the comment line `# ---- dyad-matmul ----`: the stubs sit under it in three places.
 
@@ -65,18 +66,19 @@ class Tensor:
 
 | input | raises |
 |---|---|
+| an operand that is not a tensor | `TypeError` |
 | a 0-d operand | `RuntimeError` |
 | operands of two dtypes | `RuntimeError` |
-| bool operands | `RuntimeError` |
+| bool operands | `NotImplementedError` with a message |
 | inner sizes that differ: $m$ of `input`, $m$ of `other` | `RuntimeError` |
 | batch shapes that do not broadcast | `RuntimeError` |
 | operands on two devices | `RuntimeError` |
 
-PyTorch raises `NotImplementedError` for bool operands, which is a `RuntimeError`. Raise a plain `RuntimeError`: in this course `NotImplementedError` marks a stub.
+The error for bool operands is PyTorch's. The tests accept any `RuntimeError`, which it is. With no message it is a stub to the judge.
 
 **`x.matmul(other)`** is `dd.matmul(x, other)`.
 
-**`x @ other`** is the same for a tensor `other`. For anything else `__matmul__` returns `NotImplemented`, and Python then raises `TypeError`.
+**`x @ other`** is the same for a tensor `other`. For anything else `__matmul__` returns `NotImplemented` and does not raise: Python then asks `other.__rmatmul__`, or raises `TypeError`.
 
 ## Example
 

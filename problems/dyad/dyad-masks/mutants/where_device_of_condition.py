@@ -3,9 +3,13 @@
 def where(condition, input, other):
     if condition.dtype is not bool:
         raise RuntimeError(
-            f"where expected condition to be a boolean tensor, but got a tensor with dtype {condition.dtype.name}"
+            "where expected condition to be a boolean tensor, but got a tensor with dtype "
+            f"{condition.dtype.name}"
         )
     dtype = result_type(input, other)
+    for x in (input, other):
+        if not isinstance(x, Tensor):
+            _check_number(x, dtype)
     device = condition._storage.device
     input, other = (
         x.to(dtype) if isinstance(x, Tensor) else tensor(x, dtype=dtype, device=device)

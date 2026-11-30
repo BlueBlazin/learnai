@@ -6,7 +6,7 @@ From the earlier lessons, this one uses:
 
 - your `__getitem__` for integers and slices, with its two lines `raise NotImplementedError`;
 - `_make_view(shape, strides, offset)`, which returns a new view whose `_base` is the root;
-- `_has_tensor_index(index)`, which is true when an index holds a list, a tuple, or a tensor other than a 0-d int64 tensor;
+- `_has_tensor_index(index)`, which is true when an index holds a list, a tuple, a Python bool, or a tensor other than a 0-d int64 tensor;
 - `item()`, which reads the one element of a tensor;
 - your `__setitem__`, which builds its view with `self[index]`.
 

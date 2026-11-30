@@ -10,4 +10,4 @@ Fill in the table of the statement for `dd.tensor([2, 0, 1]) == dd.tensor([True,
 
 ---
 
-`_mask_op` adds no computation. It is a gate in front of functions you already have: test the operands, raise, or forward. A given helper already answers "is this operand a bool" for a tensor and for a Python value alike. Remember that `~x` arrives with `x` in both positions, and that the unary and the binary front ends take different numbers of operands.
+`_mask_op` adds no computation. It chooses a kernel operation and forwards to a front end you already have. The choice needs one fact, the dtype the operation would compute in, and a function from the dtypes lesson answers that for tensors and Python numbers alike. Remember that `~x` arrives with `x` in both positions, so only one operand may be counted, and that the unary and the binary front ends take different numbers of operands.

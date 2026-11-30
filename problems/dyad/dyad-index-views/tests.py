@@ -9,6 +9,7 @@ and writing belong to the next lesson.
 Which case is written for which mutant:
     slice_start_unscaled, step_not_in_stride, integer_keeps_axis   worked_example
     returns_copy                                                   worked_example
+    list_index_is_one_item                                         list_read_as_tuple
     negative_index_not_wrapped, integer_by_isinstance              integers
     negative_step_accepted, stop_not_clamped                       slices
     base_is_parent                                                 base_is_root
@@ -20,6 +21,7 @@ Which case is written for which mutant:
 # before the loop moves on.
 
 import random
+import warnings
 
 import torch
 
@@ -383,3 +385,29 @@ def opaque_buffers(ctx):
             result = index_both(d, t, random_index(rng, d.shape), root, rule)
             if result is not None:
                 d, t = result
+
+
+@case("a list as the whole index that holds a slice is a tuple of items, by the given _index_tuple")
+def list_read_as_tuple(ctx):
+    dd = ctx.solution
+    d, t = dc.pair(dd, dc.nest([float(p) for p in range(24)], (2, 3, 4)))
+    rule = (
+        "__getitem__ reads its index with the given _index_tuple(index): PyTorch reads a "
+        "short list that holds a slice as the tuple of its items, so x[[0, slice(None)]] is x[0, :]"
+    )
+    table = [
+        ("[0, slice(None)]", [0, slice(None)]),
+        ("[slice(1, None), 2]", [slice(1, None), 2]),
+        ("[1, slice(None, None, 2), 3]", [1, slice(None, None, 2), 3]),
+        ("[slice(None)]", [slice(None)]),
+    ]
+    for shown, index in table:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # PyTorch 2.15 calls this reading deprecated
+            want = t[index]
+        try:
+            got = d[index]
+        except NotImplementedError:
+            d[tuple(index)]  # a stub in __getitem__ raises here too, and is reported as a stub
+            check.that(False, f"x[{shown}]: expected the view x[{shown[1:-1]}], got NotImplementedError; {rule}")
+        dc.check_view(got, want, f"x[{shown}]", root=(d, t), rule=rule)

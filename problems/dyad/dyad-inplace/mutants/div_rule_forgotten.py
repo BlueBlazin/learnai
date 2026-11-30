@@ -2,18 +2,24 @@
 # ruff: noqa: F821
 def _inplace_op(op, t, other):
     dtype = result_type(t, other)
+    if op == "sub" and (t.dtype is bool or result_type(other) is bool):
+        raise NotImplementedError(
+            "Subtraction, the `-` operator, with a bool tensor is not supported. If you are "
+            "trying to invert a mask, use the `~` or `logical_not()` operator instead."
+        )
     if dtype.category > t.dtype.category:
         raise RuntimeError(
             f"result type {dtype.name} can't be cast to the desired output type {t.dtype.name}"
         )
-    if op == "sub" and (t.dtype is bool or result_type(other) is bool):
-        raise RuntimeError("Subtraction, the `-` operator, with a bool tensor is not supported.")
     if t.dtype is bool and op == "add":
         op = "logical_or"
     if isinstance(other, Tensor):
         device = _common_device(t, other)
         if broadcast_shapes(t.shape, other.shape) != t.shape:
-            raise RuntimeError(f"output with shape {list(t.shape)} doesn't match the broadcast shape")
+            raise RuntimeError(
+                f"output with shape {list(t.shape)} doesn't match the broadcast shape "
+                f"{list(broadcast_shapes(t.shape, other.shape))}"
+            )
         _check_no_partial_overlap(t, other)
     else:
         device = t._storage.device

@@ -21,8 +21,7 @@ PyTorch's `index_add_` and `scatter_reduce_` on the same positions.
 `dim` is an int, a tuple or list of ints, or None. Left out, as the statement's
 Constraints say, are the inputs that PyTorch's reductions each treat in their own way
 (the library follows PyTorch on them, and libraries/dyad/test_dyad.py tests that):
-`prod` with anything but an int or no `dim`; `sum`, `prod`, and `mean` with `keepdim`
-and no `dim`; `all` and `any` with an empty tuple or list; and `amax` and `amin` of a
+`prod` with anything but an int or no `dim`; `all` and `any` with an empty tuple or list; and `amax` and `amin` of a
 tensor with no elements without a `dim` that names an axis. An int64 sum or product
 outside the range of int64 wraps around, as in PyTorch, and is compared exactly.
 
@@ -439,6 +438,14 @@ def dim_arguments(ctx):
             check.that(ran is None, f"the test is wrong: PyTorch accepts {name}({dim})")
             if name != "prod":
                 reduce(dd, name, x, (0, dim), rule=DIMS)
+    # sum, prod, and mean take keepdim only together with dim.
+    alone = "sum, prod, and mean raise TypeError for a keepdim that is passed without dim, as in PyTorch; the default of both is _NO_DIM"
+    for name in ("sum", "prod", "mean"):
+        for keepdim in (True, False):
+            ran = reduce(dd, name, x, keepdim=keepdim, rule=alone)
+            check.that(ran is None, f"the test is wrong: PyTorch accepts {name}(keepdim={keepdim})")
+        reduce(dd, name, x, None, True, rule=alone) if name != "prod" else None
+        reduce(dd, name, x, dim=1, keepdim=False, rule=alone)
     # A 0-d tensor has no axis: 0 and -1 are accepted and nothing else.
     for dtype in ("float32", "int64", "bool"):
         scalar = dc.pair(dd, 3, dtype) if dtype != "float32" else dc.pair(dd, -2.5, dtype)

@@ -18,6 +18,7 @@ def full(size, fill_value, dtype=None, device=None):
     if not isinstance(size, (tuple, list)):
         raise TypeError("full(): argument 'size' must be tuple of ints")
     out = zeros(size, dtype=dtype or _scalar_dtype(fill_value), device=device)
+    _check_number(fill_value, out.dtype)
     out._storage.device.fill(out._operand(), fill_value)
     return out
 
@@ -38,7 +39,7 @@ def arange(start, end=None, step=None, dtype=None, device=None):
     if step is None:
         step = 1
     if dtype is bool:
-        raise RuntimeError("\"arange_cpu\" not implemented for 'Bool'")
+        raise NotImplementedError("\"arange_cpu\" not implemented for 'Bool'")
     if step == 0:
         raise RuntimeError("step must be nonzero")
     if (end - start) * step < 0:

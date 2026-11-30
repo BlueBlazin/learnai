@@ -6,7 +6,7 @@ The four stubs are module functions under the comment line `# ---- dyad-factorie
 
 - `Storage(device, dtype, size=n)`, which allocates `n` zeros, and `Tensor(storage, shape)`, a contiguous tensor at offset 0;
 - `_find_device(spec)`, which turns `None`, a registered name, or a `Device` into a device;
-- `_unpack(args)`, `_scalar_dtype(value)`, and `dd.tensor`;
+- `_unpack(args)`, `_scalar_dtype(value)`, `_check_number(value, dtype)`, and `dd.tensor`;
 - your `fill` kernel.
 
 One definition arrives complete with this lesson: **`Tensor._operand()`** returns the `View` of a tensor, which is its storage's buffer and its own offset, shape, and strides. It is how the front end hands a tensor to a kernel.
@@ -52,11 +52,11 @@ With `dtype=`, the elements of `zeros`, `ones`, and `full` are cast to it: `full
 
 - **`zeros` and `ones`** take the sizes as separate integers or as one tuple or list: `zeros(2, 3)`, `zeros((2, 3))`. `_unpack` handles both and raises `TypeError` when no size is given. `zeros(())` is a 0-d tensor. A negative size raises `RuntimeError`, whatever the other sizes are: `zeros(-2, -3)` and `zeros(-1, 0)` are errors, although the product of their sizes is not negative.
 - **`zeros`** runs no kernel.
-- **`full`** takes `size` as a tuple or a list, and anything else raises `TypeError`: `full(2, 3)` is an error and not a tensor of two threes. A negative size raises `RuntimeError`. It sets its elements with one call of the `fill` kernel. `ones` does the same with the value 1.
+- **`full`** takes `size` as a tuple or a list, and anything else raises `TypeError`: `full(2, 3)` is an error and not a tensor of two threes. A negative size raises `RuntimeError`. A `fill_value` that the given `_check_number(fill_value, dtype)` refuses raises as it does there: a nan into int64 is a `RuntimeError`, as in PyTorch. It sets its elements with one call of the `fill` kernel. `ones` does the same with the value 1.
 - **`arange(end)`** counts from 0, and the step is 1 when none is given. `arange(start, end, step)` stops before `end`. `step` may be negative: `arange(5, 0, -2)` is `[5, 3, 1]`. `arange(2, 2)` is empty. A `step` of 0 raises `RuntimeError`, and so does an `end` on the wrong side of `start` for the sign of `step`, with ints and with floats: `arange(5, 0)`, `arange(2.5, 0)`, and `arange(0, 2.5, -0.5)` are errors and not empty tensors. A `step` without an `end` raises `TypeError`: `arange(6, step=2)` is an error and not `arange(0, 6, 2)`. That is why the default of `step` is `None` and not 1.
 - **`arange` with `dtype=dd.float32` or `dd.float64`** has the count and the elements it has without `dtype=`, and the elements are cast to that dtype: `arange(3, dtype=dd.float64)` is `[0., 1., 2.]` in float64.
 - **`arange` with `dtype=dd.int64`** and a float among its arguments takes the count from the arguments as given and then truncates `start` and `step` to ints before it computes the elements. `arange(0.5, 3, 0.7, dtype=dd.int64)` has $\lceil 2.5 / 0.7 \rceil = 4$ elements, and they are `0 + i * 0`: `[0, 0, 0, 0]`.
-- **`arange` with `dtype=dd.bool`** raises `RuntimeError`. PyTorch has no bool `arange` and raises `NotImplementedError` there, which is a subclass of `RuntimeError`; `dyad` raises a plain `RuntimeError`, because in this course `NotImplementedError` marks a stub.
+- **`arange` with `dtype=dd.bool`** raises `NotImplementedError` with a message, as PyTorch does. It is a kind of `RuntimeError`, and the tests accept any `RuntimeError`. A `NotImplementedError` with no message is a stub to the judge.
 
 ## Example
 

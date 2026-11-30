@@ -335,3 +335,44 @@ def opaque_buffers(ctx):
         put(view_d, view_t, (1, -1), value, what, wrote)
         dc.check_view(d, t, f"x after x[1, ::2][1, -1] = {value!r} on the opaque device", rule=wrote)
         versions("x and the view after one write on the opaque device", 1, d, view_d)
+
+
+REFUSED = (
+    "x[index] = value calls the given _check_number(value, self.dtype, unpack=True) before it "
+    "writes: a nan, an infinity, or a float out of range into int64 and a finite float "
+    "beyond float32 into float32 raise RuntimeError, an int outside int64 raises ValueError, "
+    "and a value that is not a number raises TypeError; nothing is written"
+)
+
+
+@case("numbers that PyTorch refuses to store: nan into int64, 1e40 into float32, a string")
+def refused_numbers(ctx):
+    dd = ctx.solution
+    nan, inf = float("nan"), float("inf")
+    table = [
+        ("int64", [nan, inf, -inf, 1e30, -1e19, 2**63, -(2**63) - 1, "a", None]),
+        ("float32", [1e40, -1e39, 2**64, "a"]),
+        ("float64", [2**63, None]),
+        ("bool", [2**63, "a"]),
+    ]
+    for dtype, values in table:
+        for value in values:
+            d, t = dc.pair(dd, [[1, 0, 1], [0, 1, 1]], dtype)
+            before = d.tolist()
+            what = f"x[1, 2] = {value!r} on a tensor of dtype {dtype}"
+
+            def assign(x, value=value):
+                x[1, 2] = value
+
+            dc.check_raises(lambda: assign(d), lambda: assign(t), what, REFUSED)
+            check.that(
+                d.tolist() == before and d._storage._version == 0,
+                f"x after the refused {what}: expected the same values and `_version` 0; {REFUSED}",
+            )
+    # What is stored: the cast of the device decides, as before.
+    for dtype, values in [("int64", [2.7, -2.7, True, 2**63 - 1]), ("float32", [nan, inf, -inf, 3.0e38, 2**62]), ("bool", [nan, 0.0, -3])]:
+        for value in values:
+            d, t = dc.pair(dd, [[1, 0, 1], [0, 1, 1]], dtype)
+            d[0, 1] = value
+            t[0, 1] = value
+            dc.check(d, t, f"x after x[0, 1] = {value!r} on a tensor of dtype {dtype}", dd=dd, exact=True, rule=REFUSED)

@@ -6,15 +6,12 @@ class Tensor:
         source, indices = _split_index(self, index)
         made = []  # the axes of source that a None made
         axis, named = 0, sum(1 for item in index if item is not None and item is not Ellipsis)
-        named += sum(item.ndim - 1 for item in index if isinstance(item, Tensor) and item.dtype is bool)
         for item in index:
             if item is Ellipsis:
                 axis += self.ndim - named
             elif item is None:
                 made.append(axis)
                 axis += 1
-            elif isinstance(item, Tensor) and item.dtype is bool:
-                axis += item.ndim
             elif not isinstance(item, int) and not (isinstance(item, Tensor) and item.ndim == 0):
                 axis += 1
         indexed = [d for d, ix in enumerate(indices) if ix is not None]

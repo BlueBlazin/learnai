@@ -343,3 +343,29 @@ def opaque_buffers(ctx):
         dc.check(made, make(torch), what, dd=dd, rule=DTYPE)
         dc.check_fresh(made, what, FACTORY)
         check.that(made._storage.device is device, f"{what}: the tensor must be on that device")
+
+
+NUMBERS = (
+    "full calls the given _check_number(fill_value, dtype) with the dtype of the result: a "
+    "nan, an infinity, or a float out of range into int64 and a finite float beyond float32 "
+    "into float32 raise RuntimeError, and a fill value that is not a number raises TypeError"
+)
+
+
+@case("full with a fill value that PyTorch refuses to store, and bool arange")
+def refused_numbers(ctx):
+    dd = ctx.solution
+    nan, inf = float("nan"), float("inf")
+    for dtype, values in [("int64", [nan, inf, -inf, 1e30]), ("float32", [1e40, -1e39]), ("bool", ["a"]), (None, [1e40, "a", None])]:
+        for value in values:
+            kwargs_d = {} if dtype is None else {"dtype": dc.dyad_dtype(dd, dtype)}
+            kwargs_t = {} if dtype is None else {"dtype": dc.torch_dtype(dtype)}
+            what = f"full((2, 3), {value!r}" + (")" if dtype is None else f", dtype=dd.{dtype})")
+            dc.check_raises(lambda: dd.full((2, 3), value, **kwargs_d), lambda: torch.full((2, 3), value, **kwargs_t), what, NUMBERS)
+    for dtype, values in [("int64", [2.7, -2.7, True]), ("float32", [nan, inf, 3.0e38]), ("float64", [1e40]), ("bool", [nan, 0.0])]:
+        for value in values:
+            got = dd.full((2, 3), value, dtype=dc.dyad_dtype(dd, dtype))
+            want = torch.full((2, 3), value, dtype=dc.torch_dtype(dtype))
+            dc.check(got, want, f"full((2, 3), {value!r}, dtype=dd.{dtype})", dd=dd, exact=True, rule=NUMBERS)
+    bool_rule = "arange with dtype=dd.bool raises NotImplementedError with a message, as PyTorch does (any RuntimeError is accepted)"
+    dc.check_raises(lambda: dd.arange(3, dtype=dd.bool), lambda: torch.arange(3, dtype=torch.bool), "arange(3, dtype=dd.bool)", bool_rule)

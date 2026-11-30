@@ -4,13 +4,15 @@ import math
 
 
 def matmul(input, other):
+    _check_tensor(input, "matmul(): argument 'input'")
+    _check_tensor(other, "matmul(): argument 'other'")
     device = _common_device(input, other)
     if input.ndim == 0 or other.ndim == 0:
         raise RuntimeError("both arguments to matmul need to be at least 1D")
     if input.dtype is not other.dtype:
         raise RuntimeError("matmul: expected both tensors to have the same dtype")
     if input.dtype is bool:
-        raise RuntimeError("matmul is not implemented for bool tensors")
+        raise NotImplementedError("matmul is not implemented for bool tensors")
     a = input.unsqueeze(0) if input.ndim == 1 else input
     b = other.unsqueeze(-1) if other.ndim == 1 else other
     (n, m), (m2, p) = a.shape[-2:], b.shape[-2:]

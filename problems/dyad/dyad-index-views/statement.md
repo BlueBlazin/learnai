@@ -9,7 +9,7 @@ From the earlier lessons, this one uses:
 
 The two stubs of this lesson are at the end of your `Tensor` class, under the comment line `# ---- dyad-index-views ----`.
 
-One given helper is new. `_has_tensor_index(index)` tells whether an index tuple holds a list, a tuple, or an index tensor. That kind of indexing copies elements and belongs to a later lesson.
+Two given helpers are new. `_index_tuple(index)` returns the index as a tuple of items: a tuple is its items, and anything else is one item, except some lists. `_has_tensor_index(index)` tells whether that tuple holds a list, a tuple, a Python bool, or an index tensor. That kind of indexing copies elements and belongs to a later lesson.
 
 Search the file for the comment line `# ---- dyad-index-views ----`: the stubs sit under it in one place.
 
@@ -45,7 +45,7 @@ Every later lesson that returns a view calls `_make_view`. Keep its name and mea
 
 ### `__getitem__(index)`
 
-`index` is one item or a tuple of items. Item `d` is applied to axis `d` of `self`. The result is `self._make_view(...)` with the record below. Indexing always returns a new tensor object whose `_base` is the root, also when the record does not change: `x[()]` and `x[:]` are new views of `x`, as in PyTorch, and never `x` itself.
+`index` is one item or a tuple of items: read it with `_index_tuple(index)`. Item `d` is applied to axis `d` of `self`. The result is `self._make_view(...)` with the record below. Indexing always returns a new tensor object whose `_base` is the root, also when the record does not change: `x[()]` and `x[:]` are new views of `x`, as in PyTorch, and never `x` itself.
 
 | item | offset | shape | strides |
 |---|---|---|---|
@@ -56,7 +56,7 @@ Axes that no item reaches are kept unchanged at the end.
 
 **Integers.** A negative `i` means `i + size`. An `i` outside `[-size, size - 1]` raises `IndexError`, as in PyTorch: `index 3 is out of bounds for dimension 1 with size 3`. Turn an item into an integer with `operator.index(item)`, which accepts an `int` and any object that defines `__index__`, as PyTorch does. A later lesson makes a 0-d tensor such an object. Any other item, a float for example, raises `IndexError`. The starter does not import `operator`.
 
-A Python `bool` is where `dyad` leaves PyTorch: PyTorch reads `x[True]` as a mask and returns shape `(1, ...)`, and the reference raises `IndexError` for it, so that it never silently means `x[1]`.
+A Python `bool` is not an integer in an index: PyTorch reads `x[True]` as a mask, so `_has_tensor_index` is true for it and it never means `x[1]`.
 
 **Slices.** `start`, `stop`, and `step` are resolved against the size of the axis the way Python resolves them for a list of that length: missing parts get their defaults, negative values count from the end, and values beyond the ends are clamped. `slice.indices(size)` returns the three resolved numbers. A step below 1 raises `ValueError`. PyTorch has no negative strides, so `x[::-1]` is an error and not a reversed view. An empty slice is not an error: `x[:, 5:]` on an axis of size 3 resolves to `start = stop = 3`, the axis gets size 0, and the offset still moves by `3 * stride`.
 

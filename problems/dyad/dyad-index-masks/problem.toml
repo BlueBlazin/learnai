@@ -1,0 +1,16 @@
+id = "dyad-index-masks"
+title = "Masks and Lists as Indices"
+track = "dyad"
+order = 225
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property", "cost"]
+tags = ["indexing", "advanced-indexing", "masks", "from-scratch"]
+prerequisites = ["dyad-index-tensors"]
+requires = "cpu"
+entry = ["Tensor", "_list_index", "_expand_masks", "_split_index"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

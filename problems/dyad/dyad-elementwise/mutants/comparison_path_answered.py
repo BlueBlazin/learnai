@@ -1,18 +1,22 @@
 # BUG: the two hand-off lines are missing, so a comparison or a logical operation runs as arithmetic and returns a tensor of the promoted dtype instead of raising NotImplementedError.
 # ruff: noqa: F821
-
 def _binary_op(op, a, b):
     if not all(isinstance(x, (Tensor, int, float)) for x in (a, b)):
         return NotImplemented
     dtype = out_dtype = result_type(a, b)
     if op == "div" and not dtype.is_floating_point:
-        dtype = out_dtype = float32
+        dtype = out_dtype = float32  # true division of integers gives the default float
     elif op == "sub" and any(_is_bool(x) for x in (a, b)):
-        raise RuntimeError("Subtraction, the `-` operator, with a bool tensor is not supported.")
+        raise NotImplementedError(
+            "Subtraction, the `-` operator, with a bool tensor is not supported. If you are "
+            "trying to invert a mask, use the `~` or `logical_not()` operator instead."
+        )
     elif op == "pow" and dtype is bool and isinstance(b, Tensor):
-        raise RuntimeError("pow is not implemented for a bool base with a bool tensor exponent")
+        raise NotImplementedError(
+            "pow is not implemented for a bool base with a bool tensor exponent"
+        )
     elif op == "add" and dtype is bool:
-        op = "logical_or"
+        op = "logical_or"  # bool + bool stays bool
     device = _common_device(*[x for x in (a, b) if isinstance(x, Tensor)])
     a, b = (
         x.to(dtype) if isinstance(x, Tensor) else tensor(x, dtype=dtype, device=device)

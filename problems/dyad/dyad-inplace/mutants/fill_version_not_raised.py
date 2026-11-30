@@ -10,7 +10,9 @@ class Tensor:
                 )
             _check_no_internal_overlap(self)
             value = value.item()
-        if self.dtype is int64 and isinstance(value, float) and not -(2.0**63) <= value < 2.0**63:
-            raise RuntimeError("value cannot be converted to type int64_t without overflow")
+            if self.dtype is int64:
+                _check_number(value, int64)
+        else:
+            _check_number(value, self.dtype)
         self._storage.device.fill(self._operand(), value)
         return self

@@ -733,3 +733,54 @@ def random_cases(ctx):
         ran = inplace(dd, what, lambda k, a=a, b=b, op=op: op(a[k], b[k]), a, root, PARTIAL, values=compare)
         refused += not ran
     check.that(20 < refused < 100, f"the test is wrong: {refused} of 120 random pairs were refused")
+
+
+REFUSED = (
+    "fill_ calls the given _check_number(value, self.dtype) for a number: a nan, an "
+    "infinity, or a float out of range into int64 and a finite float beyond float32 into "
+    "float32 raise RuntimeError, as in PyTorch, and the tensor and its version stay as they were"
+)
+
+
+@case("fill_ and x[index] = number with a number that PyTorch refuses to store")
+def refused_numbers(ctx):
+    dd = ctx.solution
+    nan, inf = float("nan"), float("inf")
+    for dtype, values in [("int64", [nan, inf, -inf, 1e30]), ("float32", [1e40, -1e39]), ("bool", ["a"])]:
+        for value in values:
+            for label, op in [
+                ("x.fill_({!r})", lambda x, v: x.fill_(v)),
+                ("x[0] = {!r}", lambda x, v: x.__setitem__(0, v)),
+                ("x[:, 1:] = {!r}", lambda x, v: x.__setitem__((slice(None), slice(1, None)), v)),
+                ("x[1, 2] = {!r}", lambda x, v: x.__setitem__((1, 2), v)),
+            ]:
+                d, t = dc.pair(dd, [[1, 0, 1], [0, 1, 1]], dtype)
+                before = d.tolist()
+                what = f"{label.format(value)} with x of dtype {dtype}"
+                dc.check_raises(lambda: op(d, value), lambda: op(t, value), what, REFUSED)  # noqa: B023
+                check.that(
+                    d.tolist() == before and d._storage._version == 0,
+                    f"x after the refused {what}: expected the same values and `_version` 0; {REFUSED}",
+                )
+    for dtype, values in [("int64", [2.7, True]), ("float32", [nan, inf, 3.0e38]), ("bool", [nan, 0.0])]:
+        for value in values:
+            d, t = dc.pair(dd, [[1, 0, 1], [0, 1, 1]], dtype)
+            d.fill_(value)
+            t.fill_(value)
+            dc.check(d, t, f"x after x.fill_({value!r}) with x of dtype {dtype}", dd=dd, exact=True, rule=REFUSED)
+    # The element of a 0-d tensor that int64 cannot hold: PyTorch stores an unspecified integer, dyad raises.
+    unspecified = "fill_ with a 0-d tensor whose element int64 cannot hold raises RuntimeError in dyad, where PyTorch stores an unspecified integer"
+    for value in (nan, inf):
+        d = dd.tensor([1, 2, 3])
+        what = f"x.fill_(dd.tensor({value!r})) with an int64 x"
+        try:
+            d.fill_(dd.tensor(value))
+        except NotImplementedError:
+            raise
+        except RuntimeError:
+            pass
+        except Exception as error:  # noqa: BLE001
+            check.that(False, f"{what}: expected RuntimeError, got {type(error).__name__}: {error}; {unspecified}")
+        else:
+            check.that(False, f"{what}: expected RuntimeError, got {d.tolist()}; {unspecified}")
+        check.that(d.tolist() == [1, 2, 3] and d._storage._version == 0, f"x after the refused {what}: expected x unchanged; {unspecified}")

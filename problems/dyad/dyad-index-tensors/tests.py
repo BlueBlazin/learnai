@@ -17,12 +17,13 @@ that went wrong:
 The kernel `take` is called directly with `View` records over buffers of the python
 device.
 
-An index item is an integer, a slice with a positive step, `None`, `...` (once), an
-int64 tensor, a bool mask with one or more axes, or a list or tuple of integers or of
-bools. Left out, because the library does not follow PyTorch on them (reported for a
-code fix): a Python bool as an item and a 0-d bool mask (PyTorch reads both as a mask
-over a new axis), a list of floats, and an index that is itself a list holding
-sequences (PyTorch 2.15 still reads `x[[[0, 1]]]` as `x[[0, 1],]`).
+An index item is an integer, a slice with a positive step, `None`, `...` (once), or an
+int64 tensor. A bool mask, a Python bool, a list, and a tuple belong to the next lesson,
+dyad-index-masks: case `later_paths` accepts `NotImplementedError` with no message for
+them, or PyTorch's result, because this file is rerun on the libraries of later lessons.
+
+One outcome is written here and not taken from PyTorch: an index tensor on another
+device than `x` raises RuntimeError (PyTorch moves an index tensor from the CPU).
 
 Which case is written for which mutant:
     take_ignores_dst_strides, take_ignores_position_strides    take_kernel
@@ -33,7 +34,9 @@ Which case is written for which mutant:
     positions_ignore_the_view                                  worked_example, strided_sources
     out_of_range_not_refused                                   errors
     index_tensors_must_have_one_shape                          result_axes
-    mask_read_as_integers, mask_shape_not_checked              masks, errors
+    ellipsis_always_separates                                  worked_example, result_axes
+    index_on_another_device_accepted                           errors
+    masks_and_lists_not_handed_off                             later_paths
     float_index_accepted                                       errors
     one_index_returns_a_view                                   never_a_view
     gathers_on_the_host                                        kernel_calls
@@ -57,7 +60,7 @@ AXES = (
     "the index tensors broadcast to one shape; in the result it stands where the indexed "
     "axes were when they are adjacent in the view left by the basic part, and comes first "
     "when an axis taken whole lies between two of them (an integer removes its axis and "
-    "does not separate; a slice or None does)"
+    "does not separate; a slice or None does, and so does a `...` that covers an axis)"
 )
 POSITIONS = (
     "the position of a selected element is offset + the sum over the axes of (its index "
@@ -65,20 +68,25 @@ POSITIONS = (
     "part: an indexed axis contributes index * stride, an axis taken whole arange(size) * stride"
 )
 SPLIT = (
-    "_split_index returns the view t[basic] (':' in place of each index tensor, k times "
-    "':' for a mask with k axes) and one entry per axis of that view: the index tensor "
-    "with negative elements wrapped, or None for an axis taken whole"
+    "_split_index returns the view t[basic] (':' in place of each index tensor) and one "
+    "entry per axis of that view: the index tensor with negative elements wrapped, or "
+    "None for an axis taken whole"
 )
 WRAP = "an index i in [-size, 0) stands for i + size; an index outside [-size, size) raises IndexError"
-MASK = (
-    "a bool mask with k axes covers k axes of the same sizes and stands for k index "
-    "tensors, the columns of mask.nonzero(); it is not read as the integers 0 and 1"
-)
-LIST = "a list or a tuple inside the index is an index tensor; a 0-d int64 tensor is an integer"
+LIST = "a 0-d int64 tensor in an index is an integer: it removes its axis and is not an index tensor"
 ERRORS = (
     "indexing raises IndexError for an index tensor that is neither int64 nor bool, for an "
-    "element out of range, for index tensors that do not broadcast to one shape, for a "
-    "mask whose sizes differ from the axes it covers, and for more items than axes"
+    "element out of range, for index tensors that do not broadcast to one shape, and for "
+    "more items than axes"
+)
+DEVICE = (
+    "an index tensor on another device than x raises RuntimeError, as _common_device "
+    "does; dyad does not move an index tensor between devices"
+)
+LATER = (
+    "an index with a bool mask, a Python bool, a list, or a tuple belongs to the next "
+    "lesson: _split_index tests for it first with the given _is_mask_or_list and raises "
+    "NotImplementedError with no message, in one line, until that lesson replaces the line"
 )
 KERNEL = (
     "the take kernel sets dst[i] = src_buffer[positions[i]] for every index i, walking dst "
@@ -87,8 +95,7 @@ KERNEL = (
 )
 COST = (
     "the elements are gathered by one take kernel call; the host reads at most two "
-    "elements per int64 index tensor (for its bounds) and downloads once per mask (in "
-    "nonzero), and reads no element of x"
+    "elements per index tensor (for its bounds), downloads nothing, and reads no element of x"
 )
 
 
@@ -214,8 +221,7 @@ def check_parts(dd, x, d_index, t_index, what):
         source._storage is x[0]._storage,
         f"the view of _split_index(x, index) for {what}: expected a view of the storage of x, got another storage; {SPLIT}",
     )
-    has_mask = any(isinstance(item, torch.Tensor) and item.dtype == torch.bool for item in map(as_tensor, t_index) if item is not None)
-    split_rule = f"{SPLIT}; {MASK}" if has_mask else SPLIT
+    split_rule = SPLIT
     kinds = ["None" if e is None else "a tensor" for e in entries_t]
     got_kinds = ["None" if e is None else "a tensor" for e in entries]
     check.that(
@@ -419,25 +425,23 @@ def worked_example(ctx):
     for items, rule in [
         ((Ix([0, 2]), Ix([1, 3])), POSITIONS), ((S, Ix([3, 0])), POSITIONS), ((Ix([2, 2, 0]),), POSITIONS),
         ((Ix([-1]), S), WRAP), ((Ix([[0], [2]]), Ix([1, 3])), AXES), ((1, Ix([0, 0, 3])), POSITIONS),
+        ((Ix(1), Ix([0, 0, 3])), LIST),
     ]:  # fmt: skip
         pick(dd, x, items, rule)
     turned = (x[0].mT, x[1].mT)
     pick(dd, turned, (Ix([0, 2]), Ix([1, 2])), POSITIONS, name="x.mT")
     pick(dd, (x[0][1:, ::2], x[1][1:, ::2]), (S, Ix([1, 0, 1])), POSITIONS, name="x[1:, ::2]")
-    mask = Ix([[True, False, False, True], [False, False, False, False], [False, True, True, False]], "bool")
-    pick(dd, x, (mask,), MASK)
-    pick(dd, x, (Ix([True, False, True], "bool"),), MASK)
-    pick(dd, x, (Ix([[False] * 4, [False] * 4, [False, False, True, True]], "bool"),), MASK)  # x[x > 9]
-    pick(dd, x, ([0, 2],), LIST)
     # The table of shapes: y has four axes, i has shape (6,) and k shape (6,).
     rng = random.Random(7)
     y = make(dd, rng, (2, 3, 4, 5), "int64")
-    i, k = Ix([0, 2, 1, 1, 0, 2]), Ix([3, 0, 0, 1, 2, 3])
-    pick(dd, y, (S, i, k), name="y")  # adjacent: (2, 6, 5)
-    pick(dd, y, (S, i, S, Ix([4, 0, 0, 1, 2, 3])), name="y")  # separated: (6, 2, 4)
-    pick(dd, y, (S, i, 0, Ix([4, 0, 0, 1, 2, 3])), name="y")  # an integer does not separate: (2, 6)
-    pick(dd, y, (0, S, k), name="y")  # one index tensor: (3, 6, 5)
-    pick(dd, y, (S, i, None, k), name="y")  # None separates: (6, 2, 1, 5)
+    i, j, k = Ix([0, 2, 1, 1, 0, 2]), Ix([3, 0, 0, 1, 2, 3]), Ix([4, 0, 0, 1, 2, 3])
+    pick(dd, y, (S, i, j), name="y")  # adjacent: (2, 6, 5)
+    pick(dd, y, (S, i, S, k), name="y")  # separated: (6, 2, 4)
+    pick(dd, y, (S, i, 0, k), name="y")  # an integer does not separate: (2, 6)
+    pick(dd, y, (0, S, j), name="y")  # one index tensor: (3, 6, 5)
+    pick(dd, y, (S, i, None, j), name="y")  # None separates: (6, 2, 1, 5)
+    pick(dd, y, (S, i, Ellipsis, k), name="y")  # `...` covers axis 2 and separates: (6, 2, 4)
+    pick(dd, y, (S, i, Ellipsis, j, k), name="y")  # `...` covers no axis: (2, 6)
     pick(dd, y, (Ix([[1], [0]]), Ix([2, 0, 1])), name="y")  # broadcast to (2, 3): (2, 3, 4, 5)
 
 
@@ -455,6 +459,9 @@ def result_axes(ctx):
         (h,), (S, i), (S, S, j), (S, S, S, k), (Ellipsis, k), (h, Ellipsis), (S, i, Ellipsis),
         # adjacent
         (h, i), (S, i, j), (S, S, j, k), (h, i, j), (S, i, j, k), (h, i, j, k), (Ellipsis, j, k), (h, i, Ellipsis),
+        # `...` between index tensors separates them only when it covers an axis
+        (h, Ellipsis, i, j, k), (h, i, Ellipsis, j, k), (h, i, j, Ellipsis, k), (S, i, Ellipsis, j, k), (0, i, Ellipsis, j, k),
+        (h, i, Ellipsis, k), (S, i, Ellipsis, k), (0, i, Ellipsis, k), (h, Ellipsis, j, k), (1, Ellipsis, i, j, k),
         # separated by an axis taken whole
         (h, S, j), (h, S, S, k), (S, i, S, k), (h, i, S, k), (h, S, j, k), (h, Ellipsis, k), (h, slice(1, None), j),
         # an integer removes its axis and does not separate
@@ -502,70 +509,30 @@ def strided_sources(ctx):
     pick(dd, scalar, (None, Ix([0, 0, -1])), POSITIONS, name="s")
 
 
-@case("bool masks: k axes of the mask are k index tensors, the columns of nonzero", public=True)
-def masks(ctx):
-    dd = ctx.solution
-    rng = random.Random(ctx.seed)
-
-    def flags(*shape):
-        n = 1
-        for size in shape:
-            n *= size
-        return Ix(dc.nest([rng.random() < 0.5 for _ in range(n)], shape), "bool")
-
-    for layout in ("plain", "strided"):
-        x = make(dd, rng, (2, 3, 4), "float32", layout=layout)
-        for items in [
-            (flags(2),), (flags(2, 3),), (flags(2, 3, 4),), (S, flags(3)), (S, S, flags(4)), (S, flags(3, 4)),
-            (Ellipsis, flags(4)), (flags(2), S, flags(4)), (flags(2), 1), (1, flags(3)), (flags(2, 3), Ix([0, 3, 1])),
-            (Ix([[1], [0]]), flags(3)), (flags(2), None), (None, flags(2)), (S, flags(3), slice(1, None)),
-            (Ix([True, True], "bool"), Ix([False, True, True], "bool")),
-            (Ix([False, False], "bool"),), (Ix([[False] * 3] * 2, "bool"), S), (S, Ix([True, True, True], "bool")),
-        ]:  # fmt: skip
-            pick(dd, x, items, MASK)
-    # A mask made by a comparison of the tensor itself, on a view.
-    x = make(dd, rng, (3, 5), "float32", layout="strided")
-    for (d, t), name in [(x, "x"), ((x[0].mT, x[1].mT), "x.mT")]:
-        for threshold in (0, 99, -99):
-            got, want = d[d > threshold], t[t > threshold]
-            what = f"{name}[{name} > {threshold}] with {name} = {text(t)}"
-            dc.check(got, want, what, dd=dd, exact=True, rule=MASK)
-            dc.check_fresh(got, what, COPY)
-    # A mask with the integers 0 and 1 would pick rows 1 and 0: the sizes are chosen so that it could.
-    y = make(dd, rng, (2, 5), "int64")
-    pick(dd, y, (Ix([True, False], "bool"),), MASK, name="y")
-    pick(dd, y, (S, Ix([False, True, True, False, True], "bool")), MASK, name="y")
-    pick(dd, y, ([True, False],), MASK, name="y")
-
-
-@case("lists and tuples as index tensors, a 0-d int64 tensor as an integer, negative and empty indices", public=True)
-def lists_and_negatives(ctx):
+@case("negative and empty index tensors, and a 0-d int64 tensor as an integer", public=True)
+def negatives_and_scalars(ctx):
     dd = ctx.solution
     rng = random.Random(ctx.seed)
     x = make(dd, rng, (3, 4, 5), "float32", layout="strided")
+    none = Ix([])
     for items in [
-        ([0, 2],), ([0, 2], [1, 3]), (S, [3, 0, 0]), ((0, 2),), ((0, 2), (1, 3)), (1, (2, 0)), ([[0, 1], [2, 2]],),
-        ([-1, -3], S, [-5, 4]), (Ix([-3, 2, -1]),), (S, Ix([[-4], [3]]), Ix([-1, -5, 0])), (Ellipsis, [-1]),
-        ([],), (S, []), (Ix([[], []]),), ([], [], S), (Ix([[]]), Ix([[0], [1]])),
-        (Ix(1), [0, 1]), ([0, 1], Ix(2)), (Ix(-1), S, [4, 0]), ([2, 0], Ix(-2), Ix(0)), (Ix(0), Ix([3, 1])),
-        ([True, False, True],), (S, [False, True, True, False]),
+        (Ix([-1, -3]), S, Ix([-5, 4])), (Ix([-3, 2, -1]),), (S, Ix([[-4], [3]]), Ix([-1, -5, 0])), (Ellipsis, Ix([-1])),
+        (none,), (S, none), (Ix([[], []]),), (none, none, S), (Ix([[]]), Ix([[0], [1]])),
+        (Ix(1), Ix([0, 1])), (Ix([0, 1]), Ix(2)), (Ix(-1), S, Ix([4, 0])), (Ix([2, 0]), Ix(-2), Ix(0)), (Ix(0), Ix([3, 1])),
+        (Ix(1),), (Ix(-1), Ix(2)), (S, Ix(0), None),
     ]:  # fmt: skip
-        rule = WRAP if any(isinstance(item, Ix) and item.dtype == "int64" and shape_of(item.data) for item in items) else LIST
-        pick(dd, x, items, rule)
-    # Not in a tuple: one tensor, one list of integers, one mask.
+        scalar_only = all(not (isinstance(item, Ix) and shape_of(item.data)) for item in items)
+        has_scalar = any(isinstance(item, Ix) and not shape_of(item.data) for item in items)
+        pick(dd, x, items, LIST if has_scalar or scalar_only else WRAP)
+    # Not in a tuple: one tensor.
     d, t = x
-    for label, got, want in [
-        ("x[dd.tensor([2, 0, 2])]", lambda: d[dd.tensor([2, 0, 2])], lambda: t[torch.tensor([2, 0, 2])]),
-        ("x[[1, -1]]", lambda: d[[1, -1]], lambda: t[[1, -1]]),
-        ("x[dd.tensor([True, False, True])]", lambda: d[dd.tensor([True, False, True])], lambda: t[torch.tensor([True, False, True])]),
-    ]:
-        what = f"{label} with x = {text(t)}"
-        result = dc.both(got, want, what, LIST)
-        dc.check(result[0], result[1], what, dd=dd, exact=True, rule=LIST)
-        dc.check_fresh(result[0], what, COPY)
+    what = f"x[dd.tensor([2, 0, 2])] with x = {text(t)}"
+    got, want = dc.both(lambda: d[dd.tensor([2, 0, 2])], lambda: t[torch.tensor([2, 0, 2])], what, POSITIONS)
+    dc.check(got, want, what, dd=dd, exact=True, rule=POSITIONS)
+    dc.check_fresh(got, what, COPY)
 
 
-@case("errors: dtypes, indices out of range, shapes that do not broadcast, masks of the wrong size", public=True)
+@case("errors: dtypes, indices out of range, shapes that do not broadcast, an index on another device", public=True)
 def errors(ctx):
     dd = ctx.solution
     rng = random.Random(ctx.seed)
@@ -573,13 +540,10 @@ def errors(ctx):
     pair, triple = Ix([0, 1]), Ix([0, 1, 2])
     for items in [
         (S, Ix([3])), (S, Ix([-4])), (Ix([2]),), (Ix([0, -3]),), (S, S, Ix([[0, 4]])), (Ix([0, 1, 5]), S),
-        (S, [0, 3]), ([2],), (1, Ix([3])), (S, slice(1, None), Ix([4])), (S, Ix([0, 1]), Ix([4, 0])),
+        (1, Ix([3])), (S, slice(1, None), Ix([4])), (S, Ix([0, 1]), Ix([4, 0])),
         (Ix([0.0], "float32"),), (Ix([1.0, 0.0], "float64"), S), (S, Ix([[0.0]], "float32")),
         (pair, triple), (S, pair, Ix([0, 1, 2, 3])), (Ix([[0, 1, 1]]), S, pair),
         (pair, pair, pair, pair), (pair, S, S, S, pair), (pair, 0, 0, 0), (Ellipsis, pair, pair, pair, pair),
-        (Ix([True, False, True], "bool"),), (S, Ix([True, False], "bool")), (Ix([[True] * 4] * 2, "bool"),),
-        (S, S, Ix([True] * 3, "bool")), (Ix([[True] * 3] * 2, "bool"), Ix([True] * 3, "bool")),
-        (Ix([[[True] * 4] * 3] * 2, "bool"), 0), (Ix([True] * 4, "bool"), S),
     ]:  # fmt: skip
         ran = pick(dd, x, items)
         _, _, shown = build(dd, items)
@@ -587,12 +551,30 @@ def errors(ctx):
     # An index that reaches the cell after the view, inside the storage: it must be refused, not read.
     y = make(dd, rng, (3, 4), "int64")
     row = (y[0][1], y[1][1])
-    for items in [(Ix([4]),), (Ix([0, -5]),), ([7],)]:
+    for items in [(Ix([4]),), (Ix([0, -5]),), (Ix([7]),)]:
         ran = pick(dd, row, items, WRAP, name="y[1]")
         check.that(ran is None, "the test is wrong: PyTorch accepts an index out of range")
     for items in [(S, Ix([4])), (Ix([3]), S), (Ix([0]), Ix([-5]))]:
         ran = pick(dd, y, items, WRAP, name="y")
         check.that(ran is None, "the test is wrong: PyTorch accepts an index out of range")
+    # An index tensor on another device than x. PyTorch moves an index from the CPU; dyad raises.
+    other = dc.opaque_device(dd)
+    far = make(dd, rng, (3, 4), "int64", other)
+    for label, call in [
+        ("x[i] with x on the python device and the int64 tensor i on another", lambda: y[0][dd.tensor([0, 2], device=other)]),
+        ("x[:, i] with x on the python device and the int64 tensor i on another", lambda: y[0][:, dd.tensor([[1], [3]], device=other)]),
+        ("x[i, k] with x and i on one device and k on another", lambda: far[0][dd.tensor([0, 2], device=other), dd.tensor([1, 3])]),
+        ("x[i] with x on another device and the int64 tensor i on the python device", lambda: far[0][dd.tensor([0, 2])]),
+    ]:
+        try:
+            got = call()
+        except NotImplementedError:
+            raise
+        except RuntimeError:
+            continue
+        except Exception as error:  # noqa: BLE001
+            check.that(False, f"{label}: expected RuntimeError, got {type(error).__name__}: {error}; {DEVICE}")
+        check.that(False, f"{label}: expected RuntimeError, got {got.tolist()}; {DEVICE}")
 
 
 @case("never a view: one index, every index, and a result that is written to")
@@ -600,8 +582,8 @@ def never_a_view(ctx):
     dd = ctx.solution
     rng = random.Random(ctx.seed)
     x = make(dd, rng, (3, 4), "float32")
-    for items in [(Ix([1]),), (Ix([0, 1, 2]),), ([0, 1, 2], S), (S, Ix([0, 1, 2, 3])), (Ix([[1]]), Ix([2])),
-                  (Ix([True, True, True], "bool"),), (Ix([[True] * 4] * 3, "bool"),), (Ix([1]), S), ([2], slice(1, 2))]:  # fmt: skip
+    for items in [(Ix([1]),), (Ix([0, 1, 2]),), (Ix([0, 1, 2]), S), (S, Ix([0, 1, 2, 3])), (Ix([[1]]), Ix([2])),
+                  (Ix([1]), S), (Ix([2]), slice(1, 2))]:  # fmt: skip
         pick(dd, x, items, COPY)
     # Writing an element of the result leaves x alone.
     before = x[0].tolist()
@@ -616,13 +598,50 @@ def never_a_view(ctx):
     check.that(x[0]._storage._version == version, f"the version of x after x[dd.tensor([2, 0])]: reading writes nothing; {COPY}")
 
 
+def later(dd, x, make_index, shown):
+    """An index of the next lesson: NotImplementedError with no message, or PyTorch's result."""
+    what = f"x[{shown}] with x = {text(x[1])}"
+    for label, call in [(what, lambda: x[0][make_index(dd)]), (f"_split_index(x, index) for {what}", lambda: dd._split_index(x[0], make_index(dd)))]:
+        try:
+            got = call()
+        except NotImplementedError as error:
+            said = error.args[0] if error.args else None
+            check.that(
+                not error.args,
+                f"{label}: expected NotImplementedError with no message, got one that says {said!r}; {LATER}",
+            )
+            continue
+        except Exception as error:  # noqa: BLE001
+            check.that(False, f"{label}: expected NotImplementedError until the next lesson is written, got {type(error).__name__}: {error}; {LATER}")
+        if label is what:
+            dc.check(got, x[1][make_index(torch)], what, dd=dd, exact=True, rule=LATER)
+
+
+@case("masks, Python bools, lists, and tuples: NotImplementedError for now, PyTorch's result afterward", public=True)
+def later_paths(ctx):
+    dd = ctx.solution
+    x = dc.pair(dd, dc.nest([float(p) for p in range(12)], (3, 4)))
+    for shown, make_index in [
+        ("dd.tensor([True, False, True])", lambda m: (m.tensor([True, False, True]),)),
+        (":, dd.tensor([True, False, True, True])", lambda m: (S, m.tensor([True, False, True, True]))),
+        ("x > 5", lambda m: (m.tensor([[False] * 4, [False, False, True, True], [True] * 4]),)),
+        ("dd.tensor(True)", lambda m: (m.tensor(True),)),
+        ("True", lambda m: (True,)),
+        ("True, dd.tensor([0, 1])", lambda m: (True, m.tensor([0, 1]))),
+        ("[0, 2]", lambda m: ([0, 2],)),
+        ("dd.tensor([0, 2]), [1, 3]", lambda m: (m.tensor([0, 2]), [1, 3])),
+        (":, (3, 0)", lambda m: (S, (3, 0))),
+        ("[]", lambda m: ([],)),
+        ("[True, False, True]", lambda m: ([True, False, True],)),
+    ]:
+        later(dd, x, make_index, shown)
+    dc.check(x[0], x[1], "x after indices that the next lesson handles", dd=dd, exact=True, rule=LATER)
+
+
 def count_tensors(items):
-    ints = sum(1 for item in items if isinstance(item, Ix) and item.dtype == "int64" and shape_of(item.data))
-    scalars = sum(1 for item in items if isinstance(item, Ix) and item.dtype == "int64" and not shape_of(item.data))
-    lists = sum(1 for item in items if isinstance(item, list) and not (item and isinstance(item[0], bool)))
-    masks = sum(1 for item in items if isinstance(item, Ix) and item.dtype == "bool")
-    masks += sum(1 for item in items if isinstance(item, list) and item and isinstance(item[0], bool))
-    return ints + lists, scalars, masks
+    ints = sum(1 for item in items if isinstance(item, Ix) and shape_of(item.data))
+    scalars = sum(1 for item in items if isinstance(item, Ix) and not shape_of(item.data))
+    return ints, scalars
 
 
 @case("on a device that counts calls: one take call, two reads per index tensor at most, no element of x read")
@@ -631,15 +650,13 @@ def kernel_calls(ctx):
     device = dc.counting_device(dd)
     rng = random.Random(ctx.seed)
     x = make(dd, rng, (2, 3, 4), "float32", device, layout="strided")
-    mask = Ix([[True, False, True], [False, True, True]], "bool")
     for items in [
-        (Ix([1, 0, 1]),), (S, Ix([[2], [0]]), Ix([3, 1, 0])), (Ix([0, 1]), S, Ix([-1, 2])), (S, S, [3, 0]),
-        (mask,), (mask, Ix([0, 3, 1, 2])), (S, Ix([True, False, True], "bool"), [1, 2]), (Ix(1), Ix([2, 0]), S),
-        ([],), (Ix([[1, 0], [0, 0]]), None, Ix([2, 2])),
+        (Ix([1, 0, 1]),), (S, Ix([[2], [0]]), Ix([3, 1, 0])), (Ix([0, 1]), S, Ix([-1, 2])), (S, S, Ix([3, 0])),
+        (Ix(1), Ix([2, 0]), S), (Ix([]),), (Ix([[1, 0], [0, 0]]), None, Ix([2, 2])), (Ix([-1, -2]), Ellipsis, Ix([[0], [3]])),
     ]:  # fmt: skip
         d_index, t_index, shown = build(dd, items, device)
         what = f"x[{shown}] with x = {text(x[1])}"
-        tensors, scalars, masks = count_tensors(items)
+        tensors, scalars = count_tensors(items)
         device.reset()
         got = x[0][d_index]
         calls = dict(device.calls)
@@ -651,8 +668,8 @@ def kernel_calls(ctx):
             f"{what}\n  all calls  {calls}\n",
         )
         check.that(
-            reads <= 2 * tensors + scalars and downloads <= masks,
-            f"device calls during {what}: expected at most {2 * tensors + scalars} reads and {masks} downloads, "
+            reads <= 2 * tensors + scalars and downloads == 0,
+            f"device calls during {what}: expected at most {2 * tensors + scalars} reads and no download, "
             f"got {reads} reads and {downloads} downloads; {COST}",
             f"{what}\n  all calls  {calls}\n",
         )
@@ -671,38 +688,27 @@ def devices(ctx):
     for dtype in NAMES:
         x = make(dd, rng, (2, 3, 4), dtype, device, layout="strided")
         for items in [
-            (Ix([1, -1, 0]),), (S, Ix([[2], [0]]), Ix([3, 1, 0])), (Ix([0, 1]), S, Ix([-1, 2])), (S, S, [3, 0]),
-            (Ix([[True, False, True], [False, True, True]], "bool"),), (1, Ix([True, False, True], "bool"), [1, 2]),
-            (Ix(1), Ix([2, 0]), None), (Ellipsis, Ix([[0], [3]])),
+            (Ix([1, -1, 0]),), (S, Ix([[2], [0]]), Ix([3, 1, 0])), (Ix([0, 1]), S, Ix([-1, 2])), (S, S, Ix([3, 0])),
+            (Ix(1), Ix([2, 0]), None), (Ellipsis, Ix([[0], [3]])), (Ix([1, 0]), Ellipsis, Ix([2, 2])),
         ]:  # fmt: skip
             pick(dd, x, items, device=device)
 
 
 def random_index(rng, shape):
-    """A random index with int64 tensors or masks among integers, slices, None, and one `...`."""
+    """A random index with int64 tensors among integers, slices, None, and one `...`."""
     common = rng.choice([(), (6,), (7,), (6, 1), (1, 7), (6, 7)])
-    use_mask = rng.random() < 0.3
     items, axis, tensors = [], 0, 0
     while axis < len(shape):
         n = shape[axis]
         r = rng.random()
-        if r < 0.45 and not use_mask:
+        if r < 0.45:
             sub = tuple(1 if rng.random() < 0.3 else size for size in common[rng.randint(0, len(common)) :])
             count = 1
             for size in sub:
                 count *= size
             data = dc.nest([rng.randrange(-n, n) for _ in range(count)], sub)
-            items.append(data if len(sub) == 1 and rng.random() < 0.25 else Ix(data))
+            items.append(Ix(data))
             tensors += 1
-        elif r < 0.45 and tensors == 0:
-            span = rng.randint(1, min(2, len(shape) - axis))
-            covered = shape[axis : axis + span]
-            count = 1
-            for size in covered:
-                count *= size
-            items.append(Ix(dc.nest([rng.random() < 0.5 for _ in range(count)], covered), "bool"))
-            tensors += 1
-            axis += span - 1
         elif r < 0.6:
             items.append(rng.randrange(-n, n))
         else:
@@ -715,12 +721,19 @@ def random_index(rng, shape):
         return random_index(rng, shape)
     if rng.random() < 0.3:
         cut = rng.randint(1, len(items))
-        if any(isinstance(item, (Ix, list)) for item in items[:cut]):
+        if any(isinstance(item, Ix) for item in items[:cut]):
             items = items[:cut] + ([Ellipsis] if rng.random() < 0.5 else [])
+    elif rng.random() < 0.2:
+        # `...` in the middle, where it covers the axes the cut items named, or none.
+        cut = rng.randint(0, len(items))
+        drop = rng.randint(0, min(2, len(items) - cut))
+        kept = items[:cut] + [Ellipsis] + items[cut + drop :]
+        if any(isinstance(item, Ix) for item in kept):
+            items = kept
     return tuple(items)
 
 
-@case("seeded random indices: tensors and masks among integers, slices, None, and ...")
+@case("seeded random indices: int64 tensors among integers, slices, None, and ...")
 def random_cases(ctx):
     dd = ctx.solution
     rng = random.Random(ctx.seed)

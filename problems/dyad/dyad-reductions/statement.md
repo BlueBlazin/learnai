@@ -43,9 +43,9 @@ def _reduction_dims(dim, ndim): ...
 def _reduce(op, t, dim, keepdim, initial=None): ...
 
 class Tensor:
-    def sum(self, dim=_NO_DIM, keepdim=False): ...
-    def prod(self, dim=_NO_DIM, keepdim=False): ...
-    def mean(self, dim=_NO_DIM, keepdim=False): ...
+    def sum(self, dim=_NO_DIM, keepdim=_NO_DIM): ...
+    def prod(self, dim=_NO_DIM, keepdim=_NO_DIM): ...
+    def mean(self, dim=_NO_DIM, keepdim=_NO_DIM): ...
     def amax(self, dim=(), keepdim=False): ...
     def all(self, dim=None, keepdim=False): ...
     def any(self, dim=None, keepdim=False): ...
@@ -55,7 +55,7 @@ class Tensor:
 
 **`_reduction_dims(dim, ndim)`** returns the reduced axes as a sorted tuple of ints in `[0, ndim)`. `dim` is an int, a tuple or a list of ints, `None`, or `_NO_DIM`. `None`, `_NO_DIM`, and an empty tuple or list mean every axis. An entry out of range raises `IndexError`, and an axis named twice, as in `(0, -2)` for two axes, raises `RuntimeError`. For `ndim` 0 the entries 0 and -1 are in range and the result is `()`.
 
-**`_reduce(op, t, dim, keepdim, initial=None)`** returns the reduction of `t` over `dim` as a new contiguous tensor that owns its storage, with the dtype and device of `t`. Keep the name and the signature: the given `amin` calls it. Its shape is the shape of `t` without the reduced axes, or with each of them at size 1 when `keepdim` is true. One call of the `reduce` kernel does the folding, and no element is read on the host. With `initial=None` the result is the fold of the elements alone, and a reduced axis of size 0 raises `IndexError`.
+**`_reduce(op, t, dim, keepdim, initial=None)`** returns the reduction of `t` over `dim` as a new contiguous tensor that owns its storage, with the dtype and device of `t`. Keep the name and the signature: the given `amin` calls it. Its shape is the shape of `t` without the reduced axes, or with each of them at size 1 when `keepdim` is true. One call of the `reduce` kernel does the folding, and no element is read on the host. With `initial=None` the result is the fold of the elements alone, and a reduced axis of size 0 raises `IndexError`. A `keepdim` of `_NO_DIM` means false, and a `keepdim` passed while `dim` is `_NO_DIM` raises `TypeError`: PyTorch's `sum`, `prod`, and `mean` take it only with `dim`.
 
 The six methods:
 
@@ -63,7 +63,7 @@ The six methods:
 |---|---|---|---|---|
 | `sum` | `add` | 0 | float stays, bool and int64 give int64 | 0 |
 | `prod` | `mul` | 1 | as `sum` | 1 |
-| `mean` | the sum, divided | | float stays, bool and int64 raise `RuntimeError` | nan |
+| `mean` | the sum, divided | | float stays, bool and int64 raise `NotImplementedError` with a message | nan |
 | `amax` | `maximum` | index 0 | the dtype of `self` | raises |
 | `all` | `logical_and` | `True` | bool | `True` |
 | `any` | `logical_or` | `False` | bool | `False` |
@@ -103,7 +103,7 @@ x.sum(dim=0)
 - Results are compared with PyTorch 2.15 on shape, dtype, and values, on strided and expanded tensors of every dtype. The kernel is also called directly, with destinations that have offsets, strides of 0, and start values that are not 0.
 - Float test values are multiples of 0.125, so a float32 sum is exact in any order, and `sum`, `amax`, `amin`, `all`, and `any` are compared exactly. PyTorch adds in blocks, not in the order of a simple loop, and on other values the two would differ in the last bits. `mean` and `prod` are compared within $2 \cdot 10^{-6}$ (float32) and $10^{-12}$ (float64), relative.
 - On a device that counts calls, each reduction is one `reduce` call and reads no element. The tests also run on a device with opaque buffers.
-- The tests leave out inputs that PyTorch's reductions each treat in their own way: `prod` gets an int or no `dim`; `sum`, `prod`, and `mean` get `keepdim` only with a `dim`; `all` and `any` get no empty tuple or list; `amax` and `amin` of a tensor with no elements get an int or a tuple that names axes.
+- The tests leave out inputs that PyTorch's reductions each treat in their own way: `prod` gets an int or no `dim`; `all` and `any` get no empty tuple or list; `amax` and `amin` of a tensor with no elements get an int or a tuple that names axes.
 - No NumPy and no PyTorch in your file.
 
 ## Why this matters

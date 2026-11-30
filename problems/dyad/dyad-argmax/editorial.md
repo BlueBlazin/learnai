@@ -23,7 +23,7 @@ def _arg_reduce(op, t, dim, keepdim):
     best = t.amax(dim, True) if op == "maximum" else t.amin(dim, True)
     hits = t == best
     if t.dtype.is_floating_point:
-        hits = hits.logical_or(t != t)
+        hits = hits.logical_or(t.isnan())
     along = [1] * t.ndim
     along[dim] = length
     steps = arange(length, device=t._storage.device).view(along)
@@ -32,28 +32,36 @@ def _arg_reduce(op, t, dim, keepdim):
 
 The three steps of the statement are the last six lines. `best` keeps the axis so that it broadcasts. `steps` has the axis length on `dim` and 1 elsewhere, and `where` broadcasts all three operands and promotes the Python int `length` to int64. `amin` applies `keepdim` and allocates the result, so the result is new and owns its storage without further work.
 
-A nan needs one line. For a slice with a nan, `best` is nan and `t == best` is false everywhere in it. `t != t` marks its nans, and the minimum picks the first. In a slice without a nan the second test adds nothing.
+A nan needs one line. For a slice with a nan, `best` is nan and `t == best` is false everywhere in it. `t.isnan()` marks its nans, and the minimum picks the first. In a slice without a nan the second test adds nothing.
 
 Without `dim`, `reshape(-1)` gives the elements in row-major order as one axis: a view when the tensor allows it, a copy otherwise. That is the whole difference between an index and a storage position. With `keepdim` the 0-d result is given `ndim` axes of size 1 by a new record over its storage, with `_base` left at `None`. `flat.view(...)` would have the same elements and `_base` set.
 
 ```python
-def _check_arg_reduce(t, dim):
-    if dim is not None and not isinstance(dim, int):
+def _check_arg_reduce(name, t, dim):
+    if dim is not None and not _is_int(dim):
         raise TypeError(...)
     if t.dtype is bool:
-        raise RuntimeError(...)
+        raise NotImplementedError(f"{name}(): does not support bool input")
 
 def argmax(self, dim=None, keepdim=False):
-    _check_arg_reduce(self, dim)
+    _check_arg_reduce("argmax", self, dim)
     return _arg_reduce("maximum", self, dim, keepdim)
 
-def max(self, dim=None, keepdim=False):
-    if dim is None and not keepdim:
+def max(self, other=_NO_DIM, keepdim=_NO_DIM, *, dim=_NO_DIM):
+    if other is _NO_DIM and keepdim is _NO_DIM and dim is _NO_DIM:
         return self.amax()
-    if not isinstance(dim, int):
+    if isinstance(other, Tensor) and keepdim is _NO_DIM and dim is _NO_DIM:
+        return maximum(self, other)
+    if (other is _NO_DIM) == (dim is _NO_DIM):
         raise TypeError(...)
+    dim = other if dim is _NO_DIM else dim
+    if not _is_int(dim):
+        raise TypeError(...)
+    keepdim = False if keepdim is _NO_DIM else keepdim
     return MaxResult(self.amax(dim, keepdim), _arg_reduce("maximum", self, dim, keepdim))
 ```
+
+`max` sorts its three calls by what was passed. Nothing passed is the reduction over everything. One tensor and nothing else is the elementwise maximum, before any question about axes is asked, which is why `x.max(dd.tensor(1))` is elementwise and `x.max(dd.tensor(1), False)` reduces along axis 1. What is left must name exactly one axis.
 
 `argmin` and `min` are the mirrors. `max(dim)` calls `_arg_reduce` directly and so skips the bool refusal. A bool tensor works with no extra code: `==` compares bools, and `True` is the larger.
 
@@ -68,12 +76,14 @@ def max(self, dim=None, keepdim=False):
 - **A plain tuple** (`max_returns_a_plain_tuple`). Unpacking works and `.indices` does not.
 - **Indices that ignore `keepdim`** (`max_indices_ignore_keepdim`). The two tensors of the pair then differ in shape.
 - **`max(keepdim=True)` accepted** (`max_keepdim_without_dim_accepted`). PyTorch's `max` takes `keepdim` only with a `dim`.
+- **A tensor argument read as an axis** (`max_of_a_tensor_is_an_axis`). Without the second branch `x.max(other)` raises for most tensors and reduces along an axis for a 0-d int64 one.
+- **`isinstance(dim, int)` for the axis** (`dim_by_isinstance_int`). A Python bool is an `int`, so `x.argmax(True)` reduces along axis 1, and a 0-d int64 tensor is refused. PyTorch does the opposite on both, and so does the given `_is_int`.
 - **Comparing in float32** (`indices_through_float32`). Casting an int64 tensor first makes $2^{53}$ and $2^{53} + 1$ equal, and the first of them is reported.
 - **Scanning on the host** (`finds_the_index_on_the_host`). A loop over `tolist()` gives right answers and reads every element through the device.
 
 ## Complexity
 
-For a float tensor of $n$ elements, `argmax(dim)` runs two `reduce` kernels, three `binary` kernels (`==`, `!=`, `logical_or`), one `where`, and two `copy` kernels (the first elements of `amax` and of `amin`). That is about six passes over $n$ elements and three temporaries of that size. An int64 tensor saves two of the `binary` passes. `max(dim)` computes `amax` twice.
+For a float tensor of $n$ elements, `argmax(dim)` runs two `reduce` kernels, two `binary` kernels (`==`, `logical_or`), one `unary` kernel (`isnan`), one `where`, and two `copy` kernels (the first elements of `amax` and of `amin`). That is about six passes over $n$ elements and three temporaries of that size. An int64 tensor saves the `unary` pass and one `binary` pass. `max(dim)` computes `amax` twice.
 
 ## In the wild
 

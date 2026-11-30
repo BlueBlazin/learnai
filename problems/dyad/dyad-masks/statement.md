@@ -40,7 +40,7 @@ def where(condition, input, other): ...
 **`dd.where`** returns a new contiguous tensor with the broadcast shape of the three operands and the dtype `result_type(input, other)`, on their device.
 
 - `condition` is a tensor. Any dtype but bool raises `RuntimeError`.
-- `input` and `other` are tensors or Python bools, ints, and floats, in any combination. Anything else raises `TypeError`, as in `result_type`.
+- `input` and `other` are tensors or Python bools, ints, and floats, in any combination. Anything else raises `TypeError`, as in `result_type`. A number that the given `_check_number(number, dtype)` refuses for the result type raises as it does there.
 - Shapes that do not broadcast raise `RuntimeError`, and so do tensors on two devices, the condition included.
 
 PyTorch also has `where(condition)` with one argument, which is `nonzero` returned as a tuple. `dyad` has only the form with three.
@@ -56,7 +56,7 @@ class Tensor:
 **`masked_fill(mask, value)`** returns a new tensor with `value` where `mask` is true and the elements of `self` elsewhere. `self` does not change, and the result is never `self`.
 
 - `mask` is a tensor. Any dtype but bool raises `RuntimeError`. It is broadcast with `self`, the result has the broadcast shape, and shapes that do not broadcast raise `RuntimeError`.
-- `value` is a Python number or a 0-d tensor. A tensor with one or more axes raises `RuntimeError`, also when it has one element: the value is never broadcast. It is cast to the dtype of `self`, which is the dtype of the result: `2.7` fills an int64 tensor with `2`.
+- `value` is a Python number or a 0-d tensor. A tensor with one or more axes raises `RuntimeError`, also when it has one element: the value is never broadcast. It is cast to the dtype of `self`, which is the dtype of the result: `2.7` fills an int64 tensor with `2`. A number that `_check_number(value, self.dtype)` refuses raises as it does there: a nan into int64 is a `RuntimeError`, as in PyTorch.
 
 **`nonzero()`** returns an int64 tensor of shape `(count, ndim)`. Row `r` holds the index of the `r`-th nonzero element of `self` in row-major order. A nan is nonzero and `-0.0` is zero. For a 0-d tensor the shape is `(1, 0)` or `(0, 0)`. The result is a new contiguous tensor on the device of `self`. PyTorch gives its result the strides `(1, count)`. `dyad` lays it out in row-major order, like every new tensor.
 

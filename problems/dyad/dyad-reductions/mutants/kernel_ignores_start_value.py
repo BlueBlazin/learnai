@@ -5,6 +5,11 @@ class PythonDevice:
         f = BINARY_FUNCTIONS[op]
         out, data = dst.buffer, src.buffer
         seen = set()
+        # dst has stride 0 on the reduced axes, so po stays put while ps moves along them.
         for po, ps in zip(strided_positions(dst), strided_positions(src)):
-            out[po] = f(out[po], data[ps]) if po in seen else data[ps]
+            value = f(out[po], data[ps]) if po in seen else data[ps]
             seen.add(po)
+            try:
+                out[po] = value
+            except OverflowError:  # an int64 result out of range wraps around
+                out[po] = _wrap_int64(value)

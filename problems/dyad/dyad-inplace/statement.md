@@ -65,7 +65,7 @@ Otherwise the result is written in one of two ways, the storage's `_version` goe
 
 ### `fill_`, `zero_`, `copy_`
 
-**`fill_(value)`** sets every element to `value`, cast to the dtype of `self`, in one call of the `fill` kernel. `value` is a Python bool, int, or float, or a 0-d tensor, whose element is used. A tensor with one or more axes raises `RuntimeError`. A number is stored with no overlap check. With a tensor, PyTorch's `fill_` is a `copy_`, so `_check_no_internal_overlap(self)` is made first. `_version` goes up by 1 and `self` is returned. **`zero_()`** is `fill_(0)`.
+**`fill_(value)`** sets every element to `value`, cast to the dtype of `self`, in one call of the `fill` kernel. `value` is a Python bool, int, or float, or a 0-d tensor, whose element is used. A tensor with one or more axes raises `RuntimeError`. A number that the given `_check_number(value, self.dtype)` refuses raises as it does there. A tensor's element that int64 cannot hold raises too, where PyTorch stores an unspecified integer. A number is stored with no overlap check. With a tensor, PyTorch's `fill_` is a `copy_`, so `_check_no_internal_overlap(self)` is made first. `_version` goes up by 1 and `self` is returned. **`zero_()`** is `fill_(0)`.
 
 **`copy_(src)`** copies the tensor `src` into `self` in one call of the `copy` kernel: `src` is broadcast to the shape of `self`, and the kernel casts from any dtype to any dtype. It raises `RuntimeError` when `src` does not broadcast to that shape, when the two are on different devices, and when either overlap check refuses. The checks get `src` as it was passed, before it is broadcast. `_version` goes up by 1 and `self` is returned.
 

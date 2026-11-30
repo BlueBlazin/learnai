@@ -6,7 +6,10 @@ def broadcast_shapes(*shapes):
         ndim = max(len(result), len(shape))
         ours = [1] * (ndim - len(result)) + result
         theirs = [1] * (ndim - len(shape)) + list(shape)
-        for i, (a, b) in enumerate(zip(ours, theirs)):
+        for i in range(ndim - 1, -1, -1):
+            a, b = ours[i], theirs[i]
+            if a == 1 and b < 0:
+                raise ValueError("Attempting to broadcast a dimension with negative length!")
             if a != b and a != 1 and b != 1:
                 raise RuntimeError(
                     f"The size of tensor a ({a}) must match the size of tensor b ({b}) at "

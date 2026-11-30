@@ -36,13 +36,15 @@ The three address formulas of the statement are the three index expressions. The
 
 ```python
 def matmul(input, other):
+    _check_tensor(input, "matmul(): argument 'input'")
+    _check_tensor(other, "matmul(): argument 'other'")
     device = _common_device(input, other)
     if input.ndim == 0 or other.ndim == 0:
         raise RuntimeError(...)
     if input.dtype is not other.dtype:
         raise RuntimeError(...)
     if input.dtype is bool:
-        raise RuntimeError(...)
+        raise NotImplementedError("matmul is not implemented for bool tensors")
     a = input.unsqueeze(0) if input.ndim == 1 else input
     b = other.unsqueeze(-1) if other.ndim == 1 else other
     (n, m), (m2, p) = a.shape[-2:], b.shape[-2:]
@@ -73,6 +75,7 @@ When does `reshape` copy? Folding batch axes into one needs the strides of those
 - **The added axis kept** (`vector_result_keeps_its_axis`), and **every axis of size 1 dropped** (`squeezes_every_one`). `squeeze()` on the result also removes axes of size 1 that the operands had.
 - **Inner sizes not compared** (`inner_sizes_not_checked`). A `(2, 3)` matrix times a `(4, 2)` matrix returns numbers.
 - **Promotion** (`promotes_dtypes`) and **bool** (`accepts_bool`). PyTorch's `matmul` does neither.
+- **An operand that is not a tensor** (`operands_not_checked`, `operator_raises_for_other_types`). The function and the method raise `TypeError`. The operator must not: `x @ 3` raises `TypeError` either way, but only a `NotImplemented` from `__matmul__` lets Python try the other operand's `__rmatmul__`.
 - **A result that is a view** (`result_is_a_view`). Allocating `(B, n, p)` and returning `view(shape)` gives the right elements with `_base` set.
 - **Operands made contiguous first** (`copies_operands`). The kernel does not need it.
 - **One kernel call per batch** (`one_kernel_call_per_batch`). On a device where a call has a fixed cost, such as a GPU, this is one dispatch against one per matrix.
@@ -87,5 +90,5 @@ Put your `matmul` beside `_matmul_impl` in PyTorch's `aten/src/ATen/native/Linea
 
 - **The same decomposition, as the last branch.** For operands with three or more axes PyTorch computes the broadcast batch shape (`infer_size_symdimvector`), calls `expand` and then `reshape` to `{expand_batch_product, n, m1}` on each operand, runs `bmm`, and returns `_unsafe_view` of the product with the output shape. A vector on the right is unsqueezed before and squeezed after.
 - **Shortcuts before it.** Two vectors go to `dot`, a matrix and a vector to `mv`, two matrices to `mm`, and a vector on the left is `tensor1.unsqueeze(0).mm(tensor2).squeeze_(0)`. A branch guarded by `should_fold` handles a batch times a matrix or a vector by reshaping the batch into the rows of one large matrix and calling `mm` once. Your library sends all of these through the one kernel.
-- **A view of the product.** PyTorch allocates the three-axis product inside `bmm` and views it back, where your library allocates the final shape and views it for the kernel. `_unsafe_view` is a view that autograd does not record as one, which is why `_base` of PyTorch's result is `None`.
+- **A view of the product.** PyTorch allocates the three-axis product inside `bmm` and views it back, where your library allocates the final shape and views it for the kernel. The tensor `_unsafe_view` returns shares the product's storage and is not registered as a view of it (`_is_view()` is false), which is why `_base` of PyTorch's result is `None`. Autograd still records the step: the `grad_fn` of a batched product is `UnsafeViewBackward0`.
 - **Dense kernels.** PyTorch hands float products to a BLAS routine, which adds in its own order. That is why the tests use values whose sums are exact.

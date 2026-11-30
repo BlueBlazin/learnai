@@ -8,16 +8,14 @@ contiguous and own a storage of exactly its elements, on the device of the tenso
 Test values are small integers, or floats that are multiples of 0.5 between -2 and 2, so
 that most slices hold their extreme value more than once.
 
-Left out, because the library does not follow PyTorch on them yet (reported for a code
-fix): `max` and `min` with an explicit `dim=None`, a Python bool or a 0-d tensor as
-`dim`, and `max(other)` with a tensor.
-
 Which case is written for which mutant:
     ties_take_the_last_index                 worked_example, ties
     nan_is_never_a_hit                       nan
     flat_index_is_a_storage_position         worked_example, flat_index
     keepdim_without_dim_stays_0d             flat_index
     argmax_accepts_bool                      errors
+    max_of_a_tensor_is_an_axis               three_calls
+    dim_by_isinstance_int                    three_calls
     min_returns_the_indices_of_max           worked_example, values_and_indices
     max_returns_a_plain_tuple                values_and_indices
     max_indices_ignore_keepdim               values_and_indices
@@ -27,6 +25,8 @@ Which case is written for which mutant:
 """
 
 import random
+
+import torch
 
 from learnai.judge import case, check
 from learnai.kit import dyadcheck as dc
@@ -55,9 +55,17 @@ PAIR = (
 EXACT = "the indices of an int64 tensor are found in int64: values above 2**53 that differ by 1 are not equal"
 ERRORS = (
     "argmax and argmin raise TypeError for a dim that is not an int and RuntimeError for a "
-    "bool tensor; an axis out of range, an axis of size 0, and no dim on a tensor with no "
-    "elements raise IndexError; max and min raise TypeError for keepdim without dim and for "
-    "a dim that is not an int"
+    "bool tensor (PyTorch's NotImplementedError with a message is one); an axis out of "
+    "range, an axis of size 0, and no dim on a tensor with no elements raise IndexError; "
+    "max and min raise TypeError for keepdim without dim and for a dim that is not an int"
+)
+OTHER = (
+    "x.max(other) with a tensor and no other argument is the elementwise maximum(x, other), "
+    "also when other is a 0-d int64 tensor; x.min(other) is minimum(x, other)"
+)
+AXIS = (
+    "an axis is a Python int that is not a bool, or a 0-d int64 tensor (the given _is_int); "
+    "max and min take it as the first argument or as dim=, and anything else raises TypeError"
 )
 FRESH = (
     "each result is a new contiguous tensor that owns a storage of exactly its elements, "
@@ -270,6 +278,106 @@ def values_and_indices(ctx):
             run(dd, name, wide, *args, rule=EXACT, what=f"{written(name, args, {})} with x = {shown}")
 
 
+@case("max(other) is elementwise, a 0-d int64 tensor is an axis, and a bool or None is not", public=True)
+def three_calls(ctx):
+    dd = ctx.solution
+    rng = random.Random(ctx.seed)
+    data = [[1, 3, 3], [4, 2, 4]]
+    x = dc.pair(dd, data, "int64")
+    shown = "dd.tensor([[1, 3, 3], [4, 2, 4]])"
+
+    def call(name, build, written, rule):
+        """`x.name(*build(module))`: the arguments are made in each library."""
+        what = f"{written} with x = {shown}"
+        d_args, d_kwargs = build(dd)
+        t_args, t_kwargs = build(torch)
+        result = dc.both(
+            lambda: getattr(x[0], name)(*d_args, **d_kwargs), lambda: getattr(x[1], name)(*t_args, **t_kwargs), what, rule
+        )
+        if result is None:
+            return None
+        got, want = result
+        if not isinstance(want, tuple):
+            check_tensor(dd, got, want, x[0], what, rule, rule)
+            return result
+        record = "MaxResult" if name == "max" else "MinResult"
+        check.that(
+            isinstance(got, getattr(dd, record)),
+            f"type of the result of {what}: expected the given {record}, got {type(got).__name__}; {rule}",
+        )
+        check_tensor(dd, got.values, want.values, x[0], f"the values of {what}", rule, PAIR)
+        check_tensor(dd, got.indices, want.indices, x[0], f"the indices of {what}", rule, PAIR)
+        return result
+
+    # The elementwise form: one tensor argument and nothing else.
+    others = [
+        ("dd.tensor([2, 0, 5])", lambda m: m.tensor([2, 0, 5])),
+        ("dd.tensor([[2], [5]])", lambda m: m.tensor([[2], [5]])),
+        ("dd.tensor([2.5, 0.0, float('nan')])", lambda m: m.tensor([2.5, 0.0, float("nan")])),
+        ("dd.tensor(1)", lambda m: m.tensor(1)),
+        ("dd.tensor(3.5)", lambda m: m.tensor(3.5)),
+        ("dd.tensor([True, False, True])", lambda m: m.tensor([True, False, True])),
+        ("dd.tensor([2, 0])", lambda m: m.tensor([2, 0])),
+    ]
+    for name in ("max", "min"):
+        for text_, make_other in others:
+            ran = call(name, lambda m: ((make_other(m),), {}), f"x.{name}({text_})", OTHER)  # noqa: B023
+            check.that((ran is None) == (text_ == "dd.tensor([2, 0])"), f"the test is wrong: x.{name}({text_})")
+    # A 0-d int64 tensor is an int: with keepdim, or as dim=, it names an axis.
+    for name in ("max", "min"):
+        ran = [
+            call(name, lambda m: ((m.tensor(1), False), {}), f"x.{name}(dd.tensor(1), False)", AXIS),
+            call(name, lambda m: ((m.tensor(0), True), {}), f"x.{name}(dd.tensor(0), True)", AXIS),
+            call(name, lambda m: ((), {"dim": m.tensor(1)}), f"x.{name}(dim=dd.tensor(1))", AXIS),
+            call(name, lambda m: ((), {"dim": m.tensor(-2), "keepdim": True}), f"x.{name}(dim=dd.tensor(-2), keepdim=True)", AXIS),
+            call(name, lambda m: ((), {"dim": 1, "keepdim": True}), f"x.{name}(dim=1, keepdim=True)", AXIS),
+        ]
+        check.that(None not in ran, f"the test is wrong: PyTorch refuses a 0-d int64 tensor as the dim of {name}")
+    for name in ("argmax", "argmin"):
+        ran = [
+            call(name, lambda m: ((m.tensor(1),), {}), f"x.{name}(dd.tensor(1))", AXIS),
+            call(name, lambda m: ((), {"dim": m.tensor(0), "keepdim": True}), f"x.{name}(dim=dd.tensor(0), keepdim=True)", AXIS),
+            call(name, lambda m: ((m.tensor(-1), True), {}), f"x.{name}(dd.tensor(-1), True)", AXIS),
+        ]
+        check.that(None not in ran, f"the test is wrong: PyTorch refuses a 0-d int64 tensor as the dim of {name}")
+    # What is not an axis.
+    refused = [
+        ("True", lambda m: ((True,), {})),
+        ("False, True", lambda m: ((False, True), {})),
+        ("dd.tensor([1])", lambda m: ((m.tensor([1]),), {"keepdim": False})),
+        ("dim=dd.tensor([1])", lambda m: ((), {"dim": m.tensor([1])})),
+        ("dim=dd.tensor(1.0)", lambda m: ((), {"dim": m.tensor(1.0)})),
+        ("dim=dd.tensor(True)", lambda m: ((), {"dim": m.tensor(True)})),
+        ("dim=True", lambda m: ((), {"dim": True})),
+        ("dim=1.0", lambda m: ((), {"dim": 1.0})),
+    ]
+    for name in ("argmax", "argmin", "max", "min"):
+        for text_, build in refused:
+            ran = call(name, build, f"x.{name}({text_})", AXIS)
+            check.that(ran is None, f"the test is wrong: PyTorch accepts x.{name}({text_})")
+    only_max = [
+        ("None", lambda m: ((None,), {})),
+        ("dim=None", lambda m: ((), {"dim": None})),
+        ("None, True", lambda m: ((None, True), {})),
+        ("2.0", lambda m: ((2.0,), {})),
+        ("0, dim=0", lambda m: ((0,), {"dim": 0})),
+        ("dd.tensor([2, 0, 5]), True", lambda m: ((m.tensor([2, 0, 5]), True), {})),
+        ("dd.tensor([2, 0, 5]), dim=0", lambda m: ((m.tensor([2, 0, 5]),), {"dim": 0})),
+    ]
+    for name in ("max", "min"):
+        for text_, build in only_max:
+            ran = call(name, build, f"x.{name}({text_})", AXIS)
+            check.that(ran is None, f"the test is wrong: PyTorch accepts x.{name}({text_})")
+    # The elementwise form on strided operands and on bool tensors.
+    for dtype in NAMES:
+        a = make(dd, rng, (2, 3, 4), dtype, layout="strided")
+        b = make(dd, rng, (3, 1), rng.choice(NAMES), layout="strided")
+        for name in ("max", "min"):
+            what = f"x.{name}(y) with x = {text(a[1])} and y = {text(b[1])}"
+            got, want = dc.both(lambda: getattr(a[0], name)(b[0]), lambda: getattr(a[1], name)(b[1]), what, OTHER)  # noqa: B023
+            check_tensor(dd, got, want, a[0], what, OTHER, OTHER)
+
+
 @case("errors, tensors with no elements, and 0-d tensors", public=True)
 def errors(ctx):
     dd = ctx.solution
@@ -284,8 +392,8 @@ def errors(ctx):
     for name in ("max", "min"):
         ran = run(dd, name, x, keepdim=True, rule=ERRORS)
         check.that(ran is None, f"the test is wrong: PyTorch accepts x.{name}(keepdim=True)")
-    # argmax and argmin refuse a bool tensor. PyTorch's error there is NotImplementedError,
-    # which is a RuntimeError; in this course NotImplementedError means a stub.
+    # argmax and argmin refuse a bool tensor. PyTorch's error there is NotImplementedError
+    # with a message, which is a RuntimeError; one with no message is a stub.
     flags = make(dd, rng, (3, 4), "bool")
     for name in ("argmax", "argmin"):
         for args in [(), (0,), (1, True), (-1,)]:

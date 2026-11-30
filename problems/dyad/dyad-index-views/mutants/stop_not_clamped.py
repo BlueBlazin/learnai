@@ -2,7 +2,7 @@
 # ruff: noqa: F821
 class Tensor:
     def __getitem__(self, index):
-        index = index if isinstance(index, tuple) else (index,)
+        index = _index_tuple(index)
         if _has_tensor_index(index):
             raise NotImplementedError  # dyad-index-tensors
         if any(item is None or item is Ellipsis for item in index):
@@ -21,10 +21,6 @@ class Tensor:
                 shape.append(len(range(start, stop, step)))
                 strides.append(self._strides[d] * step)
             else:
-                if isinstance(item, builtins.bool):
-                    raise IndexError(
-                        "a Python bool index is not supported in dyad (PyTorch reads it as a mask)"
-                    )
                 if isinstance(item, str):
                     raise TypeError("new(): invalid data type 'str'")
                 try:

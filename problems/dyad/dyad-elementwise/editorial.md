@@ -52,9 +52,9 @@ def _binary_op(op, a, b):
     elif op == "div" and not dtype.is_floating_point:
         dtype = out_dtype = float32
     elif op == "sub" and any(_is_bool(x) for x in (a, b)):
-        raise RuntimeError(...)
+        raise NotImplementedError("Subtraction, the `-` operator, with a bool tensor is not supported. ...")
     elif op == "pow" and dtype is bool and isinstance(b, Tensor):
-        raise RuntimeError(...)
+        raise NotImplementedError("pow is not implemented for a bool base with a bool tensor exponent")
     elif op == "add" and dtype is bool:
         op = "logical_or"
     device = _common_device(*[x for x in (a, b) if isinstance(x, Tensor)])

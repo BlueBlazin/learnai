@@ -27,6 +27,7 @@ core = [
     "dyad-argmax",
     "dyad-matmul",
     "dyad-index-tensors",
+    "dyad-index-masks",
     "dyad-gather",
     "dyad-index-put",
     "dyad-join-split",

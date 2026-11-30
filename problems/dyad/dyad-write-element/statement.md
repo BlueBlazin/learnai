@@ -5,9 +5,11 @@ After this lesson `x[1, 2] = 5.0` writes one element, through a tensor or throug
 From the earlier lessons, this one uses:
 
 - your `__getitem__`: for an index of integers and slices, `self[index]` is a view, and the `_offset` of a 0-d view is the storage position of its one element;
-- `_has_tensor_index(index)`, which is true when an index holds a list, a tuple, or a tensor other than a 0-d int64 tensor;
+- `_index_tuple(index)`, which reads an index as a tuple of items, and `_has_tensor_index(index)`, which is true when that tuple holds a list, a tuple, a Python bool, or a tensor other than a 0-d int64 tensor;
 - `device.write(buffer, position, value)`, which casts the value to the buffer's dtype and stores it;
 - the `_version` of a `Storage`, which has been 0 since the first lesson.
+
+New and complete in the starter: `_check_number(value, dtype, unpack=False)` raises for the Python numbers PyTorch refuses to store in a dtype, and returns `None` for the others.
 
 Search the file for the comment line `# ---- dyad-write-element ----`: the stubs sit under it in one place.
 
@@ -41,6 +43,8 @@ Python calls it for `x[index] = value`. In this lesson it writes in exactly one 
 
 1. write `value` at that view's offset with the device's `write`, which casts it: `2.7` written into an int64 tensor is stored as `2`, and `0.1` into a bool tensor as `True`;
 2. raise the storage's `_version` by 1.
+
+Before the write, call `_check_number(value, self.dtype, unpack=True)`. It raises `RuntimeError` for a nan, an infinity, or a float out of range into int64, and for a finite float beyond float32 into float32, `ValueError` for an int outside int64, and `TypeError` for a value that is not a number. Then nothing is written.
 
 Build the view with `self[index]`. An index that `self[index]` refuses then raises the same error here (`IndexError` for an integer out of range, for too many items, and for a float), nothing is written, and `_version` stays as it was. For an index with `None` or `...` that error is `NotImplementedError` until the next lesson.
 
@@ -77,10 +81,10 @@ x[0] = 1.0              # NotImplementedError for now: a view with axes
 ## Constraints
 
 - After each write the base and its views are compared with PyTorch 2.15 exactly: every value with its Python type, and `_version`.
-- Values written are Python bools, ints inside the int64 range, and finite floats.
+- Values that are written are Python bools, ints, and floats. Values that `_check_number` refuses are compared with PyTorch on the kind of error.
 - Tests write through tensors built directly with unusual strides and offsets, through views of views, and on a device whose buffers cannot be indexed.
 - A call that a later lesson handles may raise `NotImplementedError` with nothing written, or give PyTorch's result. Tests accept both, because this lesson's cases are rerun on your later files.
-- A Python `bool` or a string as an index item is not tested.
+- A string as an index item is not tested.
 - No NumPy and no PyTorch in your file.
 
 ## Why this matters

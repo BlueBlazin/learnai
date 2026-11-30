@@ -1,46 +1,33 @@
 # BUG: a float tensor is accepted as an index and truncated to int64, where PyTorch raises IndexError.
 # ruff: noqa: F821
 def _split_index(t, index):
-    device = t._storage.device
-    basic, pending = [], []
+    if any(_is_mask_or_list(item) for item in index):
+        raise NotImplementedError  # dyad-index-masks
+    basic, tensors = [], []  # tensors[i]: the index tensor that item i of basic stands for
     for item in index:
-        if isinstance(item, (list, tuple)):
-            item = tensor(item, dtype=None if item else int64, device=device)
-        elif isinstance(item, Tensor) and item.ndim == 0 and item.dtype is int64:
-            item = item.item()
-        if not isinstance(item, Tensor):
-            basic.append(item)
-            pending.append(None)
-        elif item.dtype is bool:
-            if item.ndim == 0:
-                raise IndexError("dyad does not support a 0-d bool mask as an index")
-            found = item.nonzero()
-            for k in range(item.ndim):
-                basic.append(slice(None))
-                pending.append((found[:, k], item.shape[k]))
-        elif item.dtype is int64:
+        if isinstance(item, Tensor) and item.ndim == 0 and item.dtype is int64:
+            item = item.item()  # PyTorch treats a 0-d index tensor as an integer
+        if isinstance(item, Tensor):
+            if item.dtype is not int64:
+                item = item.to(int64)
+            _common_device(t, item)
             basic.append(slice(None))
-            pending.append((item, None))
+            tensors.append(item)
         else:
-            basic.append(slice(None))
-            pending.append((item.to(int64), None))
+            basic.append(item)
+            tensors.append(None)
     source = t[tuple(basic)]
+    # Find the axis of the view that each ":" placeholder became.
     specified = sum(1 for item in basic if item is not None and item is not Ellipsis)
     indices = [None] * source.ndim
     axis, expanded = 0, False
-    for item, entry in zip(basic, pending):
+    for item, ix in zip(basic, tensors):
         if item is Ellipsis:
             axis += 0 if expanded else t.ndim - specified
             expanded = True
         elif item is None or isinstance(item, slice):
-            if entry is not None:
-                ix, mask_size = entry
-                _common_device(t, ix)
-                size = source.shape[axis]
-                if mask_size is None:
-                    ix = _checked_index(ix, size, axis, IndexError, wrap=True)
-                elif mask_size != size:
-                    raise IndexError("The shape of the mask does not match the shape of the indexed tensor")
-                indices[axis] = ix
+            if ix is not None:
+                indices[axis] = _checked_index(ix, source.shape[axis], axis, IndexError, wrap=True)
             axis += 1
+        # An integer consumed an axis of t and left none in the view.
     return source, indices

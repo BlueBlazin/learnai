@@ -21,6 +21,9 @@ def where(condition, input, other):
     if condition.dtype is not bool:
         raise RuntimeError(...)
     dtype = result_type(input, other)
+    for x in (input, other):
+        if not isinstance(x, Tensor):
+            _check_number(x, dtype)
     device = _common_device(condition, *[x for x in (input, other) if isinstance(x, Tensor)])
     input, other = (
         x.to(dtype) if isinstance(x, Tensor) else tensor(x, dtype=dtype, device=device)
@@ -42,6 +45,7 @@ def masked_fill(self, mask, value):
         if value.ndim != 0:
             raise RuntimeError(...)
         value = value.item()
+    _check_number(value, self.dtype)
     value = tensor(value, dtype=self.dtype, device=self._storage.device)
     return where(mask, value, self)
 ```

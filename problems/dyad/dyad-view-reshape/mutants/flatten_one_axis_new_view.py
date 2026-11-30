@@ -5,9 +5,9 @@ import math
 
 class Tensor:
     def flatten(self, start_dim=0, end_dim=-1):
+        start, end = _normalize_dim(start_dim, self.ndim), _normalize_dim(end_dim, self.ndim)
         if self.ndim == 0:
             return self.reshape(1)
-        start, end = _normalize_dim(start_dim, self.ndim), _normalize_dim(end_dim, self.ndim)
         if start > end:
             raise RuntimeError("flatten() has invalid args: start_dim cannot come after end_dim")
         merged = math.prod(self.shape[start : end + 1])

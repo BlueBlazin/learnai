@@ -10,7 +10,7 @@ def arange(start, end=None, step=None, dtype=None, device=None):
     if step is None:
         step = 1
     if dtype is bool:
-        raise RuntimeError("\"arange_cpu\" not implemented for 'Bool'")
+        raise NotImplementedError("\"arange_cpu\" not implemented for 'Bool'")
     if step == 0:
         raise RuntimeError("step must be nonzero")
     if (end - start) * step < 0:

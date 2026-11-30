@@ -5,7 +5,7 @@ class Tensor:
         device = self._storage.device
         source, indices = _split_index(self, index)
         positions = _index_positions(source, indices)
-        marks = [n for n, item in enumerate(index) if isinstance(item, (Tensor, list, tuple))]
+        marks = [n for n, item in enumerate(index) if isinstance(item, Tensor) and item.ndim > 0]
         between = index[marks[0] : marks[-1] + 1]
         indexed = [d for d, ix in enumerate(indices) if ix is not None]
         adjacent = indexed[-1] - indexed[0] + 1 == len(indexed)

@@ -3,9 +3,12 @@
 class Tensor:
     def masked_fill(self, mask, value):
         if mask.dtype is not bool:
-            raise RuntimeError(f"masked_fill only supports boolean masks, but got dtype {mask.dtype.name}")
-        if not isinstance(value, Tensor):
+            raise RuntimeError(
+                f"masked_fill only supports boolean masks, but got dtype {mask.dtype.name}"
+            )
+        if isinstance(value, Tensor):
+            value = value.to(self.dtype)
+        else:
+            _check_number(value, self.dtype)
             value = tensor(value, dtype=self.dtype, device=self._storage.device)
-        elif value.dtype is not self.dtype:
-            value = tensor(value.tolist(), dtype=self.dtype, device=self._storage.device)
         return where(mask, value, self)

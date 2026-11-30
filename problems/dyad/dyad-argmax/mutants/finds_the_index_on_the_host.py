@@ -1,8 +1,5 @@
 # BUG: the index along dim is found on the host: the elements come back with tolist() and a Python loop scans them, so the device is asked for every element and no kernel does the work.
 # ruff: noqa: F821
-import math
-
-
 def _arg_reduce(op, t, dim, keepdim):
     if dim is None:
         if t.numel() == 0:

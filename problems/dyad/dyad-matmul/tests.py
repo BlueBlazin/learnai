@@ -15,10 +15,6 @@ The kernel `matmul` is also called directly with `View` records over buffers of 
 python device, and the whole destination buffer is compared with `torch.bmm` on the same
 records.
 
-Left out, because the library does not follow PyTorch there yet (reported for a code
-fix): `x.matmul(v)` and `dd.matmul(x, v)` with a `v` that is not a tensor, where PyTorch
-raises TypeError. `x @ v` is tested.
-
 Which case is written for which mutant:
     kernel_reads_a_row_major, kernel_writes_dst_row_major   worked_example, kernel
     kernel_batch_is_contiguous                              kernel, batches
@@ -26,6 +22,7 @@ Which case is written for which mutant:
     batch_axes_not_broadcast                                batches
     vector_result_keeps_its_axis, squeezes_every_one        vectors
     inner_sizes_not_checked, promotes_dtypes, accepts_bool  errors
+    operator_raises_for_other_types, operands_not_checked   errors
     result_is_a_view                                        worked_example, batches
     copies_operands, one_kernel_call_per_batch              kernel_calls
 """
@@ -58,12 +55,17 @@ BATCH = (
 )
 DTYPE = (
     "matmul does not promote: both operands have one dtype, which is the dtype of the "
-    "result; two dtypes raise RuntimeError, and so do bool operands"
+    "result; two dtypes raise RuntimeError, and so do bool operands (PyTorch's "
+    "NotImplementedError with a message is a RuntimeError)"
 )
 ERRORS = (
     "matmul raises RuntimeError for a 0-d operand, for inner sizes that differ (m of the "
-    "left, m of the right), and for batch shapes that do not broadcast; `x @ v` with a v "
-    "that is not a tensor raises TypeError"
+    "left, m of the right), and for batch shapes that do not broadcast"
+)
+TENSORS = (
+    "dd.matmul and x.matmul raise TypeError for an operand that is not a tensor; "
+    "x.__matmul__(v) returns NotImplemented for such a v, so that Python can try "
+    "v.__rmatmul__ and raises TypeError itself when there is none"
 )
 WRAP = "an int64 sum that int64 cannot hold wraps around, as in PyTorch: the kernel stores _wrap_int64 of it"
 FRESH = (
@@ -347,8 +349,32 @@ def errors(ctx):
     # `@` with something that is not a tensor: Python raises TypeError when __matmul__ returns NotImplemented.
     a = make(dd, rng, (2, 3))
     for other, shown in [([1.0, 2.0, 3.0], "[1.0, 2.0, 3.0]"), (2, "2"), (2.5, "2.5"), (None, "None")]:
-        dc.check_raises(lambda: a[0] @ other, lambda: a[1] @ other, f"a @ {shown} with a = {text(a[1])}", ERRORS)  # noqa: B023
-        dc.check_raises(lambda: other @ a[0], lambda: other @ a[1], f"{shown} @ a with a = {text(a[1])}", ERRORS)  # noqa: B023
+        dc.check_raises(lambda: a[0] @ other, lambda: a[1] @ other, f"a @ {shown} with a = {text(a[1])}", TENSORS)  # noqa: B023
+        dc.check_raises(lambda: other @ a[0], lambda: other @ a[1], f"{shown} @ a with a = {text(a[1])}", TENSORS)  # noqa: B023
+        dc.check_raises(lambda: a[0].matmul(other), lambda: a[1].matmul(other), f"a.matmul({shown}) with a = {text(a[1])}", TENSORS)  # noqa: B023
+        dc.check_raises(lambda: dd.matmul(a[0], other), lambda: torch.matmul(a[1], other), f"dd.matmul(a, {shown}) with a = {text(a[1])}", TENSORS)  # noqa: B023
+        dc.check_raises(lambda: dd.matmul(other, a[0]), lambda: torch.matmul(other, a[1]), f"dd.matmul({shown}, a) with a = {text(a[1])}", TENSORS)  # noqa: B023
+        try:
+            declined = a[0].__matmul__(other)
+        except NotImplementedError:
+            raise
+        except Exception as error:  # noqa: BLE001
+            check.that(False, f"a.__matmul__({shown}): expected NotImplemented, got {type(error).__name__}: {error}; {TENSORS}")
+        check.that(declined is NotImplemented, f"a.__matmul__({shown}): expected NotImplemented, got a result; {TENSORS}")
+
+    class Right:
+        """An operand of another library: it answers `tensor @ Right()` itself."""
+
+        def __rmatmul__(self, left):
+            return "asked"
+
+    try:
+        answer = a[0] @ Right()
+    except NotImplementedError:
+        raise
+    except Exception as error:  # noqa: BLE001
+        check.that(False, f"a @ r, where r defines __rmatmul__: expected r to be asked, got {type(error).__name__}: {error}; {TENSORS}")
+    check.that(answer == "asked", f"a @ r, where r defines __rmatmul__: expected the answer of r.__rmatmul__(a); {TENSORS}")
 
 
 @case("operands with an axis of size 0", public=True)

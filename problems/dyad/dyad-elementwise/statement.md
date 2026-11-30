@@ -60,8 +60,8 @@ Both return a new contiguous tensor that owns a storage of exactly its elements,
 - An operand of any other type: return `NotImplemented`. Python then tries the other operand and raises `TypeError`.
 - `op` in `_COMPARISONS`, and `op` in `_LOGICAL`: one line each, `raise NotImplementedError`. The next lesson, Comparisons and Logical Operators, replaces these two lines.
 - `"div"` with a result type that is not floating point computes in float32.
-- `"sub"` with a bool operand (`_is_bool`) raises `RuntimeError`.
-- `"pow"` raises `RuntimeError` when the result type is bool and the exponent is a tensor.
+- `"sub"` with a bool operand (`_is_bool`) raises `NotImplementedError` with a message.
+- `"pow"` raises `NotImplementedError` with a message when the result type is bool and the exponent is a tensor.
 - `"add"` with the result type bool runs the kernel operation `"logical_or"`. A bool cell holds 0 or 1, and `1 + 1` would store 2.
 
 Shapes that do not broadcast raise `RuntimeError`, and so do tensors on two devices.
@@ -78,12 +78,12 @@ class Tensor:
     def exp(self): ...                 # "exp", floating
 ```
 
-`__pow__` raises `RuntimeError` for a negative Python `int` exponent when `self` is not floating point. `__neg__` raises `RuntimeError` for a bool tensor.
+`__pow__` raises `RuntimeError` for a negative Python `int` exponent when `self` is not floating point. `__neg__` raises `NotImplementedError` with a message for a bool tensor.
 
 ### Differences from PyTorch
 
 - PyTorch's result keeps the axis order of a permuted operand in its strides. `dyad` lays every new tensor out in row-major order.
-- For bools PyTorch raises `NotImplementedError`, a subclass of `RuntimeError`. In this course that exception marks a stub.
+- None for bools: PyTorch raises `NotImplementedError` with a message too. The tests accept any `RuntimeError`, which it is. With no message it is a stub to the judge.
 
 ## Example
 

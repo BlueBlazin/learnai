@@ -5,8 +5,7 @@ class Tensor:
         if dim is None:
             chosen = range(self.ndim)
         else:
-            dims = dim if isinstance(dim, (tuple, list)) else (dim,)
-            chosen = [_normalize_dim(d, self.ndim) for d in dims]
+            chosen = [_normalize_dim(d, self.ndim) for d in _unpack((dim,))]
             if len(set(chosen)) != len(chosen):
                 raise RuntimeError("dim appears multiple times in the list of dims")
         if dim is None:

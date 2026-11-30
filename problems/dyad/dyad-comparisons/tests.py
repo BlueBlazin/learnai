@@ -1,23 +1,22 @@
 """Tests for dyad-comparisons, a lesson of the chain `dyad` (the computing group).
 
-Comparisons, the logical operations, and `&`, `|`, `^`, `~` on bool tensors are run on
-the same operands in dyad and in PyTorch and compared on shape, dtype, and values. Every
-result is bool, so every comparison is exact. A result must own a contiguous storage of
-exactly its elements on the device of the operands.
-
-Where dyad differs from PyTorch the expected outcome is written here and not taken from
-PyTorch: `&`, `|`, `^`, and `~` with an operand that is not a bool tensor or a Python
-bool raise RuntimeError in dyad (PyTorch computes bitwise results for integers). A
-Python bool beside a bool tensor is compared with PyTorch, and so is the TypeError of
-`logical_and`, `logical_or`, and `logical_xor` for an argument that is not a tensor.
+Comparisons, the logical operations, and `&`, `|`, `^`, `~` are run on the same operands
+in dyad and in PyTorch and compared on shape, dtype, and values. Every result is bool or
+int64, so every comparison is exact. A result must own a contiguous storage of exactly
+its elements on the device of the operands. Errors are compared with PyTorch's too: the
+RuntimeError of `&`, `|`, `^` with a float operand (PyTorch's is a NotImplementedError,
+which is one), the TypeError of `~` on floats, and the TypeError of `logical_and`,
+`logical_or`, and `logical_xor` for an argument that is not a tensor.
 
 Which case is written for which mutant:
     comparison_casts_to_bool, logical_is_bitwise           worked_example
     comparison_returns_numbers                             worked_example, comparisons
     lt_is_le                                               worked_example, comparisons
     logical_not_keeps_dtype                                logical
-    and_accepts_any_dtype, mask_checks_left_only           mask_operators
-    mask_refuses_python_bool                               worked_example, mask_operators
+    and_is_logical_on_integers, mask_dtype_from_left_only  worked_example, mask_operators
+    mask_refuses_python_numbers                            worked_example, mask_operators
+    mask_bitwise_on_bools                                  worked_example, mask_operators
+    mask_takes_floats                                      worked_example, mask_operators
     logical_and_takes_numbers                              worked_example, logical
     eq_raises_on_other_types                               other_types
     logical_not_by_comparison                              kernel_calls
@@ -43,8 +42,8 @@ LOGICAL = (
 )
 NOT = "logical_not() casts the tensor to bool and runs the unary kernel operation logical_not"
 MASK = (
-    "&, |, ^, and ~ are the logical operations for bool tensors and Python bools; any "
-    "other operand raises RuntimeError in dyad"
+    "&, |, ^, and ~ follow result_type of their operands: bool runs the logical operation, "
+    "int64 runs the bitwise kernel operation that _BITWISE names, and a float raises"
 )
 TENSOR_ONLY = (
     "logical_and, logical_or, and logical_xor take a tensor: a Python number or any other "
@@ -59,8 +58,8 @@ FRESH = (
     "elements, on the device of its operands"
 )
 COST = (
-    "a comparison is one binary kernel call plus one copy for each tensor that is cast; a "
-    "logical operation casts every operand that is not bool, and logical_not is one unary call"
+    "an operation is one binary or unary kernel call plus one copy for each tensor that is "
+    "cast: to result_type for a comparison and for &, |, ^, to bool for a logical operation"
 )
 
 # name -> (how a learner writes it, the operation)
@@ -192,7 +191,10 @@ def worked_example(ctx):
     run(dd, COMPARISONS["ge"], x, (1.5, 1.5), COMPARE, "x >= 1.5 with x = dd.tensor([2, 0, 1])")
     between = (lambda a: (a > 0) & (a < 2))
     run_one(dd, "(x > 0) & (x < 2)", between, x, MASK, "(x > 0) & (x < 2) with x = dd.tensor([2, 0, 1])")
-    expect(RuntimeError, lambda: x[0] & x[0], "x & x with x = dd.tensor([2, 0, 1])", MASK)
+    run(dd, MASKS["and"], x, (1, 1), MASK, "x & 1 with x = dd.tensor([2, 0, 1])")
+    run_one(dd, "~x", lambda a: ~a, x, MASK, "~x with x = dd.tensor([2, 0, 1])")
+    run_one(dd, "(x > 0) ^ 2", lambda a: (a > 0) ^ 2, x, MASK, "(x > 0) ^ 2 with x = dd.tensor([2, 0, 1])")
+    dc.check_raises(lambda: f[0] & g[0], lambda: f[1] & g[1], f"f & g {shown}", MASK)
     run_one(dd, "True ^ (x > 0)", lambda a: True ^ (a > 0), x, MASK, "True ^ (x > 0) with x = dd.tensor([2, 0, 1])")
     dc.check_raises(lambda: x[0].logical_and(1), lambda: x[1].logical_and(1), "x.logical_and(1) with x = dd.tensor([2, 0, 1])", TENSOR_ONLY)
     b = dc.pair(dd, [True, True, False], "bool")
@@ -274,40 +276,60 @@ def logical(ctx):
         run_one(dd, "x.logical_not()", lambda a: a.logical_not(), dc.pair(dd, EDGES, dtype), NOT)
 
 
-@case("& | ^ ~ on bool tensors, and RuntimeError for any other operand", public=True)
+@case("& | ^ ~: logical on bools, bitwise on int64, an error for floats", public=True)
 def mask_operators(ctx):
     dd = ctx.solution
     rng = random.Random(ctx.seed)
     for left, right in BROADCASTS:
-        x = dc.strided_pair(dd, rng, left, "bool")
-        y = dc.strided_pair(dd, rng, right, "bool")
-        for entry in MASKS.values():
-            run(dd, entry, x, y, MASK)
+        for ldtype, rdtype in itertools.product(("bool", "int64"), repeat=2):
+            x = dc.strided_pair(dd, rng, left, ldtype)
+            y = dc.strided_pair(dd, rng, right, rdtype)
+            for entry in MASKS.values():
+                run(dd, entry, x, y, MASK)
         run_one(dd, "~x", lambda a: ~a, x, MASK)
-    # A Python bool on either side of a bool tensor, as in PyTorch.
-    for shape in [(3, 5), (1, 4), ()]:
-        x = dc.strided_pair(dd, rng, shape, "bool")
-        for flag in (True, False):
-            for expr, op in MASKS.values():
-                run(dd, (expr, op), x, (flag, flag), MASK)
-                run(dd, (expr, op), (flag, flag), x, MASK, f"{expr.replace('x', repr(flag)).replace('y', 'x')} with x = {text(x[1])}")
-    b = dd.tensor([True, False, True])
-    others = [
-        (dd.tensor([1, 0, 1]), "an int64 tensor"),
-        (dd.tensor([1.0, 0.0, 1.0]), "a float32 tensor"),
-        (1, "the Python int 1"),
-        (1.0, "the Python float 1.0"),
-    ]
-    for expr, op in MASKS.values():
-        for other, shown in others:
-            expect(RuntimeError, lambda: op(b, other), f"{expr} with a bool tensor x and y = {shown}", MASK)  # noqa: B023
-            expect(RuntimeError, lambda: op(other, b), f"{expr} with x = {shown} and a bool tensor y", MASK)  # noqa: B023
-    for other, shown in others[:2]:
-        expect(RuntimeError, lambda: ~other, f"~x with x = {shown}", MASK)  # noqa: B023
-    # The logical methods take what the operators refuse.
+        run_one(dd, "~x", lambda a: ~a, y, MASK)
+    # Bits, not truth values: 6 & 3 is 2, 6 | 3 is 7, 6 ^ 3 is 5, and ~6 is -7.
+    six = dc.pair(dd, [6, 0, -3, 2**63 - 1, -(2**63)], "int64")
+    three = dc.pair(dd, [3, 5, -1, -(2**63), -1], "int64")
+    flags = dc.pair(dd, [True, False, True, True, False], "bool")
+    for entry in MASKS.values():
+        run(dd, entry, six, three, MASK)
+        run(dd, entry, six, flags, MASK)
+        run(dd, entry, flags, six, MASK)
+    run_one(dd, "~x", lambda a: ~a, six, MASK)
+    run_one(dd, "~x", lambda a: ~a, flags, MASK)
+    # A Python bool or int on either side: result_type decides, so `mask & 1` is int64.
+    for dtype in ("bool", "int64"):
+        for shape in [(3, 5), (1, 4), ()]:
+            x = dc.strided_pair(dd, rng, shape, dtype)
+            for value in (True, False, 3, -2, 0):
+                for expr, op in MASKS.values():
+                    run(dd, (expr, op), x, (value, value), MASK)
+                    run(dd, (expr, op), (value, value), x, MASK, f"{expr.replace('x', repr(value)).replace('y', 'x')} with x = {text(x[1])}")
+    # A float on either side: PyTorch has no bitwise kernel for floats and raises.
+    b = dc.pair(dd, [True, False, True], "bool")
     i = dc.pair(dd, [1, 0, 2], "int64")
+    floats = [dc.pair(dd, [1.0, 0.0, 1.0], "float32"), dc.pair(dd, [1.0, 0.0, 1.0], "float64"), (1.0, 1.0)]
+    refuses = "&, |, and ^ raise for a float operand (PyTorch's NotImplementedError, a kind of RuntimeError), and ~ raises TypeError"
+    for expr, op in MASKS.values():
+        for other in floats:
+            for x in (b, i, floats[0]):
+                what = f"{expr} with x = {text(x[1])} and y = {text(other[1])}"
+                dc.check_raises(lambda: op(x[0], other[0]), lambda: op(x[1], other[1]), what, refuses)  # noqa: B023
+                what = f"{expr} with x = {text(other[1])} and y = {text(x[1])}"
+                dc.check_raises(lambda: op(other[0], x[0]), lambda: op(other[1], x[1]), what, refuses)  # noqa: B023
+    for x in floats[:2]:
+        dc.check_raises(lambda: ~x[0], lambda: ~x[1], f"~x with x = {text(x[1])}", refuses)  # noqa: B023
+    # An operand that is not a tensor or a number: NotImplemented, so Python raises TypeError.
+    declines = "_mask_op returns NotImplemented for an operand that is not a tensor or a number, and Python raises TypeError"
+    for expr, op in MASKS.values():
+        for x in (b, i):
+            dc.check_raises(lambda: op(x[0], None), lambda: op(x[1], None), f"{expr} with x = {text(x[1])} and y = None", declines)  # noqa: B023
+            dc.check_raises(lambda: op("a", x[0]), lambda: op("a", x[1]), f"{expr} with x = 'a' and y = {text(x[1])}", declines)  # noqa: B023
+    # The logical methods read integers as truth values, where the operators read bits.
     c = dc.pair(dd, [True, False, False], "bool")
     run(dd, LOGICALS["logical_and"], i, c, LOGICAL)
+    run(dd, LOGICALS["logical_and"], six, three, LOGICAL)
 
 
 @case("x == None is False, x != None is True, x < None raises TypeError, and a tensor is hashable", public=True)
@@ -379,6 +401,10 @@ def kernel_calls(ctx):
         ("b & c", lambda x, y: x & y, (b, c), {"binary": 1}),
         ("b ^ c", lambda x, y: x ^ y, (b, c), {"binary": 1}),
         ("~b", lambda x: ~x, (b,), {"unary": 1}),
+        ("q & q (both int64)", lambda x: x & x, (q,), {"binary": 1}),
+        ("q ^ 3 (int64 with a Python int)", lambda x: x ^ 3, (q,), {"binary": 1}),
+        ("b | q (bool with int64)", lambda x, y: x | y, (b, q), {"copy": 1, "binary": 1}),
+        ("~q (int64)", lambda x: ~x, (q,), {"unary": 1}),
     ]:
         device.reset()
         got = op(*[pair[0] for pair in operands])
@@ -387,7 +413,7 @@ def kernel_calls(ctx):
             isinstance(got, dd.Tensor) and got._storage.device is device,
             f"device after {what}: expected the device of the operands (counting); {FRESH}",
         )
-        dc.check(got, op(*[pair[1] for pair in operands]), f"{what} on the counting device", exact=True, rule=COMPARE)
+        dc.check(got, op(*[pair[1] for pair in operands]), f"{what} on the counting device", exact=True)
 
 
 @case("comparisons and logical operations on a device with opaque buffers")
@@ -404,7 +430,7 @@ def devices(ctx):
         for entry in LOGICALS.values():
             run(dd, entry, x, y, LOGICAL)
         run_one(dd, "x.logical_not()", lambda a: a.logical_not(), x, NOT)
-        if left == right == "bool":
+        if "float" not in left + right:
             for entry in MASKS.values():
                 run(dd, entry, x, y, MASK)
             run_one(dd, "~x", lambda a: ~a, x, MASK)
@@ -429,6 +455,7 @@ def random_cases(ctx):
         shape = rng.choice([(4,), (1,), (3, 5), (1, 5), (3, 1), (2, 3, 4), (2, 1, 4)])
         x = dc.strided_pair(dd, rng, shape, rng.choice(NAMES))
         run_one(dd, "x.logical_not()", lambda a: a.logical_not(), x, NOT)
-        b = dc.strided_pair(dd, rng, shape, "bool")
-        c = dc.strided_pair(dd, rng, shape, "bool")
+        b = dc.strided_pair(dd, rng, shape, rng.choice(["bool", "int64"]))
+        c = dc.strided_pair(dd, rng, shape, rng.choice(["bool", "int64"]))
         run(dd, MASKS[rng.choice(list(MASKS))], b, c, MASK)
+        run_one(dd, "~x", lambda a: ~a, b, MASK)

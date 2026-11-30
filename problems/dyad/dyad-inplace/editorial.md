@@ -46,8 +46,10 @@ def fill_(self, value):
             raise RuntimeError(...)
         _check_no_internal_overlap(self)
         value = value.item()
-    if self.dtype is int64 and isinstance(value, float) and not -(2.0**63) <= value < 2.0**63:
-        raise RuntimeError(...)
+        if self.dtype is int64:
+            _check_number(value, int64)
+    else:
+        _check_number(value, self.dtype)
     self._storage.device.fill(self._operand(), value)
     self._storage._version += 1
     return self
@@ -63,7 +65,7 @@ def copy_(self, src):
     return self
 ```
 
-`copy_` needs no shape test of its own: `expand` raises for a `src` that does not fit. Two lines of each function go beyond what the tests ask, to follow PyTorch: `fill_` refuses a float that int64 cannot hold (a nan, an infinity), and `copy_` takes a Python number as the 0-d tensor it would make.
+`copy_` needs no shape test of its own: `expand` raises for a `src` that does not fit. `fill_` hands a number to the given `_check_number`, which refuses what PyTorch refuses: a nan or an infinity into int64, and a finite float beyond float32. One line of `copy_` goes beyond what the tests ask, to follow PyTorch: it takes a Python number as the 0-d tensor it would make.
 
 ```python
 def _copy_to(dst, src):

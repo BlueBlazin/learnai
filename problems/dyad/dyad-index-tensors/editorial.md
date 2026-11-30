@@ -35,48 +35,37 @@ The bounds check costs two reductions and two reads, whatever the size of the in
 
 ```python
 def _split_index(t, index):
-    device = t._storage.device
-    basic, pending = [], []
+    if any(_is_mask_or_list(item) for item in index):
+        raise NotImplementedError  # the next lesson replaces this line
+    basic, tensors = [], []
     for item in index:
-        if isinstance(item, (list, tuple)):
-            item = tensor(item, dtype=None if item else int64, device=device)
-        elif isinstance(item, Tensor) and item.ndim == 0 and item.dtype is int64:
+        if isinstance(item, Tensor) and item.ndim == 0 and item.dtype is int64:
             item = item.item()
-        if not isinstance(item, Tensor):
-            basic.append(item)
-            pending.append(None)
-        elif item.dtype is bool:
-            found = item.nonzero()
-            for k in range(item.ndim):
-                basic.append(slice(None))
-                pending.append((found[:, k], item.shape[k]))
-        elif item.dtype is int64:
+        if isinstance(item, Tensor):
+            if item.dtype is not int64:
+                raise IndexError(...)
+            _common_device(t, item)
             basic.append(slice(None))
-            pending.append((item, None))
+            tensors.append(item)
         else:
-            raise IndexError(...)
+            basic.append(item)
+            tensors.append(None)
     source = t[tuple(basic)]
     specified = sum(1 for item in basic if item is not None and item is not Ellipsis)
     indices = [None] * source.ndim
     axis, expanded = 0, False
-    for item, entry in zip(basic, pending):
+    for item, ix in zip(basic, tensors):
         if item is Ellipsis:
             axis += 0 if expanded else t.ndim - specified
             expanded = True
         elif item is None or isinstance(item, slice):
-            if entry is not None:
-                ix, mask_size = entry
-                size = source.shape[axis]
-                if mask_size is None:
-                    ix = _checked_index(ix, size, axis, IndexError, wrap=True)
-                elif mask_size != size:
-                    raise IndexError(...)
-                indices[axis] = ix
+            if ix is not None:
+                indices[axis] = _checked_index(ix, source.shape[axis], axis, IndexError, wrap=True)
             axis += 1
     return source, indices
 ```
 
-The first loop builds a basic index with a `:` for each index tensor and keeps the tensors beside it. `t[tuple(basic)]` is then the basic indexing of the earlier lessons, with all its errors. The second loop walks the same items and counts axes of the view, so that each tensor is filed under the axis its `:` became. An integer is skipped there, because it left no axis. (The reference also refuses a 0-d mask and an index tensor on another device.)
+The first loop builds a basic index with a `:` for each index tensor and keeps the tensors beside it. `t[tuple(basic)]` is then the basic indexing of the earlier lessons, with all its errors. The second loop walks the same items and counts axes of the view, so that each tensor is filed under the axis its `:` became. An integer is skipped there, because it left no axis. A `...` advances the count by the axes it covers, which may be none.
 
 ```python
 def _index_positions(source, indices):
@@ -86,8 +75,8 @@ def _index_positions(source, indices):
         index_shape = broadcast_shapes(*[indices[d].shape for d in indexed])
     except RuntimeError:
         raise IndexError(...) from None
-    adjacent = indexed[-1] - indexed[0] + 1 == len(indexed)
-    lead = indexed[0] if adjacent else 0
+    adjacent = not indexed or indexed[-1] - indexed[0] + 1 == len(indexed)
+    lead = indexed[0] if indexed and adjacent else 0
     whole = [d for d in range(source.ndim) if indices[d] is None]
     before, after = whole[:lead], whole[lead:]
     ndim = len(whole) + len(index_shape)
@@ -121,22 +110,23 @@ def _getitem_tensors(self, index):
 - **No bounds check** (`out_of_range_not_refused`). An index one past the end of a row is the first cell of the next row.
 - **An axis term on the wrong axis** (`axis_positions_on_axis_zero`).
 - **The block always in place** (`separated_axes_stay_in_place`), or **always first** (`adjacent_axes_go_first`).
-- **Adjacency read off the written index** (`an_integer_separates`, `none_does_not_separate`). `y[:, i, 0, k]` has an item between `i` and `k`, and they are adjacent. `y[:, i, None, k]` has one too, and they are not. Only the axes of the source decide.
+- **Adjacency read off the written index** (`an_integer_separates`, `none_does_not_separate`, `ellipsis_always_separates`). `y[:, i, 0, k]` has an item between `i` and `k`, and they are adjacent. `y[:, i, None, k]` has one too, and they are not. `y[:, i, ..., j, k]` on four axes has a `...` that covers nothing, and the three are adjacent. Only the axes of the source decide.
 - **Positions of a contiguous tensor** (`positions_ignore_the_view`). Right until the source is a row, a transpose, or a stepped slice.
 - **Index tensors of one shape only** (`index_tensors_must_have_one_shape`). A column and a row select a grid.
-- **A mask read as integers** (`mask_read_as_integers`). `x[mask]` then returns elements 0 and 1, repeated.
-- **A mask of the wrong size accepted** (`mask_shape_not_checked`), and **a float index accepted** (`float_index_accepted`).
+- **A float index accepted** (`float_index_accepted`).
+- **An index tensor fetched from another device** (`index_moved_between_devices`). It is what PyTorch does for an index on the CPU. `dyad` raises until the lesson Devices gives it a way to move a tensor.
+- **A hand-off line with a message** (`handoff_raises_with_a_message`). The judge takes a `NotImplementedError` that says something as the library's answer.
 - **A view for one index** (`one_index_returns_a_view`). `x[dd.tensor([1])]` and `x[1:2]` have the same elements. The first owns its storage.
 - **Gathering on the host** (`gathers_on_the_host`). One device read per element.
 
 ## Complexity
 
-One `take` call over the result's elements, and a positions tensor of that size. Building it costs one `binary` kernel call or two per axis of the source. Each int64 index tensor costs two reductions and two reads, and each mask one `nonzero`, which is a download of the mask.
+One `take` call over the result's elements, and a positions tensor of that size. Building it costs one `binary` kernel call or two per axis of the source. Each index tensor costs two reductions and two reads.
 
 ## In the wild
 
 Put `_split_index` and `_index_positions` beside three places in PyTorch.
 
 - **The basic part first.** `handleDimInMultiDimIndexing` in `aten/src/ATen/TensorIndexing.h` walks the items once. An integer is applied on the spot with `applySelect`, a slice with `applySlice`, and `None` with `unsqueeze`. A tensor is only recorded, by `recordTensorIndex`, at the axis it belongs to. A 0-d integer tensor goes to `applySelect` like an integer. That is why an integer does not separate two index tensors.
-- **Adjacent or not.** `hasContiguousSubspace` in `aten/src/ATen/native/IndexingUtils.h` looks for an undefined entry between the first and the last index tensor. When there is one, `transposeToFront` permutes the indexed axes to the front. `expandTensors`, in the same file, replaces a mask by the columns of its `nonzero`.
+- **Adjacent or not.** `hasContiguousSubspace` in `aten/src/ATen/native/IndexingUtils.h` looks for an undefined entry between the first and the last index tensor. When there is one, `transposeToFront` permutes the indexed axes to the front.
 - **Positions, computed in the kernel.** The comment at the top of `aten/src/ATen/native/TensorAdvancedIndexing.cpp` describes the plan: broadcast the index tensors, record the stride of each indexed axis, and give the indexed axes of the source a stride of 0 (`restride_src`). PyTorch never stores a positions tensor. `Indexer::get` in `aten/src/ATen/native/cpu/IndexKernelUtils.h` reads one value from each index tensor per element and adds `value * original_strides[j]` to an offset. The bounds check and the wrap of a negative index are in that loop too, where yours are two reductions before it.

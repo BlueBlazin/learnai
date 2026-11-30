@@ -19,7 +19,7 @@ def _arg_reduce(op, t, dim, keepdim):
     best = t.amax(dim, True) if op == "maximum" else t.amin(dim, True)
     hits = t == best
     if t.dtype.is_floating_point:
-        hits = hits.logical_or(t != t)  # noqa: PLR0124
+        hits = hits.logical_or(t.isnan())
     along = [1] * t.ndim
     along[dim] = length
     steps = arange(length, device=t._storage.device).view(along)

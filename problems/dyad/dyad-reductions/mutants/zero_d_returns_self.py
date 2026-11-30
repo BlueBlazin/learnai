@@ -1,14 +1,21 @@
 # BUG: for a 0-d tensor with a start value and nothing to cast, _reduce returns the tensor itself: the values are right, but the result shares its cell with the input, and a later in-place write to one changes the other.
 # ruff: noqa: F821
 def _reduce(op, t, dim, keepdim, initial=None):
+    if keepdim is _NO_DIM:
+        keepdim = False
+    elif dim is _NO_DIM:
+        raise TypeError("keepdim needs dim: pass dim=None to reduce every axis")
     dims = _reduction_dims(dim, t.ndim)
-    device = t._storage.device
     if t.ndim == 0:
         return t
+    device = t._storage.device
     if initial is None:
         if any(t.shape[d] == 0 for d in dims):
-            if dim is None or dim == ():
-                raise RuntimeError("Expected reduction dim to be specified for input.numel() == 0.")
+            if dim is None or (isinstance(dim, (tuple, list)) and not dim):
+                raise RuntimeError(
+                    "Expected reduction dim to be specified for input.numel() == 0. "
+                    "Specify the reduction dim with the 'dim' argument."
+                )
             raise IndexError("Expected reduction dim to have non-zero size.")
         first = slice(0, 1) if keepdim else 0
         out = t[tuple(first if d in dims else slice(None) for d in range(t.ndim))].clone()

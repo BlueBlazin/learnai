@@ -4,6 +4,9 @@ def where(condition, input, other):
     if condition.dtype is not bool:
         raise RuntimeError("where expected condition to be a boolean tensor")
     dtype = result_type(input, other)
+    for x in (input, other):
+        if not isinstance(x, Tensor):
+            _check_number(x, dtype)
     device = _common_device(condition, *[x for x in (input, other) if isinstance(x, Tensor)])
     input, other = (
         x.to(dtype) if isinstance(x, Tensor) else tensor(x, dtype=dtype, device=device)

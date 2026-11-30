@@ -3,7 +3,14 @@
 class Tensor:
     def masked_fill(self, mask, value):
         if mask.dtype is not bool:
-            raise RuntimeError(f"masked_fill only supports boolean masks, but got dtype {mask.dtype.name}")
+            raise RuntimeError(
+                f"masked_fill only supports boolean masks, but got dtype {mask.dtype.name}"
+            )
         if isinstance(value, Tensor):
+            if value.ndim != 0:
+                raise RuntimeError(
+                    "masked_fill only supports a 0-dimensional value tensor, but got tensor "
+                    f"with {value.ndim} dimension(s)."
+                )
             value = value.item()
         return where(mask, value, self)

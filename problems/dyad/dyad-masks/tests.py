@@ -457,3 +457,40 @@ def random_cases(ctx):
             x = (x[0].expand(2, *shape), x[1].expand(2, *shape))
         fill(dd, x, mask, (rng.choice([-1.0, 2.7, 3, True, 0]),) * 2)
         nonzero(dd, x)
+
+
+REFUSED = (
+    "masked_fill calls the given _check_number(value, self.dtype), and where calls it for a "
+    "Python number with the result type: a nan, an infinity, or a float out of range into "
+    "int64 and a finite float beyond float32 into float32 raise RuntimeError"
+)
+
+
+@case("masked_fill and where with a number that PyTorch refuses to store")
+def refused_numbers(ctx):
+    dd = ctx.solution
+    nan, inf = float("nan"), float("inf")
+    for dtype, values in [("int64", [nan, inf, -inf, 1e30]), ("float32", [1e40, -1e39]), ("bool", ["a"])]:
+        x = dc.pair(dd, [[1, 0, 1], [0, 1, 1]], dtype)
+        mask = dc.pair(dd, [True, False, True], "bool")
+        for value in values:
+            what = f"x.masked_fill(mask, {value!r}) with x of dtype {dtype}"
+            dc.check_raises(lambda: x[0].masked_fill(mask[0], value), lambda: x[1].masked_fill(mask[1], value), what, REFUSED)  # noqa: B023
+    for dtype, values in [("int64", [2.7, True]), ("float32", [nan, inf, 3.0e38]), ("bool", [nan, 0.0])]:
+        x = dc.pair(dd, [[1, 0, 1], [0, 1, 1]], dtype)
+        mask = dc.pair(dd, [True, False, True], "bool")
+        for value in values:
+            what = f"x.masked_fill(mask, {value!r}) with x of dtype {dtype}"
+            dc.check(x[0].masked_fill(mask[0], value), x[1].masked_fill(mask[1], value), what, dd=dd, exact=True, rule=REFUSED)
+    c = dc.pair(dd, [True, False, True], "bool")
+    single = dc.pair(dd, [1.0, 2.0, 3.0], "float32")
+    whole = dc.pair(dd, [1, 2, 3], "int64")
+    for label, d_call, t_call in [
+        ("dd.where(c, x, 1e40) with a float32 x", lambda: dd.where(c[0], single[0], 1e40), lambda: torch.where(c[1], single[1], 1e40)),
+        ("dd.where(c, -1e39, x) with a float32 x", lambda: dd.where(c[0], -1e39, single[0]), lambda: torch.where(c[1], -1e39, single[1])),
+        ("dd.where(c, 1e40, 2.0)", lambda: dd.where(c[0], 1e40, 2.0), lambda: torch.where(c[1], 1e40, 2.0)),
+    ]:
+        dc.check_raises(d_call, t_call, label, REFUSED)
+    # The result type decides: an int64 tensor beside a nan computes in float32, which holds it.
+    got, want = dd.where(c[0], whole[0], nan), torch.where(c[1], whole[1], nan)
+    dc.check(got, want, "dd.where(c, x, nan) with an int64 x", dd=dd, exact=True, rule=REFUSED)

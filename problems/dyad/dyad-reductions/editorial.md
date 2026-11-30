@@ -37,7 +37,9 @@ def _reduction_dims(dim, ndim):
     return tuple(sorted(dims)) if ndim else ()
 
 def _reduce(op, t, dim, keepdim, initial=None):
-    if dim is _NO_DIM and keepdim:
+    if keepdim is _NO_DIM:
+        keepdim = False
+    elif dim is _NO_DIM:
         raise TypeError(...)
     dims = _reduction_dims(dim, t.ndim)
     device = t._storage.device
@@ -62,13 +64,13 @@ def _reduce(op, t, dim, keepdim, initial=None):
 `_unpack`, the given helper behind `permute(1, 0)` and `permute((1, 0))`, turns an int and a tuple of ints into one tuple, and refuses an entry that is not an integer. `out` is created with the shape it is returned with. `dst` is a view of it and is thrown away. Because `dims` is sorted, each `unsqueeze(d)` puts an axis back where the source has it. For max and min, indexing with `0` or `0:1` on the reduced axes selects the first element of every fold, already in the result's shape, and `clone` gives it cells of its own. The kernel then folds those elements in once more, which a maximum does not notice.
 
 ```python
-def sum(self, dim=_NO_DIM, keepdim=False):
+def sum(self, dim=_NO_DIM, keepdim=_NO_DIM):
     source = self if self.dtype.is_floating_point else self.to(int64)
     return _reduce("add", source, dim, keepdim, initial=0)
 
-def mean(self, dim=_NO_DIM, keepdim=False):
+def mean(self, dim=_NO_DIM, keepdim=_NO_DIM):
     if not self.dtype.is_floating_point:
-        raise RuntimeError(...)
+        raise NotImplementedError("mean(): could not infer output dtype. ...")
     count = math.prod(self.shape[d] for d in _reduction_dims(dim, self.ndim))
     return self.sum(dim, keepdim) / count
 
@@ -80,7 +82,7 @@ def all(self, dim=None, keepdim=False):
 
 `prod` is `sum` with `mul` and 1. `amax` is `_reduce("maximum", self, dim, keepdim)`. `any` is `all` with `logical_or` and `False`. A mean over no elements divides 0.0 by 0 in the `div` kernel, which gives nan.
 
-Some lines of the reference are there only to follow PyTorch on inputs the tests leave out, where its reductions do not agree with each other. `sum`, `prod`, and `mean` take `keepdim` only together with a `dim`, which is what `_NO_DIM` is for: `x.sum(keepdim=True)` raises `TypeError` and `x.sum(None, True)` does not. `prod` raises `TypeError` for `None`, a tuple, or a list. `all` and `any` with an empty tuple reduce nothing and return `self != 0`. `amax` of a tensor with no elements raises `RuntimeError` without a `dim` and `IndexError` with one.
+`sum`, `prod`, and `mean` take `keepdim` only together with a `dim`, which is what `_NO_DIM` is for: `x.sum(keepdim=True)` and `x.sum(keepdim=False)` raise `TypeError`, and `x.sum(None, True)` does not. Some other lines of the reference are there only to follow PyTorch on inputs the tests leave out, where its reductions do not agree with each other. `prod` raises `TypeError` for `None`, a tuple, or a list. `all` and `any` with an empty tuple reduce nothing and return `self != 0`. `amax` of a tensor with no elements raises `RuntimeError` without a `dim` and `IndexError` with one.
 
 ## Common mistakes
 
