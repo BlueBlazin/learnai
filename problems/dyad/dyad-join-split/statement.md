@@ -5,7 +5,7 @@ After this lesson your library joins tensors and cuts them apart. `dd.cat` and `
 - Basic indexing: `x[:, a:b]` and `x[:, i]` are views. `unsqueeze(dim)` is a view with a new axis of size 1.
 - `zeros(shape, dtype=..., device=...)`, the kernel `copy(dst, src)`, which casts to the dtype of `dst`, and `_operand()`.
 - `result_type(*tensors)`, `_common_device(*tensors)`, and the given `_normalize_dim(dim, ndim)`, `_is_int(value)`, and `_check_tensor_list(tensors, name)`.
-- Python's `operator.index`, already imported in the file, to extract an integer from an entry that `_is_int` accepts or from a list of split sizes.
+- Python's `operator.index`, already imported in the file, to extract an integer from an entry that `_is_int` accepts.
 
 Search the file for the comment line `# ---- dyad-join-split ----`: the stubs sit under it in two places.
 
@@ -51,7 +51,7 @@ PyTorch keeps one rule from the time when its only empty tensor had the shape `(
 **`split(split_size, dim=0)`** returns a tuple of views that cover axis `dim` in order.
 
 - With an int `s` (accepted by `_is_int`), every piece has size `s` on `dim`, except the last, which holds what is left. An axis of size 0 gives one empty piece.
-- With a list or a tuple of ints (each converted with `operator.index`), piece `i` has the size given at `i`, every entry is non-negative, and the sizes sum to the size of the axis.
+- With a list or a tuple of ints (each accepted by `_is_int` and converted with `operator.index`), piece `i` has the size given at `i`, every entry is non-negative, and the sizes sum to the size of the axis.
 
 Each piece is a new tensor object over the storage of `self`, with the root as `_base`, also when one piece covers the whole axis. `split` raises `TypeError` when `split_size` is neither an int nor a list or tuple of ints, and `RuntimeError` for a 0-d tensor, for an int below 0, for 0 when the axis has elements, for a negative entry in a list, and for sizes with another sum.
 

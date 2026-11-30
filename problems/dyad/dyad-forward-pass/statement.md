@@ -112,7 +112,7 @@ h0 = dd.tensor([[0.0, 0.0]], dtype=dd.float64)
 ## Constraints
 
 - `logsumexp` is compared against PyTorch 2.15 across all four dtypes, strided and 0-d views, negative and tuple `dim`, empty tensors, and extreme values (`1000.0`, `-1000.0`, `inf`, `-inf`, `nan`) within `2e-6` relative (float32) and `1e-12` relative (float64).
-- In the RNN forward pass, a small logit can be a sum of larger terms, so float32 logits differ from PyTorch's by up to about `1.6e-5` relative to the largest logit. Logits are judged within `tol * max(1.0, max(|expected_logits|))` and the loss within `tol * max(1.0, |expected_loss|)`, with `tol = 1e-12` for float64 and `tol = 1e-5` for float32.
+- In the RNN forward pass, a small logit can be a sum of larger terms, so float32 logits differ from PyTorch's by up to about `1.6e-5` at `scale=1.0` (about `2e-6` relative to the largest logit). Logits are judged within `tol * max(1.0, max(|expected_logits|))` and the loss within `tol * max(1.0, |expected_loss|)`, with `tol = 1e-12` for float64 and `tol = 1e-5` for float32.
 - The RNN tests run in float64 and float32, at small (`scale = 1.0`) and large (`scale = 30.0`) weight scales, at `B = 1, T = 1`, and on both `python` and `opaque` devices.
 - No NumPy and no PyTorch in your file.
 

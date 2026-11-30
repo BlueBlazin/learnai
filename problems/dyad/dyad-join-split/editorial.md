@@ -70,6 +70,8 @@ def split(self, split_size, dim=0):
         sizes = [min(size, length - start) for start in range(0, length, max(size, 1))]
         sizes = sizes or [0]
     elif isinstance(split_size, (list, tuple)):
+        if not all(_is_int(size) for size in split_size):
+            raise TypeError(...)
         sizes = [operator.index(size) for size in split_size]
         ...                                    # any negative size, or sum(sizes) != length
     else:

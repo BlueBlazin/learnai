@@ -2,7 +2,7 @@ Start with `_scatter` and compare it side by side with `gather`. In `gather`, `_
 
 ---
 
-For `_scatter`, order all checks before writing and before incrementing `_version`: check `index` is a tensor, validate `src` (tensor for `"put_add"`, tensor or `_check_number` for `"put"`), compare devices, normalize `dim`, check `src.dtype is t.dtype`, and run both `_check_no_internal_overlap(t)` and `_check_no_overlap(t, *inputs)`. Only if `index.numel() > 0` do you normalize 0-d `index`, expand a scalar `src` to `index.shape`, call `_check_scatter_shapes`, compute `_positions_along`, slice `src` to the corner `src[:n0, ..., :nk]`, and invoke `kernel`.
+The key ordering invariant in `_scatter` is that no storage cell and no `_version` may change if any argument, dtype, device, or overlap check fails, and those checks still apply when `index` has no elements. Separate the checks that always apply (argument types, scalar range or `src` dtype, devices, `dim`, and both overlap checks) from the work that only makes sense when `index` is non-empty (normalizing 0-d shapes, validating scatter shapes, computing positions, slicing the corner of `src`, and calling the kernel). Increment `_version` only at the end.
 
 ---
 

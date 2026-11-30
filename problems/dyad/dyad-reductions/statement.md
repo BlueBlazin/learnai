@@ -12,26 +12,26 @@ Search the file for the comment line `# ---- dyad-reductions ----`: the stubs si
 
 ## Mental model
 
-A reduction folds many elements into one. `x.sum(dim=0)` for `x` of shape `(2, 3)` has three result elements, and element `(i, j)` of `x` is added into result element `j`.
+A reduction folds many elements into one. `x.sum(dim=0)` on shape `(2, 3)` produces three elements, adding `x[i, j]` into result element `j`.
 
-**The destination is a broadcast run backward.** `expand` shows one cell under many indices by giving an axis the stride 0. A reduction uses the same record the other way. Allocate the result, three cells. Then view it with the shape of the source: put the reduced axis back with size 1, and expand it to size 2. That view has shape `(2, 3)` and strides `(0, 1)`. Its index `(i, j)` is cell `j`, for every `i`.
+**The destination is a broadcast run backward.** `expand` exposes one cell at many indices via stride 0; a reduction reverses this. Allocate the 3-cell result, put the reduced axis back at size 1, and expand to `(2, 3)` with strides `(0, 1)`. Index `(i, j)` now maps to cell `j` for every `i`.
 
-Now the source and the destination have one shape, and one walk of both does everything. At each step the kernel reads a source cell and folds it into the destination cell at the same index:
+With equal shapes, one walk over both views folds every source cell into its destination cell:
 
 $$
 \text{dst}[i] \leftarrow f(\text{dst}[i],\ \text{src}[i]) .
 $$
 
-On the reduced axes the destination's position stands still while the source's moves. The kernel knows nothing about axes or `keepdim`. It is the in-place `binary` kernel with a destination that has internal overlap on purpose, which is the layout the lesson When Views Overlap taught you to refuse. Here every repeated write is wanted, so the check is not made.
+On reduced axes the destination stays put while the source advances. The kernel knows nothing about axes or `keepdim`: it is in-place `binary` with intentional internal overlap, so no overlap check runs.
 
 ![For `x.sum(dim=0)` the destination has strides `(0, 1)`: steps 1 and 4 of the walk land on its first cell.](assets/reduce-walk.svg)
 
-**The start value.** A fold needs something to start from. The front end stores it in the result before the kernel runs: 0 for a sum, 1 for a product, `True` for `all`, `False` for `any`. A maximum has no such value for every dtype, so `amax` starts from the elements at index 0 of the reduced axes. Folding those in a second time changes nothing.
+**The start value.** The front end initializes the result before calling the kernel: 0 for `sum`, 1 for `prod`, `True` for `all`, `False` for `any`. Since `amax` has no universal identity across dtypes, it starts from index 0 along each reduced axis (folding those elements in a second time is a no-op).
 
-**`keepdim`** only decides the shape of the result: the reduced axes stay with size 1, or they are dropped. No other axis of size 1 is touched.
+**`keepdim`** only controls output shape: reduced axes stay at size 1 or are dropped. Other size-1 axes are untouched.
 
 > [!CHECK For `x` of shape `(2, 3)`, which destination record does the kernel get for `x.sum(dim=1)`, and which result cell does `x[1, 0]` go into?]
-> Shape `(2, 3)` with strides `(1, 0)`, over a result of two cells. `x[1, 0]` goes into cell $1 \cdot 1 + 0 \cdot 0 = 1$. The stride 0 belongs on the axis that is reduced, axis 1. Strides `(0, 1)` would need three cells and would sum over axis 0.
+> Shape `(2, 3)` with strides `(1, 0)` over a 2-cell result; `x[1, 0]` goes into cell $1 \cdot 1 + 0 \cdot 0 = 1$. Stride 0 belongs on the reduced axis (axis 1); `(0, 1)` would need three cells and sum axis 0.
 
 ## Specification
 
@@ -51,11 +51,11 @@ class Tensor:
     def any(self, dim=None, keepdim=False): ...
 ```
 
-**The kernel `reduce(op, dst, src)`** sets element `i` of `dst` to `f(dst[i], src[i])` for every index `i`, with `f = BINARY_FUNCTIONS[op]`. The two views have one shape and each is walked by its own offset and strides. Where `dst` has a stride of 0 several indices are one cell, so the cell is read again at every step. Only the cells that `dst` covers change, and the kernel returns `None`. An int64 result that int64 cannot hold wraps around, as in `binary`: the kernel stores `_wrap_int64` of it.
+**`reduce(op, dst, src)`** sets `dst[i] = BINARY_FUNCTIONS[op](dst[i], src[i])` for every index `i`, walking both equal-shape views by their own offsets and strides. Stride-0 cells are re-read on every visit. Only cells covered by `dst` change, int64 overflow wraps with `_wrap_int64`, and the kernel returns `None`.
 
-**`_reduction_dims(dim, ndim)`** returns the reduced axes as a sorted tuple of ints in `[0, ndim)`. `dim` is an int, a tuple or a list of ints, `None`, or `_NO_DIM`. `None`, `_NO_DIM`, and an empty tuple or list mean every axis. An entry out of range raises `IndexError`, and an axis named twice, as in `(0, -2)` for two axes, raises `RuntimeError`. For `ndim` 0 the entries 0 and -1 are in range and the result is `()`.
+**`_reduction_dims(dim, ndim)`** returns a sorted tuple of ints in `[0, ndim)`. `dim` is an int, tuple/list of ints, `None`, or `_NO_DIM`; `None`, `_NO_DIM`, and empty tuple/list mean all axes. Out-of-range raises `IndexError`; duplicates (like `(0, -2)` for 2 axes) raise `RuntimeError`. For `ndim` 0, 0 and -1 are valid and return `()`.
 
-**`_reduce(op, t, dim, keepdim, initial=None)`** returns the reduction of `t` over `dim` as a new contiguous tensor that owns its storage, with the dtype and device of `t`. Keep the name and the signature: the given `amin` calls it. Its shape is the shape of `t` without the reduced axes, or with each of them at size 1 when `keepdim` is true. One call of the `reduce` kernel does the folding, and no element is read on the host. With `initial=None` the result is the fold of the elements alone, and a reduced axis of size 0 raises `IndexError`. A `keepdim` of `_NO_DIM` means false, and a `keepdim` passed while `dim` is `_NO_DIM` raises `TypeError`: PyTorch's `sum`, `prod`, and `mean` take it only with `dim`.
+**`_reduce(op, t, dim, keepdim, initial=None)`** returns a new contiguous tensor owning its storage with `t`'s dtype and device (keep the name and signature for the given `amin`). Reduced axes are dropped or kept at size 1 (`keepdim`). One `reduce` kernel call folds everything with no host reads. With `initial=None`, a reduced size-0 axis raises `IndexError`. `keepdim=_NO_DIM` means false; passing `keepdim` while `dim` is `_NO_DIM` raises `TypeError` (PyTorch's `sum`, `prod`, and `mean` require `dim` when `keepdim` is passed).
 
 The six methods:
 

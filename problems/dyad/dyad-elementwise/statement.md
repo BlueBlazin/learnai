@@ -17,18 +17,18 @@ Search the file for the comment line `# ---- dyad-elementwise ----`: the stubs s
 
 `a * b` takes five steps. Only the last one touches a cell.
 
-1. **Promote.** `result_type(a, b)` is the dtype the operation computes in. Each tensor is cast to it with `to`, which costs nothing when the dtype is already right. A Python number becomes a 0-d tensor of that dtype with `dd.tensor`, which is an upload and no kernel.
-2. **Broadcast.** `broadcast_tensors` turns the operands into views of one shape. A stretched axis has stride 0, and nothing is copied.
-3. **Allocate.** The result is a new contiguous tensor of that shape.
-4. **Hand over.** The device gets three `View` records: the result and the two operands.
-5. **Walk.** The kernel walks the three records side by side with `strided_positions`. They have one shape, so the `k`-th position of each walk belongs to the same index. Each step reads one cell per operand, applies the function, and writes one cell.
+1. **Promote.** `result_type(a, b)` gives the computing dtype. Cast each tensor with `to` (free if already matching). A Python number becomes a 0-d tensor via `dd.tensor` (an upload, no kernel).
+2. **Broadcast.** `broadcast_tensors` turns operands into equal-shape views; stretched axes have stride 0 and copy nothing.
+3. **Allocate.** Allocate a new contiguous result tensor of that shape.
+4. **Hand over.** Pass three `View` records (result and operands) to the device.
+5. **Walk.** Walk the three records side by side with `strided_positions`. Because all three share one shape, step `k` visits the same index in each: read one cell per operand, apply the function, and write one cell.
 
-The kernel knows nothing about broadcasting or dtypes. A broadcast operand is a record with a stride of 0, and the walk reads its cell again.
+The kernel knows nothing about broadcasting or dtypes: a stride-0 axis simply revisits its cell.
 
 ![The storages of `a`, `b`, and the result of `a * b`: under each cell, the steps of the kernel's walk that visit it.](assets/three-walks.svg)
 
 > [!CHECK At step 4 of Figure 1 the kernel writes storage position 3 of the result. Which storage positions of `a` and `b` does it read?]
-> Position 4 of `a` and position 1 of `b`. Position 3 of the result is index `(1, 1)`. In `a` that index is $1 \cdot 1 + 1 \cdot 3 = 4$, and in `b` it is $1 \cdot 0 + 1 \cdot 1 = 1$. The answer "3 and 3" is one counter shared by three buffers. It is right only when all three records are contiguous with offset 0.
+> Position 4 of `a` and position 1 of `b`. Result position 3 is index `(1, 1)`: $1 \cdot 1 + 1 \cdot 3 = 4$ in `a` and $1 \cdot 0 + 1 \cdot 1 = 1$ in `b`. "3 and 3" assumes one counter shared across buffers, which only works when all three are contiguous with offset 0.
 
 ## Specification
 
@@ -40,9 +40,9 @@ class PythonDevice(Device):
     def binary(self, op, dst, a, b): ...
 ```
 
-`unary` sets element `i` of `dst` to `UNARY_FUNCTIONS[op]` of element `i` of `src`. `binary` sets it to `BINARY_FUNCTIONS[op]` of the elements `i` of `a` and `b`. The views of one call have one shape, and each is walked by its own offset and strides. Only the cells that `dst` covers change, and a kernel returns `None`. `dst` may be the same view as `a` or `src`.
+`unary` sets `dst[i] = UNARY_FUNCTIONS[op](src[i])`; `binary` sets `dst[i] = BINARY_FUNCTIONS[op](a[i], b[i])`. All views share one shape and are walked by their own offset and strides. Only cells covered by `dst` change, the kernel returns `None`, and `dst` may alias `a` or `src`.
 
-An int64 result that int64 cannot hold wraps around, as in C and in PyTorch: when the buffer refuses a value with `OverflowError`, the kernel stores `_wrap_int64(value)`. `dd.tensor([2**62]) * 4` is `[0]`.
+Int64 overflow wraps around, as in C and PyTorch: when the buffer raises `OverflowError`, store `_wrap_int64(value)`. `dd.tensor([2**62]) * 4` is `[0]`.
 
 ### The front end
 
@@ -51,20 +51,20 @@ def _unary_op(op, t, floating=False): ...
 def _binary_op(op, a, b): ...
 ```
 
-Both return a new contiguous tensor that owns a storage of exactly its elements, on the device of the operands.
+Both return a new contiguous tensor owning a storage of exactly its elements on the operands' device.
 
-**`_unary_op`** returns the tensor of the shape and dtype of `t` that one `unary` call fills. With `floating=True`, a `t` that is not floating point is cast to float32 first.
+**`_unary_op`** fills the result of `t`'s shape and dtype with one `unary` call. With `floating=True`, a non-floating `t` is cast to float32 first.
 
-**`_binary_op`** takes tensors and Python bools, ints, and floats, at least one tensor, and runs the five steps. Its rules, tested in this order:
+**`_binary_op`** takes tensors and Python bools, ints, and floats (at least one tensor) and runs the five steps, checking in this order:
 
-- An operand of any other type: return `NotImplemented`. Python then tries the other operand and raises `TypeError`.
-- `op` in `_COMPARISONS`, and `op` in `_LOGICAL`: one line each, `raise NotImplementedError`. The next lesson, Comparisons and Logical Operators, replaces these two lines.
-- `"div"` with a result type that is not floating point computes in float32.
+- Any other operand type: return `NotImplemented` (Python tries the other operand and raises `TypeError`).
+- `op` in `_COMPARISONS`, and `op` in `_LOGICAL`: one line each, `raise NotImplementedError` (replaced in Comparisons and Logical Operators).
+- `"div"` with a non-floating result type computes in float32.
 - `"sub"` with a bool operand (`_is_bool`) raises `NotImplementedError` with a message.
 - `"pow"` raises `NotImplementedError` with a message when the result type is bool and the exponent is a tensor.
-- `"add"` with the result type bool runs the kernel operation `"logical_or"`. A bool cell holds 0 or 1, and `1 + 1` would store 2.
+- `"add"` with result type bool runs kernel op `"logical_or"` (a bool cell holds 0 or 1, and `1 + 1` would store 2).
 
-Shapes that do not broadcast raise `RuntimeError`, and so do tensors on two devices.
+Incompatible shapes or mismatched devices raise `RuntimeError`.
 
 ### Six methods
 

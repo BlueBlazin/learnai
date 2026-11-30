@@ -9,23 +9,21 @@ From the earlier lessons, this one uses:
 
 The two stubs of this lesson are at the end of your `Tensor` class, under the comment line `# ---- dyad-index-views ----`.
 
-Two given helpers are new. `_index_tuple(index)` returns the index as a tuple of items: a tuple is its items, and anything else is one item, except some lists. `_has_tensor_index(index)` tells whether that tuple holds a list, a tuple, a Python bool, or an index tensor. That kind of indexing copies elements and belongs to a later lesson.
-
-Search the file for the comment line `# ---- dyad-index-views ----`: the stubs sit under it in one place.
+Two given helpers are new. `_index_tuple(index)` returns the index as a tuple of items: a tuple stays its items, and anything else becomes a one-item tuple, except some lists. `_has_tensor_index(index)` tells whether that tuple holds a list, a tuple, a Python bool, or an index tensor. That kind of indexing copies elements and belongs to a later lesson.
 
 ## Mental model
 
-The record of a tensor says which cells of the storage it covers: start at the offset, and for each axis take `shape[d]` steps of `strides[d]` cells. A **view** is another record over the same storage. Basic indexing never needs anything else, because what an index selects is again a regular grid of cells:
+A tensor's record says which storage cells it covers: start at the offset, and for each axis take `shape[d]` steps of `strides[d]` cells. A **view** is another record over the same storage. Basic indexing never needs more, because what it selects is again a regular grid of cells:
 
-- An **integer** `i` on an axis fixes that index. Every element that remains has the term `i * stride` in its address, so that term moves into the offset and the axis disappears.
-- A **slice** `start:stop:step` on an axis keeps the indices `start, start + step, ...`. The first one moves the offset by `start * stride`. Going from one kept index to the next crosses `step` old indices, so the stride becomes `stride * step`.
+- An **integer** `i` on an axis fixes that index. Every remaining element has `i * stride` in its address, so that term moves into the offset and the axis disappears.
+- A **slice** `start:stop:step` on an axis keeps `start, start + step, ...`. The first moves the offset by `start * stride`; stepping across `step` old indices multiplies the stride by `step`.
 
 ![Each frame applies one item of `x[1, ::2, 1:]` and shows the record and the cells it covers.](assets/index-to-view.svg)
 
-The view and the tensor it came from are two records over one storage, and neither is the "real" one. A cell that changes is changed for both.
+The view and the original tensor are two records over one storage, and neither is the "real" one: changing a cell changes it for both.
 
 > [!CHECK `x` has offset 0, shape `(2, 3, 4)`, and strides `(12, 4, 1)`. What are the offset, shape, and strides of `x[:, 1:, ::2]`?]
-> Offset 4, shape `(2, 2, 2)`, strides `(12, 4, 2)`. The slice `1:` starts at index 1 of an axis whose stride is 4, so it moves the offset by $1 \cdot 4$ cells, not by 1. The slice `::2` keeps the offset and doubles the stride of its axis. An offset of 1 comes from adding the start without the stride, which is right only on the last axis of a contiguous tensor.
+> Offset 4, shape `(2, 2, 2)`, strides `(12, 4, 2)`. Slice `1:` starts at index 1 on an axis of stride 4, moving the offset by $1 \cdot 4$, not 1. Slice `::2` keeps the offset and doubles its stride. An offset of 1 comes from forgetting the stride, which only works on the last axis of a contiguous tensor.
 
 ## Specification
 
@@ -37,28 +35,24 @@ class Tensor:
 
 ### `_make_view(shape, strides, offset)`
 
-Returns a new tensor over the storage of `self` with the given record. It checks nothing. Its `_base` is the tensor that owns the storage: `self` when `self._base` is `None`, otherwise `self._base`.
-
-`_base` therefore always points at the root, never at an intermediate view. For `v = x[1][::2]`, `v._base` is `x`, not `x[1]`. PyTorch does the same. A tensor's `_base` is `None` exactly when it was not made as a view.
-
-Every later lesson that returns a view calls `_make_view`. Keep its name and meaning.
+Returns a new tensor over `self`'s storage with the given record, checking nothing. Its `_base` is the storage owner: `self` if `self._base` is `None`, else `self._base`. Thus `_base` always points to the root, never an intermediate view (`v = x[1][::2]` has `v._base is x`), and is `None` iff the tensor is not a view. Every later lesson that returns a view calls `_make_view`; keep its name and meaning.
 
 ### `__getitem__(index)`
 
-`index` is one item or a tuple of items: read it with `_index_tuple(index)`. Item `d` is applied to axis `d` of `self`. The result is `self._make_view(...)` with the record below. Indexing always returns a new tensor object whose `_base` is the root, also when the record does not change: `x[()]` and `x[:]` are new views of `x`, as in PyTorch, and never `x` itself.
+`index` is one item or a tuple of items: read it with `_index_tuple(index)`. Item `d` applies to axis `d` of `self`, returning `self._make_view(...)` with the record below. Indexing always returns a new tensor whose `_base` is the root, even when nothing changes (`x[()]` and `x[:]` are new views, never `x` itself).
 
 | item | offset | shape | strides |
 |---|---|---|---|
 | integer `i` | `+ i * stride` | axis removed | axis removed |
 | slice | `+ start * stride` | `len(range(start, stop, step))` | `stride * step` |
 
-Axes that no item reaches are kept unchanged at the end.
+Axes that no item reaches stay unchanged at the end.
 
-**Integers.** A negative `i` means `i + size`. An `i` outside `[-size, size - 1]` raises `IndexError`, as in PyTorch: `index 3 is out of bounds for dimension 1 with size 3`. Turn an item into an integer with `operator.index(item)`, which accepts an `int` and any object that defines `__index__`, as PyTorch does. A later lesson makes a 0-d tensor such an object. Any other item, a float for example, raises `IndexError`. The starter does not import `operator`.
+**Integers.** Negative `i` means `i + size`; `i` outside `[-size, size - 1]` raises `IndexError` (`index 3 is out of bounds for dimension 1 with size 3`). Convert with `operator.index(item)`, accepting `int` and any object defining `__index__` (a later lesson adds `__index__` to 0-d tensors). Any other item, such as a float, raises `IndexError`. The starter does not import `operator`.
 
 A Python `bool` is not an integer in an index: PyTorch reads `x[True]` as a mask, so `_has_tensor_index` is true for it and it never means `x[1]`.
 
-**Slices.** `start`, `stop`, and `step` are resolved against the size of the axis the way Python resolves them for a list of that length: missing parts get their defaults, negative values count from the end, and values beyond the ends are clamped. `slice.indices(size)` returns the three resolved numbers. A step below 1 raises `ValueError`. PyTorch has no negative strides, so `x[::-1]` is an error and not a reversed view. An empty slice is not an error: `x[:, 5:]` on an axis of size 3 resolves to `start = stop = 3`, the axis gets size 0, and the offset still moves by `3 * stride`.
+**Slices.** Resolve `start`, `stop`, and `step` against the axis size via `slice.indices(size)` (supplying defaults, wrapping negatives, clamping out-of-range ends). A step below 1 raises `ValueError`: PyTorch has no negative strides, so `x[::-1]` raises rather than reversing. An empty slice is valid: `x[:, 5:]` on size 3 gives `start = stop = 3`, size 0, and moves the offset by `3 * stride`.
 
 **Too many.** More items than `ndim` raise `IndexError` (`too many indices for tensor of dimension 3`).
 

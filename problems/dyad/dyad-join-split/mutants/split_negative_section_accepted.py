@@ -16,7 +16,14 @@ class Tensor:
             sizes = [min(size, length - start) for start in range(0, length, max(size, 1))]
             sizes = sizes or [0]
         elif isinstance(split_size, (list, tuple)):
-            sizes = [operator.index(size) for size in split_size]
+            sizes = []
+            for size in split_size:
+                if not _is_int(size):
+                    raise TypeError(
+                        "split(): argument 'split_size' must be int or tuple of ints, not "
+                        f"{type(size).__name__}"
+                    )
+                sizes.append(operator.index(size))
             if sum(sizes) != length:
                 raise RuntimeError(
                     f"split_with_sizes expects split_sizes to sum exactly to {length} (input "

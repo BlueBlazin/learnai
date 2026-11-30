@@ -13,20 +13,20 @@ Search the file for the comment line `# ---- dyad-inplace ----`: the stubs sit u
 
 ## Mental model
 
-**The destination is the left operand.** `x + y` allocates a tensor and hands the `binary` kernel three records. `x.add_(y)` hands it the record of `x` twice, as `dst` and as `a`. At each step the kernel reads `a[i]` and `b[i]` and then writes `dst[i]`, so writing into the cell just read is safe.
+**The destination is the left operand.** `x + y` allocates a tensor and passes three records to `binary`. `x.add_(y)` passes `x`'s record twice, as `dst` and `a`. Each step reads `a[i]` and `b[i]` before writing `dst[i]`, so writing into the cell just read is safe.
 
-**Only the cells of `x` change.** Its dtype, shape, and identity stay, and each has a consequence.
+**Only `x`'s cells change.** Its dtype, shape, and identity stay fixed:
 
-- **Dtype.** A result of the type `result_type(x, y)` must go into cells of the dtype of `x`. PyTorch allows that when the result type's category (bool, then integer, then float) is not higher than that of `x`. A float32 tensor takes a float64 operand. An int64 tensor refuses a float, and refuses every `div_`, because division gives a float.
-- **Shape.** `y` is broadcast to the shape of `x`. `x` is never broadcast: the broadcast shape of the two must be the shape of `x`.
-- **Identity.** `add_` returns `x` itself. For `x += y` Python calls `x.__iadd__(y)` and binds the name `x` to whatever comes back. A class without `__iadd__` gets `x = x + y`: a new tensor under the old name, while every view of the old one keeps the old values.
+- **Dtype.** `result_type(x, y)` must fit in `x`'s dtype category (bool, integer, float): `result_type`'s category cannot exceed `x`'s. A float32 tensor accepts float64; an int64 tensor rejects floats and all `div_` calls (division produces float).
+- **Shape.** `y` broadcasts to `x.shape`; `x` never broadcasts (`broadcast_shapes(x.shape, y.shape)` must equal `x.shape`).
+- **Identity.** `add_` returns `x` itself. For `x += y`, Python calls `x.__iadd__(y)` and rebinds `x` to the return value. Without `__iadd__`, `x = x + y` creates a new tensor while existing views keep the old values.
 
-**The cells are shared.** A view made before the write reads the new values. The storage's `_version` goes up by 1 for each operation, not for each element, through whichever tensor the write went.
+**Shared cells.** Views made before the write see the new values. The storage's `_version` increments by 1 per operation (not per element), regardless of which view ran the write.
 
-**The two checks come first.** The output must have no internal overlap, and no input may partly overlap it. `fill_` with a number is exempt: it has no input, and storing one value twice in a cell does no harm.
+**Overlap checks come first.** The destination cannot have internal overlap, and no input may partly overlap it. `fill_` with a number is exempt: it has no tensor input, and writing one value twice to a cell is harmless.
 
 > [!CHECK `x = dd.tensor([1, 2, 3])` is int64. Which of `x.add_(True)`, `x.mul_(2.0)`, `x.div_(1)`, and `x.copy_(dd.tensor([1.5, 2.5, 3.5]))` raise?]
-> `x.mul_(2.0)` and `x.div_(1)`. A float result does not go into int64 cells, and `div` of two integers computes in float32. `True` is of a lower category, so `add_(True)` gives `[2, 3, 4]`. `copy_` has no result type: it casts, as `to(dtype)` does, and leaves `[1, 2, 3]`.
+> `x.mul_(2.0)` and `x.div_(1)`: floats do not fit in int64, and `div` of integers computes in float32. `True` has a lower category (`add_(True)` gives `[2, 3, 4]`), and `copy_` casts like `to(dtype)` (leaving `[1, 2, 3]`).
 
 ## Specification
 
@@ -43,45 +43,45 @@ class Tensor:
     def __setitem__(self, index, value): ...    # two lines change
 ```
 
-A function here that raises does so before anything is written, and leaves `_version` as it was.
+Any function that raises must do so before writing anything or changing `_version`.
 
 ### `_inplace_op(op, t, other)`
 
-Keep the name and the signature: the given wrappers call it. `op` is `"add"`, `"sub"`, `"mul"`, or `"div"`. `other` is a tensor or a Python bool, int, or float. Anything else raises `TypeError`, as in `result_type`.
+Keep the name and signature: given wrappers call it. `op` is `"add"`, `"sub"`, `"mul"`, or `"div"`. `other` is a tensor or Python bool, int, or float; anything else raises `TypeError`, as in `result_type`.
 
-It raises `RuntimeError` when:
+Raises `RuntimeError` when:
 
-- the result type has a higher category than the dtype of `t`. The result type is `result_type(t, other)`, or float32 for `div` when that is not floating point.
-- `op` is `"sub"` and `t`, a tensor `other`, or a Python `other` is bool.
-- `other` is a tensor on another device, or `broadcast_shapes(t.shape, other.shape)` is not `t.shape`.
+- the result type (`result_type(t, other)`, or float32 for non-floating `div`) has a higher category than `t.dtype`;
+- `op` is `"sub"` and either operand is bool (tensor or Python `bool`);
+- `other` is a tensor on another device, or `broadcast_shapes(t.shape, other.shape) != t.shape`;
 - `_check_no_partial_overlap(t, other)` refuses a tensor `other`, or `_check_no_internal_overlap(t)` refuses `t`.
 
-Otherwise the result is written in one of two ways, the storage's `_version` goes up by 1, and the function returns `t` itself.
+Otherwise, write the result, increment `_version` by 1, and return `t`:
 
-- **The result type is the dtype of `t`.** `other` is cast to it and broadcast to the shape of `t`, and one call of the `binary` kernel with the record of `t` as `dst` and as `a` writes. `add` on a bool `t` runs the kernel operation `logical_or`.
-- **The result type is wider**: float64, for a float32 `t` and a float64 tensor with axes. PyTorch computes that result out of place and casts it back. Do the same: one `copy` moves `_binary_op(op, t, other)` into `t`.
+- **Result type equals `t.dtype`:** cast and broadcast `other` to `t.shape`, then run one `binary` call with `t` as both `dst` and `a` (`"add"` on bool runs `"logical_or"`).
+- **Wider result type** (float64 from float32 `t` and a float64 tensor with axes): compute `_binary_op(op, t, other)` out of place and `copy` it back into `t`.
 
-`add_(other)` is `_inplace_op("add", self, other)`, and `__iadd__(other)` returns what `add_` returns.
+`add_(other)` is `_inplace_op("add", self, other)`, and `__iadd__(other)` returns `add_(other)`.
 
 ### `fill_`, `zero_`, `copy_`
 
-**`fill_(value)`** sets every element to `value`, cast to the dtype of `self`, in one call of the `fill` kernel. `value` is a Python bool, int, or float, or a 0-d tensor, whose element is used. A tensor with one or more axes raises `RuntimeError`. A number that the given `_check_number(value, self.dtype)` refuses raises as it does there. A tensor's element that int64 cannot hold raises too, where PyTorch stores an unspecified integer. A number is stored with no overlap check. With a tensor, PyTorch's `fill_` is a `copy_`, so `_check_no_internal_overlap(self)` is made first. `_version` goes up by 1 and `self` is returned. **`zero_()`** is `fill_(0)`.
+**`fill_(value)`** fills every element with `value` cast to `self.dtype` in one `fill` kernel call. `value` is a Python bool, int, or float, or a 0-d tensor; a tensor with axes raises `RuntimeError`. Invalid numbers raise as `_check_number(value, self.dtype)` does (including a 0-d tensor value outside int64 range, where PyTorch stores an unspecified integer). A number skips overlap checks; a 0-d tensor runs `_check_no_internal_overlap(self)` first (PyTorch treats tensor `fill_` as `copy_`). Increments `_version` by 1 and returns `self`. **`zero_()`** is `fill_(0)`.
 
-**`copy_(src)`** copies the tensor `src` into `self` in one call of the `copy` kernel: `src` is broadcast to the shape of `self`, and the kernel casts from any dtype to any dtype. It raises `RuntimeError` when `src` does not broadcast to that shape, when the two are on different devices, and when either overlap check refuses. The checks get `src` as it was passed, before it is broadcast. `_version` goes up by 1 and `self` is returned.
+**`copy_(src)`** broadcasts tensor `src` to `self.shape` and copies (casting any dtype to any dtype) in one `copy` call. Raises `RuntimeError` if shapes do not broadcast, devices differ, or either overlap check refuses (checking `src` before broadcasting). Increments `_version` by 1 and returns `self`.
 
 ### Assignment
 
-Replace the two lines of `__setitem__` that raise `NotImplementedError` for this lesson. With `target = self[index]`, a tensor `value` goes to `_copy_to(target, value)`, and a number fills a `target` that has one or more axes: `target.fill_(value)`. A number into a 0-d view stays the single write you have.
+Replace the two `# dyad-inplace` `NotImplementedError` lines in `__setitem__`. With `target = self[index]`, a tensor `value` calls `_copy_to(target, value)`, and a number fills a non-0-d `target` via `target.fill_(value)` (0-d writes stay single-element).
 
-**`_copy_to(dst, src)`** is PyTorch's assignment of a tensor, which accepts more than `copy_` does:
+**`_copy_to(dst, src)`** matches PyTorch's tensor assignment, which accepts more than `copy_`:
 
-1. With equal shapes it is `dst.copy_(src)`.
-2. Otherwise a 0-d `src` fills: `dst.fill_(src)`.
-3. Otherwise every leading axis of size 1 is dropped from `src`, the rest is expanded to the shape of `dst`, and `dst.copy_` gets that view.
+1. Equal shapes: `dst.copy_(src)`.
+2. Otherwise, 0-d `src`: `dst.fill_(src)`.
+3. Otherwise: strip every leading size-1 axis from `src`, expand to `dst.shape`, and pass that view to `dst.copy_`.
 
-In step 3 the overlap check sees a stretched view, which is not dense and so too hard to decide: `x[:] = x[0]` is allowed where `x.copy_(x[0])` is refused.
+In step 3 the overlap check sees a non-dense stretched view and allows it: `x[:] = x[0]` succeeds whereas `x.copy_(x[0])` raises.
 
-An index with a list or a tensor still raises `NotImplementedError`, until the lesson Writing with Index Tensors. The tests accept that or PyTorch's result, because they are rerun on your later files.
+List or tensor indices still raise `NotImplementedError` until Writing with Index Tensors (tests accept either `NotImplementedError` or PyTorch's result).
 
 ## Example
 

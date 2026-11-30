@@ -281,6 +281,17 @@ def logsumexp_extreme_and_empty(ctx):
                     if res is not None:
                         dc.check(res[0], res[1], what, dd=dd, rule=LSE_RULE)
 
+    # Large-magnitude int64 inputs must be cast to float32 before subtracting top;
+    # otherwise int64 subtraction wraps around and exp overflows to inf.
+    d_big, t_big = dc.pair(dd, [-(2**62) - 10, 2**62], "int64")
+    dc.check(
+        d_big.logsumexp(0),
+        t_big.logsumexp(0),
+        "large-magnitude int64 logsumexp(0)",
+        dd=dd,
+        rule=LSE_RULE,
+    )
+
 
 @case("RNN forward pass and loss at B=1, T=1 and on a small distinct-axis batch", public=True)
 def rnn_single_step_and_batch(ctx):

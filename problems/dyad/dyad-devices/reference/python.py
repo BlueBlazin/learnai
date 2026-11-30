@@ -2122,8 +2122,8 @@ class Tensor:
         except the last, which holds what is left. With a list or a tuple of ints,
         piece ``i`` has the size ``split_size[i]``. The pieces are in order, cover
         the axis exactly, and share the storage of ``self``: nothing is copied.
-        With an int, an axis of size 0 gives one empty piece. An int is what
-        ``_is_int`` accepts, and an entry of a list is what ``operator.index``
+        With an int, an axis of size 0 gives one empty piece. An int, whether
+        passed directly or as an entry of a list or tuple, is what ``_is_int``
         accepts.
 
         Raises ``RuntimeError`` for a 0-d tensor, for an int below 0, for 0 when the
@@ -2146,7 +2146,14 @@ class Tensor:
             sizes = [min(size, length - start) for start in range(0, length, max(size, 1))]
             sizes = sizes or [0]
         elif isinstance(split_size, (list, tuple)):
-            sizes = [operator.index(size) for size in split_size]
+            sizes = []
+            for size in split_size:
+                if not _is_int(size):
+                    raise TypeError(
+                        "split(): argument 'split_size' must be int or tuple of ints, not "
+                        f"{type(size).__name__}"
+                    )
+                sizes.append(operator.index(size))
             if any(size < 0 for size in sizes):
                 raise RuntimeError(
                     "split_with_sizes expects split_sizes have only non-negative entries, but "

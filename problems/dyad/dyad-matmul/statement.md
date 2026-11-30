@@ -11,32 +11,32 @@ Search the file for the comment line `# ---- dyad-matmul ----`: the stubs sit un
 
 ## Mental model
 
-**The kernel.** It gets three views with three axes each: `a` of shape $(B, n, m)$, `b` of shape $(B, m, p)$, and `dst` of shape $(B, n, p)$. For every batch index $t$ it multiplies matrix $t$ of `a` by matrix $t$ of `b`:
+**The kernel** takes three 3-D views: `a` of shape $(B, n, m)$, `b` of shape $(B, m, p)$, and `dst` of shape $(B, n, p)$. For each batch index $t$:
 
 $$
 \text{dst}[t, i, j] = \sum_{k=0}^{m-1} a[t, i, k] \cdot b[t, k, j] .
 $$
 
-This is the first kernel whose operands do not have one shape, so one walk of `strided_positions` over all of them does not fit. Each element is found by the address formula of its own view. For one cell of `dst` the sum walks a row of `a`, which moves along its last axis, and a column of `b`, which moves along its middle axis:
+Because the operands have different shapes, one `strided_positions` walk does not fit. Instead, compute each address directly as the sum walks a row of `a` (last axis) and a column of `b` (middle axis):
 
 $$
 \text{row: } o_a + t\,s^a_0 + i\,s^a_1 + k\,s^a_2 \qquad
 \text{column: } o_b + t\,s^b_0 + k\,s^b_1 + j\,s^b_2
 $$
 
-where $o$ is the offset and $s_0, s_1, s_2$ are the strides of the view. The result goes to position $o_d + t\,s^d_0 + i\,s^d_1 + j\,s^d_2$ of the destination. These are three strided walks, and none of them assumes a layout. A transposed operand is a view with two strides swapped, and the kernel reads it where it lies. An expanded operand has a batch stride of 0, and every $t$ finds the same matrix.
+where $o$ is the offset and $s_0, s_1, s_2$ are the strides, writing to $o_d + t\,s^d_0 + i\,s^d_1 + j\,s^d_2$. None of these walks assumes a layout: a transposed operand has swapped strides, and an expanded batch has stride 0 so every $t$ reads the same matrix.
 
 ![For `dst[0, 1, 0]` the kernel reads row 1 of `a` in steps of 1 and column 0 of `b` in steps of 2.](assets/three-walks.svg)
 
-**The front end** turns every case into one kernel call, without copying where a view will do.
+**The front end** reduces every case to one kernel call, avoiding copies whenever a view works:
 
-1. **A 1-D operand becomes a matrix.** On the left it is one row, `unsqueeze(0)`, of shape $(1, m)$. On the right it is one column, `unsqueeze(-1)`, of shape $(m, 1)$. The axis that was added is left out of the result's shape. No other axis is.
-2. **The batch axes broadcast.** The last two axes of each operand are its matrix, and the axes before them are its batch axes. Only the batch shapes are broadcast against each other, and each operand is expanded to the common batch shape followed by its own matrix shape. `expand` copies nothing.
-3. **The batch axes fold into one.** `reshape` makes each operand $(B, n, m)$ or $(B, m, p)$, with $B$ the product of the batch sizes, which is 1 when there are none. `reshape` returns a view when the strides allow it, and copies otherwise.
-4. **The result** is allocated with its final shape, and the kernel writes through a view of it with shape $(B, n, p)$.
+1. **Promote 1-D operands to matrices:** `unsqueeze(0)` on the left to $(1, m)$, `unsqueeze(-1)` on the right to $(m, 1)$. Only those added axes are dropped from the result shape.
+2. **Broadcast batch axes:** the last two axes are the matrix, and all earlier axes are the batch. Broadcast only the batch shapes, then `expand` each operand (copying nothing) to the common batch shape plus its matrix shape.
+3. **Fold batch axes into one:** `reshape` each operand to $(B, n, m)$ or $(B, m, p)$, where $B$ is the batch size product (1 if none). `reshape` returns a view when strides allow, copying otherwise.
+4. **Allocate the result** in its final shape and pass a $(B, n, p)$ view of it to the kernel.
 
-> [!CHECK `A` is contiguous with shape `(2, 3)` over the cells `1, 2, 3, 4, 5, 6`. For `A.mT @ A`, which storage positions hold row 1 of the left operand?]
-> Positions 1 and 4, the values 2 and 5. `A.mT` has shape `(3, 2)` and strides `(1, 3)` over the same six cells: row 1 starts at $1 \cdot 1$ and steps by 3. A kernel that reads the operand as if it were contiguous takes positions 2 and 3, the values 3 and 4.
+> [!CHECK `A` is contiguous with shape `(2, 3)` over cells `1, 2, 3, 4, 5, 6`. For `A.mT @ A`, which storage positions hold row 1 of the left operand?]
+> Positions 1 and 4 (values 2 and 5). `A.mT` has shape `(3, 2)` and strides `(1, 3)`: row 1 starts at $1 \cdot 1$ and steps by 3. Treating it as contiguous reads positions 2 and 3 (values 3 and 4).
 
 ## Specification
 

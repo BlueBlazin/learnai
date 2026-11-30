@@ -4348,7 +4348,8 @@ class TestL28JoinSplit:
             lambda m: m.grid(7).split([-1, 8]),
             lambda m: m.grid(7).split([7, 0]),
             lambda m: m.grid(7).split([3, 4.0]),
-            lambda m: m.grid(4).split([3, True]),
+            lambda m: m.grid(1).split([True, False]),
+            lambda m: m.grid(4).split([True, 3]),
             lambda m: m.grid(7).split(True),
             lambda m: m.grid(7).split(2.0),
             lambda m: m.grid(7).split(m.tensor(2)),
@@ -4378,6 +4379,9 @@ class TestL28JoinSplit:
         ]
         for case in table:
             same(case, device)
+        # dyad rejects bool in any position of split_sizes (PyTorch only checks position 0).
+        with pytest.raises(TypeError):
+            dd.zeros(4, device=device).split([3, True])
 
     def test_arguments_of_the_wrong_type(self, device):
         table = [

@@ -2122,8 +2122,8 @@ class Tensor:
         except the last, which holds what is left. With a list or a tuple of ints,
         piece ``i`` has the size ``split_size[i]``. The pieces are in order, cover
         the axis exactly, and share the storage of ``self``: nothing is copied.
-        With an int, an axis of size 0 gives one empty piece. An int is what
-        ``_is_int`` accepts, and an entry of a list is what ``operator.index``
+        With an int, an axis of size 0 gives one empty piece. An int, whether
+        passed directly or as an entry of a list or tuple, is what ``_is_int``
         accepts.
 
         Raises ``RuntimeError`` for a 0-d tensor, for an int below 0, for 0 when the

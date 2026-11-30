@@ -1,4 +1,4 @@
-`register_device` and `device` only wrap `_devices` and `_find_device`, which have been in your file since the first lesson. Remember that `register_device(dev)` returns `dev` after storing `_devices[dev.name] = dev`, so callers can write `dev = dd.register_device(MyDevice())`.
+`register_device` and `device` are thin wrappers around the registry dict `_devices` and lookup helper `_find_device` that have been in your file since the first lesson. Make sure `register_device` stores the device under its name and returns the device itself so callers can register and bind it in one expression.
 
 ---
 
@@ -8,10 +8,10 @@
 
 ---
 
-Look at all three extended functions:
-- In `Tensor.to(self, target)`, replace the hand-off line under `if not isinstance(target, DType):` with `return self._to_device(target)`.
-- In `Storage.__init__`, check `if not device.supports(dtype): raise TypeError(...)` before calling `device.allocate` or `device.upload`.
-- In `_common_device(*tensors)`, compare each `t._storage.device` against `tensors[0]._storage.device` with `is not` and raise `RuntimeError`.
+Check all three extended functions where device boundaries meet existing code:
+- `Tensor.to`: route any non-`DType` target through your new device-transfer helper instead of raising `NotImplementedError`.
+- `Storage.__init__`: ask the device whether it supports the requested dtype before allocating or uploading, raising `TypeError` if not.
+- `_common_device`: verify that every input tensor's storage lives on the same device object as the first, raising `RuntimeError` on any mismatch.
 
 ---
 

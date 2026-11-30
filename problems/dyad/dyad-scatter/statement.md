@@ -63,6 +63,7 @@ class Tensor:
 - A 0-d `self` with a 0-d `source` counts as one axis of one element. A 0-d `index` counts as one element.
 - Shapes `index` along `dim`, expands it to `source.shape`, calls `_positions_along`, and writes with one `put_add` call. Unlike `scatter_`, an empty `index` still runs every check and bumps `_version`.
 - For an element of `index` outside `[0, self.shape[dim])`, negative indices do not wrap. Following PyTorch's kernels, out-of-range raises `RuntimeError` when `self` has two or more axes and `dim` is either the first (`0`) or the last (`self.ndim - 1`), and `IndexError` otherwise. Nothing is written when any check raises.
+- On empty edge cases where PyTorch skips validation (`scatter_(0, empty, 1e40)` and `zeros(0, 4).index_add_(0, [99], zeros(1, 4))`), `dyad` still checks scalar range and index bounds and raises `RuntimeError`.
 
 ## Example
 
@@ -91,7 +92,7 @@ Each row below starts from fresh zeros of the shown shape:
 - After each write, `self` and its whole storage are compared against PyTorch 2.15 exactly (using float values whose sums are exact in any order). For plain `scatter_` with repeated indices, a cell named several times must hold one of the values sent to it; no order is required.
 - All four dtypes are tested, including int64 wraparound and bool logical-or accumulation in `scatter_add_` and `index_add_`.
 - Tensors on different devices raise `RuntimeError`, including when `index` is empty.
-- On a device that counts calls, each non-empty write makes one `put` or `put_add` call, no single-element write, and no download. The tests also run on a device with opaque buffers.
+- On a device that counts calls, each non-empty write makes one `put` or `put_add` call, no single-element write, no download, and at most 2 single-element reads for `scatter_`/`scatter_add_` (at most 4 for `index_add_`). The tests also run on a device with opaque buffers.
 - No NumPy and no PyTorch in your file.
 
 ## Why this matters

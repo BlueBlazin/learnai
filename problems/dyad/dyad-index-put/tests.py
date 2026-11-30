@@ -768,6 +768,7 @@ def errors(ctx):
     n = make(dd, rng, (6,), "int64", layout="plain")
     n[0][:] = dd.tensor([0, 1, 2, 3, 4, 5])
     n[1][:] = torch.tensor([0, 1, 2, 3, 4, 5])
+    target = None
     for what, d_call, t_call in [
         ("`y[i] = y[0]` with i = dd.tensor([1, 1]): the value is a row of y", lambda: y[0].__setitem__(dd.tensor([1, 1]), y[0][0]), lambda: y[1].__setitem__(torch.tensor([1, 1]), y[1][0])),
         ("`y[i] = y` with i = dd.tensor([0, 1, 2])", lambda: y[0].__setitem__(dd.tensor([0, 1, 2]), y[0]), lambda: y[1].__setitem__(torch.tensor([0, 1, 2]), y[1])),
@@ -781,6 +782,16 @@ def errors(ctx):
         before, version = storage(target[0]), target[0]._version
         check.that(both(d_call, t_call, what, OVERLAP, OVERLAP) is None, f"the test is wrong: PyTorch accepts {what}")
         check_unchanged(target, before, version, what)
+    # Negative entries in an overlapping index tensor are wrapped into a new tensor by
+    # _split_index, so _check_no_overlap must inspect the original index tensors.
+    neg = dc.pair(dd, [-1, 0, 1], "int64")
+    for what, d_call, t_call in [
+        ("`n[n[:2]] = 9` for n = dd.tensor([-1, 0, 1]): negative index view of n", lambda: neg[0].__setitem__(neg[0][:2], 9), lambda: neg[1].__setitem__(neg[1][:2], 9)),
+        ("`n.index_put_((n[:2],), dd.tensor(9))` for n = dd.tensor([-1, 0, 1])", lambda: neg[0].index_put_((neg[0][:2],), dd.tensor(9)), lambda: neg[1].index_put_((neg[1][:2],), torch.tensor(9))),
+    ]:
+        before, version = storage(neg[0]), neg[0]._version
+        check.that(both(d_call, t_call, what, OVERLAP, OVERLAP) is None, f"the test is wrong: PyTorch accepts {what}")
+        check_unchanged(neg, before, version, what)
     # A value over another storage with the same elements is written.
     assign(dd, y, (Ix([1, 1]),), (y[0][0].clone(), y[1][0].clone()), name="y")
     # A write with a wrong element at the end of the index, or a value checked late: no cell is written.

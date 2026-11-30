@@ -432,6 +432,10 @@ def zero_d_and_empty(ctx):
     for index_shape, dtype, dim in [((0,), "int64", 0), ((0,), "float32", 1), ((0, 9), "int64", 0), ((2, 0, 5), "bool", 1), ((7, 0), "int64", -1)]:
         ran = gather(dd, x, dim, dc.random_pair(dd, rng, index_shape, dtype), EMPTY, parts=False)
         check.that(ran is not None, f"the test is wrong: PyTorch refuses an index of shape {index_shape}")
+    for dtype in ("int64", "bool"):
+        t_other = make(dd, rng, (3, 4), dtype)
+        ran = gather(dd, t_other, 0, dc.random_pair(dd, rng, (0, 4), "int64"), EMPTY, parts=False)
+        check.that(ran is not None, f"the test is wrong: PyTorch refuses empty-index gather on {dtype}")
     ran = gather(dd, s, 0, dc.random_pair(dd, rng, (0, 2), "float32"), EMPTY, name="s", parts=False)
     check.that(ran is not None, "the test is wrong: PyTorch refuses an empty index for a 0-d tensor")
     for dim in (2, -3):
@@ -536,6 +540,7 @@ def devices(ctx):
             index_shape[dim] = 4
             gather(dd, x, dim, dc.strided_pair(dd, rng, index_shape, "int64", device, draw=below(size)))
             select(dd, x, dim, dc.random_pair(dd, rng, (3,), "int64", device, draw=below(size)))
+        gather(dd, x, 0, dc.random_pair(dd, rng, (0, 2), "int64", device), EMPTY, parts=False)
     # An index on another device, in both directions. With one axis no arithmetic mixes the
     # two tensors, so the method has to compare the devices itself.
     x = make(dd, rng, (3, 4), "float32", device)
@@ -549,6 +554,8 @@ def devices(ctx):
         ("x.index_select(0, index) with x of shape (3, 4) on the device `opaque` and index on `python`", lambda: x[0].index_select(0, dd.tensor([2, 0]))),
         ("v.index_select(0, index) with v of shape (5,) on the device `opaque` and index on `python`", lambda: line[0].index_select(0, dd.tensor([4, 0]))),
         ("v.index_select(0, index) with v of shape (5,) on the device `python` and index on `opaque`", lambda: home[0].index_select(0, dd.tensor([4, 0], device=device))),
+        ("v.index_select(0, index) with an index of no elements on another device", lambda: line[0].index_select(0, dd.tensor([], dtype=dd.int64))),
+        ("v.index_select(0, index) with v on `python` and an empty index on `opaque`", lambda: home[0].index_select(0, dd.tensor([], dtype=dd.int64, device=device))),
     ]:  # fmt: skip
         expect(dd, call, (RuntimeError,), what, DEVICE)
 

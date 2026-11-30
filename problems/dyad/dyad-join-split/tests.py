@@ -291,6 +291,8 @@ def empties(ctx):
     # When every input has that shape, so has the result, and dim is not range-checked.
     join(dd, "cat", [none, none], rule=LEGACY)
     join(dd, "cat", [none, blank(dd, (0,), "int64")], 0, rule=LEGACY)
+    join(dd, "cat", [blank(dd, (0,), "int64")], rule=LEGACY)
+    join(dd, "cat", [blank(dd, (0,), "bool")], rule=LEGACY)
     join(dd, "cat", [none], rule=LEGACY)
     join(dd, "cat", [none, none], 5, rule=LEGACY)
     join(dd, "cat", [none, none], -5, rule=LEGACY)
@@ -385,6 +387,8 @@ def errors(ctx):
         ("split(0)", lambda v: v.split(0)), ("split(-1)", lambda v: v.split(-1)), ("split(0, 1)", lambda v: v.split(0, 1)),
         ("split([3, 3])", lambda v: v.split([3, 3])), ("split([3, 5])", lambda v: v.split([3, 5])), ("split([])", lambda v: v.split([])),
         ("split([8, -1])", lambda v: v.split([8, -1])), ("split([-1, 8])", lambda v: v.split([-1, 8])),
+        ("split([3.0, 4.0])", lambda v: v.split([3.0, 4.0])), ("split([3, 4.0])", lambda v: v.split([3, 4.0])),
+        ("split([True, False])", lambda v: v.split([True, False])),
         ("split(True)", lambda v: v.split(True)), ("split(2.0)", lambda v: v.split(2.0)), ("split(None)", lambda v: v.split(None)),
         ("split([7], 1)", lambda v: v.split([7], 1)), ("split(1, 2)", lambda v: v.split(1, 2)), ("split(1, -3)", lambda v: v.split(1, -3)),
         ("split([7], 2)", lambda v: v.split([7], 2)), ("chunk(0)", lambda v: v.chunk(0)), ("chunk(-1)", lambda v: v.chunk(-1)),
@@ -394,6 +398,10 @@ def errors(ctx):
     ]:  # fmt: skip
         ran = pieces(dd, x, shown, call, CUT_ERRORS)
         check.that(ran is None, f"the test is wrong: PyTorch accepts x.{shown}")
+    # Also test split([True, False]) on an axis of length 1 (where int(True) + int(False) == 1).
+    one_row = (x[0][:1], x[1][:1])
+    ran = pieces(dd, one_row, "split([True, False])", lambda v: v.split([True, False]), CUT_ERRORS, name="x[:1]")
+    check.that(ran is None, "the test is wrong: PyTorch accepts x[:1].split([True, False])")
     # Non-list/tuple tensors and non-int dim in cat and stack.
     for shown, d_call, t_call in [
         ("cat(a)", lambda: dd.cat(a[0]), lambda: torch.cat(a[1])),
@@ -510,21 +518,28 @@ def devices(ctx):
         join(dd, "cat", [a, b, a], 1)
         join(dd, "stack", [a, make(dd, rng, (2, 3, 4), second, device)], 2)
         join(dd, "cat", [a, (dd.zeros(0, device=device), torch.zeros(0))], rule=LEGACY)
+        join(dd, "cat", [blank(dd, (0,), dtype, device)], rule=LEGACY)
         split(dd, a, 3, 2)
         chunk(dd, a, 2, 1)
         unbind(dd, a, -1)
     here = make(dd, rng, (2, 3), "float32", device)
     there = make(dd, rng, (2, 3), "float32")
-    for fn in ("cat", "stack"):
+    for what, call in [
+        ("dd.cat of tensors on two devices", lambda: dd.cat([here[0], there[0]])),
+        ("dd.stack of tensors on two devices", lambda: dd.stack([here[0], there[0]])),
+        ("dd.cat with a (0,) tensor on another device", lambda: dd.cat([here[0], dd.zeros(0)])),
+        ("dd.cat with a leading (0,) tensor on another device", lambda: dd.cat([dd.zeros(0), here[0]])),
+        ("dd.cat of two (0,) tensors on different devices", lambda: dd.cat([dd.zeros(0, device=device), dd.zeros(0)])),
+    ]:
         try:
-            getattr(dd, fn)([here[0], there[0]])
+            call()
         except NotImplementedError:
             raise
         except RuntimeError:
             continue
         except Exception as error:  # noqa: BLE001
-            check.that(False, f"dd.{fn} of tensors on two devices: expected RuntimeError, got {type(error).__name__}; an operation on tensors of two devices raises RuntimeError, as in PyTorch")
-        check.that(False, f"dd.{fn} of tensors on two devices: expected RuntimeError, got a result; an operation on tensors of two devices raises RuntimeError, as in PyTorch")
+            check.that(False, f"{what}: expected RuntimeError, got {type(error).__name__}; an operation on tensors of two devices raises RuntimeError, as in PyTorch")
+        check.that(False, f"{what}: expected RuntimeError, got a result; an operation on tensors of two devices raises RuntimeError, as in PyTorch")
 
 
 @case("random joins and cuts (seeded)")

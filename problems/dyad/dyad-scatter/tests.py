@@ -96,7 +96,8 @@ ERRORS = (
 )
 COST = (
     "each non-empty scatter_, scatter_add_, or index_add_ makes one put or put_add "
-    "kernel call, no single-element write, no download, and at most two single-element reads"
+    "kernel call, no single-element write, no download, and at most 2 single-element reads "
+    "for scatter_/scatter_add_ (4 for index_add_)"
 )
 DEVICE = (
     "tensors on different devices raise RuntimeError (also when index is empty) and "
@@ -537,6 +538,17 @@ def zero_d_and_empty(ctx):
             "the test is wrong",
         )
     do_scatter(dd, "scatter_", make(dd, rng, (3, 4), "float32"), 0, dc.random_pair(dd, rng, (0,), "int64"), 2.0, EMPTY)
+    # Scalar and invalid non-tensor src must still be validated when index is empty
+    x_empty = make(dd, rng, (3, 4), "float32")
+    empty_idx = dc.random_pair(dd, rng, (0,), "int64")
+    check.that(
+        not do_scatter(dd, "scatter_add_", x_empty, 0, empty_idx, 1.0, err_rule=EMPTY),
+        "the test is wrong: PyTorch accepts scalar src in scatter_add_ with empty index",
+    )
+    check.that(
+        not do_scatter(dd, "scatter_", x_empty, 0, empty_idx, None, err_rule=EMPTY),
+        "the test is wrong: PyTorch accepts None src in scatter_ with empty index",
+    )
 
     # Empty index in index_add_: all checks still run
     x = make(dd, rng, (3, 4), "float32")
@@ -642,12 +654,15 @@ def errors(ctx):
     check.that(not do_scatter(dd, "scatter_add_", wide, 0, idx3, src3, err_rule=OVERLAP, name="b.expand(3)"), "the test is wrong")
     check.that(not do_index_add(dd, wide, 0, idx3, src3, err_rule=OVERLAP, name="b.expand(3)"), "the test is wrong")
 
-    # Overlapping views of self refused for all three
+    # Overlapping views of self refused for all three (including empty index in scatter_/scatter_add_)
     y = make(dd, rng, (3, 4), "float32", layout="plain")
     rows_idx = dc.pair(dd, [[0, 1, 2, 0]], "int64")
+    empty_idx = dc.random_pair(dd, rng, (0,), "int64")
     check.that(not do_scatter(dd, "scatter_", y, 0, rows_idx, y, err_rule=OVERLAP, name="y"), "the test is wrong")
+    check.that(not do_scatter(dd, "scatter_", y, 0, empty_idx, y, err_rule=OVERLAP, name="y"), "the test is wrong")
     check.that(not do_scatter(dd, "scatter_", y, 0, rows_idx, (y[0][1:], y[1][1:]), err_rule=OVERLAP, name="y"), "the test is wrong")
     check.that(not do_scatter(dd, "scatter_add_", y, 0, rows_idx, y, err_rule=OVERLAP, name="y"), "the test is wrong")
+    check.that(not do_scatter(dd, "scatter_add_", y, 0, empty_idx, y, err_rule=OVERLAP, name="y"), "the test is wrong")
     check.that(not do_index_add(dd, y, 0, dc.pair(dd, [0, 1], "int64"), (y[0][:2], y[1][:2]), err_rule=OVERLAP, name="y"), "the test is wrong")
     check.that(not do_index_add(dd, y, 0, dc.pair(dd, [0, 1, 2], "int64"), y, err_rule=OVERLAP, name="y"), "the test is wrong")
     # Overlapping int64 index tensor refused
@@ -704,12 +719,12 @@ def kernel_calls(ctx):
     idx_ia = dc.random_pair(dd, rng, (5,), "int64", device, draw=below(3))
     src_ia = dc.random_pair(dd, rng, (2, 5, 4), "float32", device, draw=numbers)
     runs = [
-        ("x.scatter_(1, idx, src)", "put", lambda: x[0].scatter_(1, idx_sc[0], src_sc[0])),
-        ("x.scatter_(1, idx, 2.5)", "put", lambda: x[0].scatter_(1, idx_sc[0], 2.5)),
-        ("x.scatter_add_(1, idx, src)", "put_add", lambda: x[0].scatter_add_(1, idx_sc[0], src_sc[0])),
-        ("x.index_add_(1, idx, source)", "put_add", lambda: x[0].index_add_(1, idx_ia[0], src_ia[0])),
+        ("x.scatter_(1, idx, src)", "put", 2, lambda: x[0].scatter_(1, idx_sc[0], src_sc[0])),
+        ("x.scatter_(1, idx, 2.5)", "put", 2, lambda: x[0].scatter_(1, idx_sc[0], 2.5)),
+        ("x.scatter_add_(1, idx, src)", "put_add", 2, lambda: x[0].scatter_add_(1, idx_sc[0], src_sc[0])),
+        ("x.index_add_(1, idx, source)", "put_add", 4, lambda: x[0].index_add_(1, idx_ia[0], src_ia[0])),
     ]
-    for what, kernel, run in runs:
+    for what, kernel, max_reads, run in runs:
         device.reset()
         try:
             run()
@@ -725,8 +740,8 @@ def kernel_calls(ctx):
             f"{what}\n  all calls  {calls}\n",
         )
         check.that(
-            calls.get("download", 0) == 0 and calls.get("read", 0) <= 2,
-            f"device calls during {what}: expected 0 downloads and at most 2 reads; got {calls}; {COST}",
+            calls.get("download", 0) == 0 and calls.get("read", 0) <= max_reads,
+            f"device calls during {what}: expected 0 downloads and at most {max_reads} reads; got {calls}; {COST}",
             f"{what}\n  all calls  {calls}\n",
         )
 

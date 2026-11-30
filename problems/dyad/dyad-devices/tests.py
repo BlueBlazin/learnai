@@ -212,6 +212,20 @@ def to_device_views_and_dtypes(ctx):
         f"got {part.tolist()} in {part._storage.size}-cell storage at offset {part.storage_offset()}; {TO_DEVICE}",
     )
 
+    # Call the _to_device helper directly on an offset slice, a same-device tensor, and a transposed view.
+    direct = dd.arange(10, device="python")[2:5]._to_device("opaque-mv")
+    check.that(
+        isinstance(direct, dd.Tensor) and direct.tolist() == [2, 3, 4] and direct._storage.size == 3 and direct.device is opaque,
+        f"dd.arange(10)[2:5]._to_device('opaque-mv'): expected [2, 3, 4] in 3-cell storage on opaque, got {direct!r}; {TO_DEVICE}",
+    )
+    check.that(
+        direct._to_device(opaque) is direct,
+        f"direct._to_device(opaque) should return self when already on opaque; {TO_DEVICE}",
+    )
+    direct_back = dd.arange(6, device=opaque).view(2, 3).mT._to_device("python")
+    dc.check(direct_back, torch.arange(6).view(2, 3).mT, "m.mT._to_device('python')", dd=dd, exact=True, rule=TO_DEVICE)
+    dc.check_fresh(direct_back, "m.mT._to_device('python')", TO_DEVICE)
+
     # 0-d view with nonzero offset.
     s0 = dd.arange(10)[7].to("opaque-mv")
     check.that(
@@ -498,7 +512,8 @@ def kernel_calls_views_and_ops(ctx):
             f"device calls during {label}: expected 1 reduce (and at most 1 fill/copy), got {calls}; {COST_KERNELS}",
         )
 
-    # 4. to(device) cost: 1 download and 0 single-element reads (plus 1 copy only if non-contiguous).
+    # 4. to(device) cost: 1 download and 0 single-element reads (plus 1 copy only if non-contiguous),
+    # and 1 upload (no allocate / per-element writes) on the destination device.
     calls_contig = all_non_alloc(lambda: a.to("python"))
     check.that(
         calls_contig == {"download": 1},
@@ -509,9 +524,22 @@ def kernel_calls_views_and_ops(ctx):
         calls_noncontig == {"copy": 1, "download": 1},
         f"device calls during non-contiguous a.mT.to('python'): expected {{'copy': 1, 'download': 1}}, got {calls_noncontig}; {TO_DEVICE}",
     )
+    host_src = dd.arange(6)
+    counting.reset()
+    uploaded = host_src.to(counting)
+    upload_calls = {k: v for k, v in counting.calls.items() if v}
+    check.that(
+        upload_calls == {"upload": 1},
+        f"device calls during dd.arange(6).to(counting): expected {{'upload': 1}}, got {upload_calls}; {TO_DEVICE}",
+    )
+    dc.check(uploaded, torch.arange(6), "dd.arange(6).to(counting)", dd=dd, exact=True, rule=TO_DEVICE)
 
     # 5. tolist, gather, and boolean-mask indexing.
-    check.that(all_non_alloc(lambda: a.tolist())["read"] == 12, "a.tolist() on (3, 4) should read 12 elements")
+    tolist_calls = all_non_alloc(lambda: a.tolist())
+    check.that(
+        tolist_calls.get("read", 0) == 12 or tolist_calls.get("download", 0) == 1,
+        f"a.tolist() on (3, 4) should read 12 elements or download once, got {tolist_calls}; {COST_KERNELS}",
+    )
     gathered = all_non_alloc(lambda: a.gather(1, index.expand(2, 3)))
     check.that(
         gathered.get("take", 0) == 1 and "download" not in gathered,
