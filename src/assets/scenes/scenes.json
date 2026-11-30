@@ -82,5 +82,9 @@
   {
     "slug": "ship",
     "accent": "#ebae23"
+  },
+  {
+    "slug": "campfire",
+    "accent": "#ce4f18"
   }
 ]
