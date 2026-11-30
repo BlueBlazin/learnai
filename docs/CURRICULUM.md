@@ -1853,7 +1853,7 @@ cleanly, which is why every batch gets a cold review.
 
 **Re-cut to the size budget (2026-11-30).** The table and paragraphs above are the first
 cut, 16 lessons by mechanism. After the owner opened lesson 10 (see the size budget in
-11.2) the chain was re-cut to 27 lessons; `libraries/dyad/chain.toml` is the record of
+11.2) the chain was re-cut to 28 lessons; `libraries/dyad/chain.toml` is the record of
 which lesson owns which definition. The paragraphs above still describe the mechanisms
 and the mutants; the column "from" says which paragraph a lesson's content comes from.
 Difficulty is scored per lesson when it is written.

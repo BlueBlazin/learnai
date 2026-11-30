@@ -11,6 +11,8 @@ core = [
     "dyad-write-element",
     "dyad-index-newaxis",
     "dyad-permute-squeeze",
+    "dyad-strided-loop",
+    "dyad-factories",
     "dyad-contiguity",
     "dyad-as-strided",
     "dyad-expand-broadcast",

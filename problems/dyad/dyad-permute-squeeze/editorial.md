@@ -85,4 +85,4 @@ PyTorch's `permute` is in `aten/src/ATen/native/TensorShape.cpp`. The function i
 
 Your `Tensor` has one layout, a strided view of a dense storage, so the pair "size and stride" is the whole description of an axis. PyTorch's front end serves several layouts under one API, and the stride arithmetic of this lesson is the branch for the dense one.
 
-One more thing is the same in both: every one of these functions ends in the general constructor of a view. PyTorch's is `as_strided`, yours is `_make_view`. Lesson 5 makes that constructor public and builds two more views on it.
+One more thing is the same in both: every one of these functions ends in the general constructor of a view. PyTorch's is `as_strided`, yours is `_make_view`. The last lesson of the memory group makes that constructor public and builds two more views on it.

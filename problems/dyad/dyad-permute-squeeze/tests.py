@@ -1,4 +1,4 @@
-"""Tests for dyad-permute-squeeze, lesson 3 of the chain `dyad`.
+"""Tests for dyad-permute-squeeze, a lesson of the chain `dyad`.
 
 Every result is compared with PyTorch on its record (shape, strides, offset), its
 values, whether it shares the storage of the tensor it came from, and `_base`. The

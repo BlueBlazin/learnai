@@ -1,8 +1,8 @@
-This lesson has no new machinery. `as_strided` is the `_make_view` of lesson 2 with one check in front of it, and the check is the address formula of lesson 1 evaluated at one index. Which index of a view has the largest position when no stride is negative? Lesson 4's odometer ends on it.
+This lesson has no new machinery. `as_strided` is your `_make_view` with one check in front of it, and the check is the address formula evaluated at one index. Which index of a view has the largest position when no stride is negative? The odometer of `strided_positions` ends on it.
 
 ---
 
-For `unfold`, do what the statement does for the diagonal, and what lesson 2 did for a slice: write the address of one element of the result with the formula of lesson 1, then sort the terms by the index they multiply. The statement says which element of `self` the element `[..., w, ..., j]` is. Whatever multiplies `w` is the stride of the window axis, whatever multiplies `j` is the stride of the new last axis, and what multiplies neither belongs to the offset.
+For `unfold`, do what the statement does for the diagonal, and what the lesson on indexing did for a slice: write the address of one element of the result with the address formula, then sort the terms by the index they multiply. The statement says which element of `self` the element `[..., w, ..., j]` is. Whatever multiplies `w` is the stride of the window axis, whatever multiplies `j` is the stride of the new last axis, and what multiplies neither belongs to the offset.
 
 ---
 

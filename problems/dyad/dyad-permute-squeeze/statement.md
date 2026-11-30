@@ -1,13 +1,16 @@
-After this lesson your library can reorder the axes of a tensor with `permute`, `transpose`, and `mT`, and remove or add axes of size 1 with `squeeze` and `unsqueeze`. Each returns a view. This is lesson 3 of 16, in the memory group.
+After this lesson your library can reorder the axes of a tensor with `permute`, `transpose`, and `mT`, and remove or add axes of size 1 with `squeeze` and `unsqueeze`. Each returns a view. This lesson is in the memory group.
 
 ## What is already in your file
 
 The five stubs of this lesson are at the end of your `Tensor` class, under the comment line `# ---- dyad-permute-squeeze ----`. They use:
 
-- `Tensor._make_view(shape, strides, offset)` from lesson 2 returns a tensor over the same storage and sets `_base` to the root. Every function of this lesson ends in one call of it.
+- `Tensor._make_view(shape, strides, offset)`, which you wrote for indexing. It returns a tensor over the same storage and sets `_base` to the root. Every function of this lesson ends in one call of it.
 - The record of a tensor: `shape`, `_strides`, `_offset`.
-- `_normalize_dim(dim, ndim)` (given) wraps a negative axis number and raises PyTorch's `IndexError` when it is outside `[-ndim, ndim - 1]`. For `ndim = 0` it accepts 0 and -1.
-- `_unpack(args)` (given) lets a method take its numbers as separate arguments or as one sequence: it turns both `(2, 0, 1)` and `((2, 0, 1),)` into `(2, 0, 1)`.
+
+Two helpers arrive complete with this lesson, under `# ---- dyad-permute-squeeze (given) ----` above the `Tensor` class:
+
+- `_normalize_dim(dim, ndim)` wraps a negative axis number and raises PyTorch's `IndexError` when it is outside `[-ndim, ndim - 1]`. For `ndim = 0` it accepts 0 and -1.
+- `_unpack(args)` lets a method take its numbers as separate arguments or as one sequence: it turns both `(2, 0, 1)` and `((2, 0, 1),)` into `(2, 0, 1)`, and raises `TypeError` for an entry that is not an integer.
 
 ## Mental model
 
@@ -65,7 +68,7 @@ $$
 \end{cases}
 $$
 
-with `shape` and `strides` those of `self` and `dim` already made non-negative. This is the number of cells that the axis now following the new one spans. It is the stride the new axis would have if the tensor had been built with that shape in row-major order: a contiguous `(2, 3, 4)` tensor has strides `(12, 4, 1)`, `unsqueeze(1)` gives `(12, 12, 4, 1)`, and those are the contiguous strides of `(2, 1, 3, 4)`. Indexing with `None` in lesson 2 uses the same rule.
+with `shape` and `strides` those of `self` and `dim` already made non-negative. This is the number of cells that the axis now following the new one spans. It is the stride the new axis would have if the tensor had been built with that shape in row-major order: a contiguous `(2, 3, 4)` tensor has strides `(12, 4, 1)`, `unsqueeze(1)` gives `(12, 12, 4, 1)`, and those are the contiguous strides of `(2, 1, 3, 4)`. Indexing with `None` uses the same rule.
 
 ## Example
 
@@ -108,6 +111,6 @@ x[1, 2, 3].item()   # -1
 
 ## Why this matters
 
-Model code permutes constantly. Attention turns `(B, T, H, D)` into `(B, H, T, D)` with one `transpose`. A linear layer multiplies by `W.mT`. Image code moves channels between the second and the last axis. In PyTorch each of these is free, a new record of a few integers, and the bill arrives later: the result is no longer in row-major order, so `view` may refuse it and a kernel that wants dense memory has to copy it first. Lessons 4 and 7 are about that bill.
+Model code permutes constantly. Attention turns `(B, T, H, D)` into `(B, H, T, D)` with one `transpose`. A linear layer multiplies by `W.mT`. Image code moves channels between the second and the last axis. In PyTorch each of these is free, a new record of a few integers, and the bill arrives later: the result is no longer in row-major order, so `view` may refuse it and a kernel that wants dense memory has to copy it first. The lessons on contiguity and on `view` are about that bill.
 
 `unsqueeze` and `squeeze` are how shapes are lined up for broadcasting, and a bare `squeeze()` is a classic source of bugs: it also removes a batch axis that happens to have size 1.

@@ -1,0 +1,16 @@
+id = "dyad-factories"
+title = "`zeros`, `full`, `ones`, `arange`"
+track = "dyad"
+order = 80
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property", "cost"]
+tags = ["factories", "arange", "dtypes", "devices", "from-scratch"]
+prerequisites = ["dyad-strided-loop"]
+requires = "cpu"
+entry = ["zeros", "full", "ones", "arange"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

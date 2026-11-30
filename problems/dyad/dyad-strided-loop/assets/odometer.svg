@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 180">
   <title>The odometer walks a view that is not contiguous</title>
-  <desc>Eight frames follow the positions of a view with offset 1, shape (2, 3), and strides (2, 4) over twelve cells. Each visited cell is copied into a new storage.</desc>
-  <!-- Geometry: 12 storage cells and 6 cells of the copy, width 34, gap 2, x = 25 + 36 i. Cell p of the storage holds the number p. -->
-  <!-- Outside the step groups: the record of the view and the names of the two storages. -->
+  <desc>Eight frames follow the positions of a view with offset 1, shape (2, 3), and strides (2, 4). The lower row lists them as they are yielded.</desc>
+  <!-- Geometry: 12 storage cells and 6 cells of the list of positions, width 34, gap 2, x = 25 + 36 i. Cell p of the storage holds the number p. -->
+  <!-- Outside the step groups: the record of the view and the names of the two rows. -->
   <text x="25" y="22" font-size="13" style="font-family: var(--figure-mono)">v: offset 1, shape (2, 3), strides (2, 4)</text>
   <text x="455" y="22" font-size="13" text-anchor="end" style="fill: var(--figure-muted)">storage of x</text>
-  <text x="253" y="113.5" font-size="13" style="fill: var(--figure-muted)">storage of v.clone()</text>
+  <text x="253" y="113.5" font-size="13" style="fill: var(--figure-muted)">positions yielded</text>
   <g id="step-1">
     <desc>The walk starts at index (0, 0), whose position is the offset, 1.</desc>
     <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">

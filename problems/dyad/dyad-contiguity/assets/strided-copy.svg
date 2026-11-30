@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 134">
+  <title>The strided copy of a view into a new storage</title>
+  <desc>A view with offset 1, shape (2, 3), and strides (2, 4) covers six of twelve cells. Its clone holds those six in row-major order.</desc>
+  <!-- Geometry: 12 storage cells and 6 cells of the copy, width 34, gap 2, x = 25 + 36 i. Cell p of the storage holds the number p. -->
+  <text x="25" y="22" font-size="13" style="font-family: var(--figure-mono)">v: offset 1, shape (2, 3), strides (2, 4)</text>
+  <text x="455" y="22" font-size="13" text-anchor="end" style="fill: var(--figure-muted)">storage of x</text>
+  <text x="253" y="113.5" font-size="13" style="fill: var(--figure-muted)">storage of v.clone()</text>
+  <g fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.45">
+    <rect x="25" y="40" width="34" height="26" rx="4"/>
+    <rect x="97" y="40" width="34" height="26" rx="4"/>
+    <rect x="169" y="40" width="34" height="26" rx="4"/>
+    <rect x="241" y="40" width="34" height="26" rx="4"/>
+    <rect x="313" y="40" width="34" height="26" rx="4"/>
+    <rect x="385" y="40" width="34" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="61" y="40" width="34" height="26" rx="4"/>
+    <rect x="133" y="40" width="34" height="26" rx="4"/>
+    <rect x="205" y="40" width="34" height="26" rx="4"/>
+    <rect x="277" y="40" width="34" height="26" rx="4"/>
+    <rect x="349" y="40" width="34" height="26" rx="4"/>
+    <rect x="421" y="40" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="42" y="57.5" style="fill: var(--figure-muted)">0</text>
+    <text x="78" y="57.5">1</text>
+    <text x="114" y="57.5" style="fill: var(--figure-muted)">2</text>
+    <text x="150" y="57.5">3</text>
+    <text x="186" y="57.5" style="fill: var(--figure-muted)">4</text>
+    <text x="222" y="57.5">5</text>
+    <text x="258" y="57.5" style="fill: var(--figure-muted)">6</text>
+    <text x="294" y="57.5">7</text>
+    <text x="330" y="57.5" style="fill: var(--figure-muted)">8</text>
+    <text x="366" y="57.5">9</text>
+    <text x="402" y="57.5" style="fill: var(--figure-muted)">10</text>
+    <text x="438" y="57.5">11</text>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="25" y="96" width="34" height="26" rx="4"/>
+    <rect x="61" y="96" width="34" height="26" rx="4"/>
+    <rect x="97" y="96" width="34" height="26" rx="4"/>
+    <rect x="133" y="96" width="34" height="26" rx="4"/>
+    <rect x="169" y="96" width="34" height="26" rx="4"/>
+    <rect x="205" y="96" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="42" y="113.5">1</text>
+    <text x="78" y="113.5">5</text>
+    <text x="114" y="113.5">9</text>
+    <text x="150" y="113.5">3</text>
+    <text x="186" y="113.5">7</text>
+    <text x="222" y="113.5">11</text>
+  </g>
+</svg>

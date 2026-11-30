@@ -1,0 +1,16 @@
+id = "dyad-strided-loop"
+title = "The Strided Loop"
+track = "dyad"
+order = 70
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["strides", "kernels", "devices", "iteration", "from-scratch"]
+prerequisites = ["dyad-permute-squeeze"]
+requires = "cpu"
+entry = ["strided_positions", "PythonDevice"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

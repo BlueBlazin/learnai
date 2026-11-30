@@ -1,12 +1,12 @@
-"""Tests for dyad-as-strided, lesson 5 of the chain `dyad` and the milestone of its memory group.
+"""Tests for dyad-as-strided, the milestone of the memory group of the chain `dyad`.
 
 Every result is compared with PyTorch on its record (shape, strides, offset),
 contiguity, values, whether it shares the storage of the tensor it came from, and
 `_base`. The check that the result is a view comes first, so that a copy is reported
 as a copy.
 
-The hidden cases are the gauntlet: seeded random chains of every view operation of
-lessons 2 to 5, compared with PyTorch after every operation. Each generated call is one
+The hidden cases are the gauntlet: seeded random chains of every view operation of the
+memory group, compared with PyTorch after every operation. Each generated call is one
 whose result the statements of those lessons define: `permute` always names every axis
 (`permute(())` on a 0-d tensor), and the arguments that PyTorch refuses are ones for
 which a statement names the error. Negative sizes and storage offsets are refused in the
@@ -80,7 +80,7 @@ UNFOLD = (
 SHARED = "a write through a view lands in the storage that the base and every other view read"
 CONTIGUOUS = "contiguous() returns the tensor itself when it is contiguous, else a copy"
 # The rule of each kind of operation that `random_op` makes. The sentences for the
-# operations of lessons 2 to 4 are the ones the cases of those lessons print.
+# operations of earlier lessons are the ones the cases of those lessons print.
 OP_RULES = {
     "index": (
         "an integer i on an axis adds i * stride to the offset and removes the axis; a slice "
@@ -236,7 +236,7 @@ def index_text(index):
 
 
 def random_index(rng, shape):
-    """A random basic index of lesson 2: integers, slices with steps, None, and `...`."""
+    """A random basic index: integers, slices with steps, None, and `...`."""
 
     def maybe(value, p=0.3):
         return None if rng.random() < p else value
@@ -274,7 +274,7 @@ def _random_op(rng, kind, ndim, shape):
         dims = list(range(ndim))
         rng.shuffle(dims)
         dims = [k - ndim if rng.random() < 0.3 else k for k in dims]
-        if not dims:  # a 0-d tensor: the spelling of lesson 3, never `permute()`
+        if not dims:  # a 0-d tensor: the spelling its lesson defines, never `permute()`
             return (lambda x: x.permute(())), ".permute(())"
         if rng.random() < 0.5:
             return (lambda x: x.permute(dims)), f".permute({dims})"
@@ -326,7 +326,7 @@ def _random_op(rng, kind, ndim, shape):
 
 
 def random_op(rng, ndim, shape):
-    """One random view operation of lessons 2 to 5: `(call, text, kind)`."""
+    """One random view operation of the memory group: `(call, text, kind)`."""
     kind = rng.choice(
         ["index", "permute", "transpose", "mT", "squeeze", "unsqueeze", "contiguous"]
         + ["as_strided", "diagonal", "diagonal", "unfold", "unfold"]
@@ -678,7 +678,7 @@ def random_records(ctx):
         apply(lambda x: x.as_strided(*args), d_view, t_view, what, (d, t), rule)
 
 
-@case("the gauntlet: random chains of every view operation of lessons 2 to 5 on random shapes")
+@case("the gauntlet: random chains of every view operation of the memory group on random shapes")
 def gauntlet(ctx):
     dd = ctx.solution
     rng = random.Random(ctx.seed)

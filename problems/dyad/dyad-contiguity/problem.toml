@@ -3,13 +3,13 @@ title = "Contiguity and the Strided Copy"
 track = "dyad"
 order = 90
 difficulty = "medium"
-level = 3
+level = 1
 frameworks = ["python"]
 judges = ["numeric", "property", "cost"]
-tags = ["contiguity", "strides", "kernels", "devices", "from-scratch"]
-prerequisites = ["dyad-permute-squeeze"]
+tags = ["contiguity", "strides", "kernels", "copy", "from-scratch"]
+prerequisites = ["dyad-factories"]
 requires = "cpu"
-entry = ["strided_positions", "PythonDevice", "Tensor", "zeros", "full", "ones", "arange"]
+entry = ["PythonDevice", "Tensor"]
 time_limit_s = 10
 chain = "dyad"
 # The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
