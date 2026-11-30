@@ -1,7 +1,7 @@
 id = "dyad-permute-squeeze"
 title = "Permute, Squeeze, Unsqueeze"
 track = "dyad"
-order = 30
+order = 60
 difficulty = "easy"
 level = 3
 frameworks = ["python"]

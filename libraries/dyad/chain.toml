@@ -17,88 +17,175 @@
 #
 # The reference library of a lesson is dyad.py with the `pieces` and `given` of all
 # later lessons removed: it imports, and the tests of that lesson and of the earlier
-# ones pass.
+# ones pass (`python check_prefix.py` in this directory checks it for every lesson).
 #
-# Hand-off lines. Three functions hand off to a later lesson in simple statements that
+# The size budget (docs/CURRICULUM.md 11.2). A lesson has one new mechanism, at most
+# about 10 functions to write, of which at most about 6 need thought, and no more
+# behavior than a statement of about 1,500 words can specify. A lesson over the limits
+# is cut in two. Given code enters in the lesson that first uses it, except the fixed
+# layout (dtypes, `View`, `Device`, the device registry), which the judge's kit needs
+# from the first lesson.
+#
+# Given wrappers. A one-line method that only forwards to a helper the learner writes is
+# `given` in the lesson of that helper, once the learner has written two or three like
+# it: `__radd__`, `__mul__`, `log` in dyad-elementwise; `__ne__`, `__ge__`, `logical_or`
+# in dyad-comparisons; `sub_`, `__isub__` in dyad-inplace; `amin` in dyad-reductions.
+# Where a wrapper is the mirror of a piece and shows its whole body (`min` for `max`,
+# `any` for `all`, `argmin` for `argmax`), both stay pieces.
+#
+# Hand-off lines. Four functions hand off to a later lesson in simple statements that
 # end with that lesson's id as a comment (`return self._getitem_tensors(index)
-# # dyad-index-tensors`): `Tensor.__getitem__` (to dyad-index-tensors),
-# `Tensor.__setitem__` (to dyad-index-tensors and dyad-inplace), and `Tensor.to` (to
-# dyad-devices). In the reference and starter of every lesson before the marked one,
-# such a line is `raise NotImplementedError  # <lesson id>`. The marked lesson lists
-# the function under `extends`, and its starter keeps the function complete with those
-# stub lines for the learner to replace. A lesson id on an `if` line
-# (`Storage.__init__`, to dyad-devices) is only a note: the line stays in every
-# lesson, and the starter of the lesson that extends the function stubs it whole.
+# # dyad-index-tensors`):
+#
+#   Tensor.__getitem__   to dyad-index-newaxis (an index with `None` or `...`) and to
+#                        dyad-index-tensors (an index with a list, a tuple, or a tensor)
+#   Tensor.__setitem__   to dyad-inplace (a tensor value; a number into a view that has
+#                        axes) and to dyad-index-put (an index with a list or a tensor)
+#   _binary_op           to dyad-comparisons (the dtype rule of the comparisons and of
+#                        the logical operators: two lines)
+#   Tensor.to            to dyad-devices
+#
+# In the reference and starter of every lesson before the marked one, such a line is
+# `raise NotImplementedError  # <lesson id>`. The marked lesson lists the function under
+# `extends`, and its starter keeps the function complete with those stub lines for the
+# learner to replace. A lesson id on an `if` line (`Storage.__init__`, to dyad-devices)
+# is only a note: the line stays in every lesson, and the starter of the lesson that
+# extends the function stubs it whole.
+#
+# A case of an early lesson that takes a hand-off path must pass on the files of later
+# lessons too, because a submit of a later lesson reruns it: it accepts
+# `NotImplementedError` with nothing written, or the result PyTorch gives.
 #
 # A piece uses the public interface of earlier pieces, the fixed data layout
 # (`_storage`, `shape`, `_strides`, `_offset`, `_base`, `Storage` fields), and the
-# `given` names. Five private or device-side helpers are also used by later lessons, so
-# a learner's file must keep their names and meaning:
+# `given` names. These private or device-side helpers are also used by later lessons,
+# so a learner's file must keep their names and meaning:
 #
 #   _contiguous_strides         dyad-storage-and-strides, used by dyad-view-reshape
-#   _scalar_dtype               dyad-storage-and-strides, used by dyad-contiguity, dyad-dtypes
+#   _scalar_dtype               dyad-from-nested-lists, used by dyad-factories, dyad-dtypes
 #   Tensor._make_view           dyad-index-views, used by every lesson that makes views
-#   strided_positions           dyad-contiguity, used by the kernels of every later lesson
-#   _check_no_internal_overlap  dyad-inplace, used by dyad-index-tensors
+#   strided_positions           dyad-strided-loop, used by the kernels of every later lesson
+#   _check_no_internal_overlap  dyad-overlap, used by dyad-inplace, dyad-index-put
+#   _check_no_partial_overlap   dyad-overlap, used by dyad-inplace
+#   _checked_index              dyad-index-tensors, used by dyad-gather
+#   _axis_positions             dyad-index-tensors, used by dyad-gather
+#   _split_index                dyad-index-tensors, used by dyad-index-put
+#   _index_positions            dyad-index-tensors, used by dyad-index-put
+#   _positions_along            dyad-gather, used by dyad-index-put
 
 id = "dyad"
 module = "dyad"
 
 [[lesson]]
-id = "dyad-storage-and-strides"
+id = "dyad-device-memory"
 order = 10
-title = "Storage, Shape, and Strides"
+title = "A Device and Its Memory"
 pieces = [
-    "PythonDevice", "PythonDevice.allocate", "PythonDevice.upload", "PythonDevice.download",
-    "PythonDevice.read", "PythonDevice.write", "Storage", "_contiguous_strides",
-    "_scalar_dtype", "Tensor", "Tensor.__init__", "Tensor.dtype", "Tensor.ndim",
-    "Tensor._version", "Tensor.dim", "Tensor.size", "Tensor.stride", "Tensor.storage_offset",
-    "Tensor.numel", "Tensor.__len__", "Tensor.item", "Tensor.__bool__", "Tensor.tolist",
-    "_flatten_nested", "tensor",
+    "PythonDevice", "Storage", "PythonDevice.allocate", "PythonDevice.upload",
+    "PythonDevice.download", "PythonDevice.read", "PythonDevice.write",
 ]
 extends = []
 given = [
     "DType", "float32", "float64", "int64", "bool", "_PYTHON_TYPE", "View", "Device",
-    "_devices", "_find_device", "_normalize_dim", "_unpack", "_has_tensor_index",
-    "_format_tensor", "Tensor.__repr__",
+    "_devices", "_find_device",
 ]
 
 [[lesson]]
-id = "dyad-index-views"
+id = "dyad-storage-and-strides"
 order = 20
-title = "Indexing Makes Views"
+title = "Storage, Shape, and Strides"
 pieces = [
-    "Tensor._make_view", "Tensor.__getitem__", "Tensor.__index__", "Tensor.__setitem__",
+    "_contiguous_strides", "Tensor", "Tensor.__init__", "Tensor.dtype", "Tensor.ndim",
+    "Tensor.size", "Tensor.stride", "Tensor.storage_offset", "Tensor.numel", "Tensor.item",
+    "Tensor.__bool__", "Tensor.tolist",
+]
+extends = []
+given = [
+    "_normalize_dim", "_format_tensor", "Tensor.__repr__", "Tensor._version", "Tensor.dim",
+    "Tensor.__len__",
+]
+
+[[lesson]]
+id = "dyad-from-nested-lists"
+order = 30
+title = "Tensors from Nested Lists"
+pieces = [
+    "_flatten_nested", "_scalar_dtype", "tensor",
 ]
 extends = []
 given = []
 
 [[lesson]]
+id = "dyad-index-views"
+order = 40
+title = "Indexing Makes Views"
+pieces = [
+    "Tensor._make_view", "Tensor.__getitem__",
+]
+extends = []
+given = [
+    "_has_tensor_index",
+]
+
+[[lesson]]
+id = "dyad-index-newaxis"
+order = 50
+title = "`None`, `...`, and Writing One Element"
+pieces = [
+    "Tensor._getitem_new_axes", "Tensor.__index__", "Tensor.__setitem__",
+]
+extends = [
+    "Tensor.__getitem__",
+]
+given = []
+
+[[lesson]]
 id = "dyad-permute-squeeze"
-order = 30
+order = 60
 title = "Permute, Squeeze, Unsqueeze"
 pieces = [
     "Tensor.permute", "Tensor.transpose", "Tensor.mT", "Tensor.squeeze", "Tensor.unsqueeze",
 ]
 extends = []
+given = [
+    "_unpack",
+]
+
+[[lesson]]
+id = "dyad-strided-loop"
+order = 70
+title = "The Strided Loop"
+pieces = [
+    "strided_positions", "PythonDevice.fill",
+]
+extends = []
 given = []
 
 [[lesson]]
-id = "dyad-contiguity"
-order = 40
-title = "Contiguity and the Strided Copy"
+id = "dyad-factories"
+order = 80
+title = "`zeros`, `full`, `ones`, `arange`"
 pieces = [
-    "strided_positions", "PythonDevice.fill", "PythonDevice.copy", "Tensor.is_contiguous",
-    "Tensor.clone", "Tensor.contiguous", "zeros", "full", "ones", "arange",
+    "zeros", "full", "ones", "arange",
 ]
 extends = []
 given = [
-    "Tensor._operand", "rand", "randn",
+    "rand", "randn", "Tensor._operand",
 ]
 
 [[lesson]]
+id = "dyad-contiguity"
+order = 90
+title = "Contiguity and the Strided Copy"
+pieces = [
+    "PythonDevice.copy", "Tensor.is_contiguous", "Tensor.clone", "Tensor.contiguous",
+]
+extends = []
+given = []
+
+[[lesson]]
 id = "dyad-as-strided"
-order = 50
+order = 100
 title = "Every View Is `as_strided`"
 pieces = [
     "Tensor.as_strided", "Tensor.diagonal", "Tensor.unfold",
@@ -108,66 +195,172 @@ given = []
 
 [[lesson]]
 id = "dyad-expand-broadcast"
-order = 60
+order = 110
 title = "Expand and Broadcasting"
 pieces = [
-    "Tensor.expand", "broadcast_shapes", "broadcast_to", "broadcast_tensors",
+    "broadcast_shapes", "broadcast_to", "broadcast_tensors", "Tensor.expand",
 ]
 extends = []
 given = []
 
 [[lesson]]
 id = "dyad-view-reshape"
-order = 70
+order = 120
 title = "`view` and `reshape`"
 pieces = [
-    "Tensor.view", "Tensor.reshape", "Tensor.flatten", "Tensor.unflatten", "_infer_size",
-    "_view_strides",
+    "_infer_size", "_view_strides", "Tensor.view", "Tensor.reshape", "Tensor.flatten",
+    "Tensor.unflatten",
 ]
 extends = []
 given = []
 
 [[lesson]]
 id = "dyad-dtypes"
-order = 80
+order = 130
 title = "Dtypes, Casting, and Promotion"
 pieces = [
-    "Tensor.to", "Tensor.float", "Tensor.double", "Tensor.long", "Tensor.bool", "_promote",
-    "result_type",
+    "_promote", "result_type", "Tensor.to", "Tensor.float", "Tensor.double", "Tensor.long",
+    "Tensor.bool",
 ]
 extends = []
 given = []
 
 [[lesson]]
 id = "dyad-elementwise"
-order = 90
+order = 140
 title = "Elementwise Kernels"
 pieces = [
-    "PythonDevice.unary", "PythonDevice.binary", "PythonDevice.where", "Tensor.__add__",
-    "Tensor.__radd__", "Tensor.__sub__", "Tensor.__rsub__", "Tensor.__mul__", "Tensor.__rmul__",
-    "Tensor.__truediv__", "Tensor.__rtruediv__", "Tensor.__pow__", "Tensor.__rpow__",
-    "Tensor.__neg__", "Tensor.abs", "Tensor.exp", "Tensor.log", "Tensor.sqrt", "Tensor.tanh",
-    "Tensor.__eq__", "Tensor.__ne__", "Tensor.__lt__", "Tensor.__le__", "Tensor.__gt__",
-    "Tensor.__ge__", "Tensor.__hash__", "Tensor.maximum", "Tensor.minimum",
-    "Tensor.logical_and", "Tensor.logical_or", "Tensor.logical_xor", "Tensor.logical_not",
-    "Tensor.__and__", "Tensor.__or__", "Tensor.__xor__", "Tensor.__invert__", "_unary_op",
-    "_is_bool", "_binary_op", "_mask_op", "maximum", "minimum", "where",
+    "_unary_op", "_binary_op", "PythonDevice.unary", "PythonDevice.binary", "Tensor.__add__",
+    "Tensor.__sub__", "Tensor.__rsub__", "Tensor.__pow__", "Tensor.__neg__", "Tensor.exp",
 ]
 extends = []
 given = [
     "_div", "_pow", "_exp", "_log", "_sqrt", "_maximum", "_minimum", "UNARY_FUNCTIONS",
-    "BINARY_FUNCTIONS", "_COMPARISONS", "_LOGICAL", "_common_device",
+    "BINARY_FUNCTIONS", "_COMPARISONS", "_LOGICAL", "_common_device", "_is_bool", "maximum",
+    "minimum", "Tensor.__radd__", "Tensor.__mul__", "Tensor.__rmul__", "Tensor.__truediv__",
+    "Tensor.__rtruediv__", "Tensor.__rpow__", "Tensor.abs", "Tensor.log", "Tensor.sqrt",
+    "Tensor.tanh", "Tensor.maximum", "Tensor.minimum",
 ]
 
 [[lesson]]
-id = "dyad-inplace"
-order = 100
-title = "In-Place Writes and Aliasing"
+id = "dyad-comparisons"
+order = 150
+title = "Comparisons and Logical Operators"
 pieces = [
-    "Tensor.add_", "Tensor.sub_", "Tensor.mul_", "Tensor.div_", "Tensor.__iadd__",
-    "Tensor.__isub__", "Tensor.__imul__", "Tensor.__itruediv__", "Tensor.fill_", "Tensor.zero_",
-    "Tensor.copy_", "_is_non_overlapping_and_dense", "_check_no_internal_overlap",
-    "_check_no_partial_overlap", "_inplace_op",
+    "_mask_op", "Tensor.__eq__", "Tensor.__lt__", "Tensor.logical_and", "Tensor.logical_not",
+    "Tensor.__and__",
+]
+extends = [
+    "_binary_op",
+]
+given = [
+    "Tensor.__ne__", "Tensor.__le__", "Tensor.__gt__", "Tensor.__ge__", "Tensor.__hash__",
+    "Tensor.logical_or", "Tensor.logical_xor", "Tensor.__or__", "Tensor.__xor__",
+    "Tensor.__invert__",
+]
+
+[[lesson]]
+id = "dyad-masks"
+order = 160
+title = "`where`, `masked_fill`, `nonzero`"
+pieces = [
+    "where", "PythonDevice.where", "Tensor.masked_fill", "Tensor.nonzero",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "dyad-overlap"
+order = 170
+title = "When Views Overlap"
+pieces = [
+    "_is_non_overlapping_and_dense", "_check_no_internal_overlap", "_check_no_partial_overlap",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "dyad-inplace"
+order = 180
+title = "In-Place Operations"
+pieces = [
+    "_inplace_op", "Tensor.add_", "Tensor.__iadd__", "Tensor.fill_", "Tensor.zero_",
+    "Tensor.copy_",
+]
+extends = [
+    "Tensor.__setitem__",
+]
+given = [
+    "Tensor.sub_", "Tensor.mul_", "Tensor.div_", "Tensor.__isub__", "Tensor.__imul__",
+    "Tensor.__itruediv__",
+]
+
+[[lesson]]
+id = "dyad-reductions"
+order = 190
+title = "Reductions"
+pieces = [
+    "_reduction_dims", "_reduce", "PythonDevice.reduce", "Tensor.sum", "Tensor.prod",
+    "Tensor.mean", "Tensor.amax", "Tensor.all", "Tensor.any",
+]
+extends = []
+given = [
+    "Tensor.amin",
+]
+
+[[lesson]]
+id = "dyad-argmax"
+order = 200
+title = "`argmax`, `argmin`, and `max` with Indices"
+pieces = [
+    "_check_arg_reduce", "_arg_reduce", "Tensor.argmax", "Tensor.argmin", "Tensor.max",
+    "Tensor.min",
+]
+extends = []
+given = [
+    "MaxResult", "MinResult",
+]
+
+[[lesson]]
+id = "dyad-matmul"
+order = 210
+title = "`matmul`"
+pieces = [
+    "matmul", "PythonDevice.matmul", "Tensor.matmul", "Tensor.__matmul__",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "dyad-index-tensors"
+order = 220
+title = "Indexing with Tensors"
+pieces = [
+    "_checked_index", "_axis_positions", "_split_index", "_index_positions",
+    "PythonDevice.take", "Tensor._getitem_tensors",
+]
+extends = [
+    "Tensor.__getitem__",
+]
+given = []
+
+[[lesson]]
+id = "dyad-gather"
+order = 230
+title = "`gather` and `index_select`"
+pieces = [
+    "_positions_along", "Tensor.gather", "Tensor.index_select",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "dyad-index-put"
+order = 240
+title = "Writing with Index Tensors"
+pieces = [
+    "_scatter", "PythonDevice.put", "PythonDevice.put_add", "Tensor._setitem_tensors",
+    "Tensor.scatter_", "Tensor.scatter_add_", "Tensor.index_add_",
 ]
 extends = [
     "Tensor.__setitem__",
@@ -175,60 +368,21 @@ extends = [
 given = []
 
 [[lesson]]
-id = "dyad-reductions"
-order = 110
-title = "Reductions"
-pieces = [
-    "PythonDevice.reduce", "Tensor.sum", "Tensor.prod", "Tensor.mean", "Tensor.amax",
-    "Tensor.amin", "Tensor.all", "Tensor.any", "Tensor.argmax", "Tensor.argmin", "Tensor.max",
-    "Tensor.min", "MaxResult", "MinResult", "_reduction_dims", "_reduce", "_check_arg_reduce",
-    "_arg_reduce",
-]
-extends = []
-given = []
-
-[[lesson]]
-id = "dyad-matmul"
-order = 120
-title = "`matmul`"
-pieces = [
-    "PythonDevice.matmul", "Tensor.matmul", "Tensor.__matmul__", "matmul",
-]
-extends = []
-given = []
-
-[[lesson]]
-id = "dyad-index-tensors"
-order = 130
-title = "Indexing with Tensors"
-pieces = [
-    "PythonDevice.take", "PythonDevice.put", "PythonDevice.put_add", "Tensor._getitem_tensors",
-    "Tensor._setitem_tensors", "Tensor.gather", "Tensor.scatter_", "Tensor.scatter_add_",
-    "Tensor.index_select", "Tensor.index_add_", "Tensor.masked_fill", "Tensor.nonzero",
-    "_checked_index", "_axis_positions", "_split_index", "_index_positions", "_positions_along",
-    "_scatter",
-]
-extends = [
-    "Tensor.__getitem__", "Tensor.__setitem__",
-]
-given = []
-
-[[lesson]]
 id = "dyad-join-split"
-order = 140
+order = 250
 title = "`cat`, `stack`, `split`"
 pieces = [
-    "Tensor.split", "Tensor.chunk", "Tensor.unbind", "cat", "stack",
+    "cat", "stack", "Tensor.split", "Tensor.chunk", "Tensor.unbind",
 ]
 extends = []
 given = []
 
 [[lesson]]
 id = "dyad-devices"
-order = 150
+order = 260
 title = "Devices"
 pieces = [
-    "Tensor.device", "Tensor._to_device", "register_device", "device",
+    "register_device", "device", "Tensor.device", "Tensor._to_device",
 ]
 extends = [
     "Storage.__init__", "Tensor.to", "_common_device",
@@ -237,9 +391,10 @@ given = []
 
 [[lesson]]
 id = "dyad-forward-pass"
-order = 160
+order = 270
 title = "A Forward Pass on `dyad`"
-pieces = []
+pieces = [
+    "rnn_language_model_logits", "rnn_language_model_loss", "Tensor.logsumexp",
+]
 extends = []
 given = []
-

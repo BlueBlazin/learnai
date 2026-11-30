@@ -29,7 +29,7 @@ from collections import namedtuple
 # The fixed layout: dtypes, the view record, and the device contract.
 # =====================================================================================
 
-# ---- dyad-storage-and-strides (given) ----
+# ---- dyad-device-memory (given) ----
 
 
 class DType:
@@ -271,8 +271,7 @@ BINARY_FUNCTIONS = {
 _COMPARISONS = ("eq", "ne", "lt", "le", "gt", "ge")
 _LOGICAL = ("logical_and", "logical_or", "logical_xor")
 
-
-# ---- dyad-contiguity ----
+# ---- dyad-strided-loop ----
 
 
 def strided_positions(view):
@@ -315,7 +314,7 @@ def strided_positions(view):
             return  # the carry ran off the left end: every element was visited
 
 
-# ---- dyad-storage-and-strides ----
+# ---- dyad-device-memory ----
 
 
 class PythonDevice(Device):
@@ -323,7 +322,7 @@ class PythonDevice(Device):
 
     name = "python"
 
-    # ---- dyad-storage-and-strides: memory ----
+    # ---- dyad-device-memory: memory ----
 
     def allocate(self, n, dtype):
         """See ``Device.allocate``. A buffer of this device is an ``array.array``."""
@@ -345,7 +344,7 @@ class PythonDevice(Device):
         """See ``Device.write``. The cast is the one ``upload`` applies."""
         buffer[position] = _PYTHON_TYPE[buffer.typecode](value)
 
-    # ---- dyad-contiguity: the strided loop ----
+    # ---- dyad-strided-loop: the strided loop ----
 
     def fill(self, dst, value):
         """See ``Device.fill``. Only the cells that ``dst`` covers change."""
@@ -353,6 +352,8 @@ class PythonDevice(Device):
         value = _PYTHON_TYPE[out.typecode](value)
         for position in strided_positions(dst):
             out[position] = value
+
+    # ---- dyad-contiguity: the strided copy ----
 
     def copy(self, dst, src):
         """See ``Device.copy``. Each view is walked by its own offset and strides.
@@ -368,18 +369,23 @@ class PythonDevice(Device):
     # ---- dyad-elementwise: one loop for every operator ----
 
     def unary(self, op, dst, src):
+        """See ``Device.unary``. Each view is walked by its own offset and strides."""
         f = UNARY_FUNCTIONS[op]
         out, data = dst.buffer, src.buffer
         for po, ps in zip(strided_positions(dst), strided_positions(src)):
             out[po] = f(data[ps])
 
     def binary(self, op, dst, a, b):
+        """See ``Device.binary``. Each view is walked by its own offset and strides."""
         f = BINARY_FUNCTIONS[op]
         out, x, y = dst.buffer, a.buffer, b.buffer
         for po, pa, pb in zip(strided_positions(dst), strided_positions(a), strided_positions(b)):
             out[po] = f(x[pa], y[pb])
 
+    # ---- dyad-masks ----
+
     def where(self, dst, condition, a, b):
+        """See ``Device.where``. Each view is walked by its own offset and strides."""
         out, c, x, y = dst.buffer, condition.buffer, a.buffer, b.buffer
         walk = zip(*map(strided_positions, (dst, condition, a, b)))
         for po, pc, pa, pb in walk:
@@ -388,6 +394,7 @@ class PythonDevice(Device):
     # ---- dyad-reductions ----
 
     def reduce(self, op, dst, src):
+        """See ``Device.reduce``. ``op`` is looked up in ``BINARY_FUNCTIONS``."""
         f = BINARY_FUNCTIONS[op]
         out, data = dst.buffer, src.buffer
         # dst has stride 0 on the reduced axes, so po stays put while ps moves along them.
@@ -397,6 +404,7 @@ class PythonDevice(Device):
     # ---- dyad-matmul ----
 
     def matmul(self, dst, a, b):
+        """See ``Device.matmul``. Each view is read through its own offset and strides."""
         batches, n, m = a.shape
         p = b.shape[2]
         out, x, y = dst.buffer, a.buffer, b.buffer
@@ -418,16 +426,21 @@ class PythonDevice(Device):
     # ---- dyad-index-tensors: kernels on storage positions ----
 
     def take(self, dst, src_buffer, positions):
+        """See ``Device.take``. ``dst`` and ``positions`` are walked by their own strides."""
         out, index = dst.buffer, positions.buffer
         for po, pp in zip(strided_positions(dst), strided_positions(positions)):
             out[po] = src_buffer[index[pp]]
 
+    # ---- dyad-index-put ----
+
     def put(self, dst_buffer, positions, src):
+        """See ``Device.put``. ``positions`` and ``src`` are walked by their own strides."""
         index, data = positions.buffer, src.buffer
         for pp, ps in zip(strided_positions(positions), strided_positions(src)):
             dst_buffer[index[pp]] = data[ps]
 
     def put_add(self, dst_buffer, positions, src):
+        """See ``Device.put_add``. ``positions`` and ``src`` are walked by their own strides."""
         index, data = positions.buffer, src.buffer
         for pp, ps in zip(strided_positions(positions), strided_positions(src)):
             dst_buffer[index[pp]] += data[ps]
@@ -440,7 +453,7 @@ _devices["python"] = PythonDevice()
 # Storage and Tensor.
 # =====================================================================================
 
-# ---- dyad-storage-and-strides ----
+# ---- dyad-device-memory ----
 
 
 class Storage:
@@ -474,6 +487,9 @@ class Storage:
         return self.device.download(self.buffer)
 
 
+# ---- dyad-storage-and-strides ----
+
+
 def _contiguous_strides(shape):
     """The strides of a row-major layout: each stride is the product of the sizes to its right.
 
@@ -485,15 +501,7 @@ def _contiguous_strides(shape):
     return tuple(strides)
 
 
-def _scalar_dtype(value):
-    """The dtype PyTorch gives a Python scalar: bool, int64, or the default float32."""
-    if isinstance(value, builtins.bool):
-        return bool
-    if isinstance(value, int):
-        return int64
-    if isinstance(value, float):
-        return float32
-    raise TypeError(f"expected a bool, an int, or a float, but got {type(value).__name__}")
+# ---- dyad-storage-and-strides (given) ----
 
 
 def _normalize_dim(dim, ndim):
@@ -510,28 +518,6 @@ def _normalize_dim(dim, ndim):
             f"but got {dim})"
         )
     return dim % limit
-
-
-def _unpack(args):
-    """Accept sizes or dims as separate arguments or as one sequence: ``f(2, 3)``, ``f((2, 3))``."""
-    if not args:
-        raise TypeError("missing the sizes or dims")
-    if len(args) == 1 and isinstance(args[0], (tuple, list)):
-        return tuple(args[0])
-    return tuple(args)
-
-
-def _has_tensor_index(index):
-    """Whether an index tuple holds a list or an index tensor.
-
-    Every tensor is an index tensor except a 0-d int64 tensor, which acts as an
-    integer, as in PyTorch.
-    """
-    return any(
-        isinstance(item, list)
-        or (isinstance(item, Tensor) and not (item.ndim == 0 and item.dtype is int64))
-        for item in index
-    )
 
 
 def _format_tensor(t):
@@ -580,6 +566,56 @@ def _format_tensor(t):
     return f"tensor({body}{suffix})"
 
 
+# ---- dyad-index-views (given) ----
+
+
+def _has_tensor_index(index):
+    """Whether an index tuple holds a list, a tuple, or an index tensor.
+
+    A list or a tuple inside the index is read as an index tensor, as in PyTorch:
+    ``x[(0, 1),]`` picks rows 0 and 1, while ``x[0, 1]`` is two integers. Every
+    tensor is an index tensor except a 0-d int64 tensor, which acts as an integer.
+    """
+    return any(
+        isinstance(item, (list, tuple))
+        or (isinstance(item, Tensor) and not (item.ndim == 0 and item.dtype is int64))
+        for item in index
+    )
+
+
+# ---- dyad-permute-squeeze (given) ----
+
+
+def _unpack(args):
+    """Accept sizes or dims as separate arguments or as one sequence: ``f(2, 3)``, ``f((2, 3))``.
+
+    Returns a tuple of ints. As in PyTorch, an entry that is a float or anything
+    else that is not an integer raises ``TypeError``, and so does a call with no
+    arguments. A one-element integer tensor counts as an integer. A bool raises
+    ``TypeError`` as the first entry and counts as 0 or 1 after it, which is what
+    PyTorch does.
+    """
+    if not args:
+        raise TypeError("missing the sizes or dims")
+    if len(args) == 1 and isinstance(args[0], (tuple, list)):
+        args = args[0]
+    values = []
+    for position, value in enumerate(args):
+        try:
+            if position == 0 and isinstance(value, builtins.bool):
+                raise TypeError
+            values.append(operator.index(value))
+        except TypeError:
+            raise TypeError(
+                f"must be tuple of ints, but found element of type {type(value).__name__} "
+                f"at pos {position}"
+            ) from None
+    return tuple(values)
+
+
+# ---- dyad-storage-and-strides ----
+
+
 class Tensor:
     """A view of a storage: an offset, a shape, and strides.
 
@@ -602,9 +638,6 @@ class Tensor:
         self._offset = offset
         self._base = None
 
-    def __repr__(self):
-        return _format_tensor(self)
-
     @property
     def dtype(self):
         """The dtype of the storage."""
@@ -613,15 +646,6 @@ class Tensor:
     @property
     def ndim(self):
         """The number of axes."""
-        return len(self.shape)
-
-    @property
-    def _version(self):
-        """The version number of the storage, so every view of it reports the same."""
-        return self._storage._version
-
-    def dim(self):
-        """The number of axes, as a method. PyTorch has both spellings."""
         return len(self.shape)
 
     def size(self, dim=None):
@@ -653,12 +677,6 @@ class Tensor:
     def numel(self):
         """The number of elements: the product of the sizes, which is 1 for a 0-d tensor."""
         return math.prod(self.shape)
-
-    def __len__(self):
-        """The size of axis 0. A 0-d tensor raises ``TypeError``."""
-        if self.ndim == 0:
-            raise TypeError("len() of a 0-d tensor")
-        return self.shape[0]
 
     def item(self):
         """The one element of a one-element tensor, as a Python value.
@@ -695,6 +713,26 @@ class Tensor:
 
         return walk(0, self._offset)
 
+    # ---- dyad-storage-and-strides (given) ----
+
+    def __repr__(self):
+        return _format_tensor(self)
+
+    @property
+    def _version(self):
+        """The version number of the storage, so every view of it reports the same."""
+        return self._storage._version
+
+    def dim(self):
+        """The number of axes, as a method. PyTorch has both spellings."""
+        return len(self.shape)
+
+    def __len__(self):
+        """The size of axis 0. A 0-d tensor raises ``TypeError``."""
+        if self.ndim == 0:
+            raise TypeError("len() of a 0-d tensor")
+        return self.shape[0]
+
     # ---- dyad-index-views ----
 
     def _make_view(self, shape, strides, offset):
@@ -710,50 +748,39 @@ class Tensor:
     def __getitem__(self, index):
         """Basic indexing: ``self[index]`` as a view of the same storage.
 
-        ``index`` is one item or a tuple of items: integers (a 0-d int64 tensor counts
-        as one), slices with a step of 1 or more, ``None``, and ``...``. Raises
-        ``IndexError`` for an integer out of range, for more integers and slices than
-        axes, and for a float or any other object that is not an integer, and
+        ``index`` is one item or a tuple of items: integers and slices with a step of
+        1 or more. Raises ``IndexError`` for an integer out of range, for more items
+        than axes, and for a float or any other object that is not an integer, and
         ``ValueError`` for a step below 1. Two items differ from that: a string raises
         ``TypeError``, as in PyTorch, and a Python bool raises ``IndexError`` (PyTorch
-        reads it as a mask, which dyad does not support). An index that holds a list
-        or a tensor other than a 0-d int64 tensor is handed to ``_getitem_tensors``,
-        which lesson dyad-index-tensors writes.
+        reads it as a mask, which dyad does not support).
+
+        Two kinds of index are handed on, in one line each. An index that holds a
+        list, a tuple, or a tensor other than a 0-d int64 tensor goes to
+        ``_getitem_tensors``, which lesson dyad-index-tensors writes. An index that
+        holds ``None`` or ``...`` goes to ``_getitem_new_axes``, which lesson
+        dyad-index-newaxis writes.
         """
         index = index if isinstance(index, tuple) else (index,)
         if _has_tensor_index(index):
             return self._getitem_tensors(index)  # dyad-index-tensors
-        specified = sum(1 for item in index if item is not None and item is not Ellipsis)
-        if specified > self.ndim:
+        if any(item is None or item is Ellipsis for item in index):
+            return self._getitem_new_axes(index)  # dyad-index-newaxis
+        if len(index) > self.ndim:
             raise IndexError(f"too many indices for tensor of dimension {self.ndim}")
         shape, strides, offset = [], [], self._offset
-        d = 0  # the next axis of self that an index item consumes
-        expanded = False
-        for item in index:
-            if item is None:
-                # A new axis of size 1. PyTorch gives it the stride that unsqueeze would.
-                shape.append(1)
-                strides.append(self.shape[d] * self._strides[d] if d < self.ndim else 1)
-            elif item is Ellipsis:
-                # The first "..." stands for every axis that no other item names.
-                skipped = 0 if expanded else self.ndim - specified
-                shape.extend(self.shape[d : d + skipped])
-                strides.extend(self._strides[d : d + skipped])
-                d += skipped
-                expanded = True
-            elif isinstance(item, slice):
+        for d, item in enumerate(index):  # item d indexes axis d
+            if isinstance(item, slice):
                 if item.step is not None and item.step < 0:
                     raise ValueError("step must be greater than zero")
                 start, stop, step = item.indices(self.shape[d])
                 offset += start * self._strides[d]
                 shape.append(len(range(start, stop, step)))
                 strides.append(self._strides[d] * step)
-                d += 1
             else:
                 if isinstance(item, builtins.bool):
                     raise IndexError(
-                        "a Python bool index is not supported in dyad (PyTorch reads it as "
-                        "a mask)"
+                        "a Python bool index is not supported in dyad (PyTorch reads it as a mask)"
                     )
                 if isinstance(item, str):
                     raise TypeError("new(): invalid data type 'str'")
@@ -770,16 +797,59 @@ class Tensor:
                         f"index {i} is out of bounds for dimension {d} with size {size}"
                     )
                 offset += (i % size) * self._strides[d]
+        shape.extend(self.shape[len(index) :])
+        strides.extend(self._strides[len(index) :])
+        return self._make_view(shape, strides, offset)
+
+    # ---- dyad-index-newaxis ----
+
+    def _getitem_new_axes(self, index):
+        """``self[index]`` for a tuple of basic index items that holds ``None`` or ``...``.
+
+        ``None`` adds an axis of size 1 at its place in the result. Its stride is the
+        one PyTorch gives it: size times stride of the axis of ``self`` that the next
+        integer or slice would index, or 1 when no axis is left. The first ``...``
+        stands for every axis that no integer or slice of the index names, and a
+        later ``...`` stands for none. Raises ``IndexError`` when the integers and
+        slices outnumber the axes. The integers and slices themselves behave as in
+        ``__getitem__``.
+        """
+        named = sum(1 for item in index if item is not None and item is not Ellipsis)
+        if named > self.ndim:
+            raise IndexError(f"too many indices for tensor of dimension {self.ndim}")
+        # Widen self first, with one axis of size 1 per None. Every item then has an
+        # axis of the widened view, and what is left to do is an index of integers and
+        # slices: ":" for each None and for each axis that "..." covers.
+        shape, strides, plain = [], [], []
+        d = 0  # the next axis of self that an index item consumes
+        expanded = False
+        for item in index:
+            if item is None:
+                shape.append(1)
+                strides.append(self.shape[d] * self._strides[d] if d < self.ndim else 1)
+                plain.append(slice(None))
+            elif item is Ellipsis:
+                skipped = 0 if expanded else self.ndim - named
+                shape.extend(self.shape[d : d + skipped])
+                strides.extend(self._strides[d : d + skipped])
+                plain.extend([slice(None)] * skipped)
+                d += skipped
+                expanded = True
+            else:
+                shape.append(self.shape[d])
+                strides.append(self._strides[d])
+                plain.append(item)
                 d += 1
         shape.extend(self.shape[d:])
         strides.extend(self._strides[d:])
-        return self._make_view(shape, strides, offset)
+        return self._make_view(shape, strides, self._offset)[tuple(plain)]
 
     def __index__(self):
         """The element of a one-element int64 or bool tensor as a Python ``int``.
 
-        Python calls this where it needs an integer. The tensor may have any number
-        of axes. A float tensor, and any other number of elements, raises
+        Python calls this where it needs an integer, so with it a tensor works as an
+        integer index, as a slice bound, and as a size. The tensor may have any
+        number of axes. A float tensor, and any other number of elements, raises
         ``TypeError``.
         """
         if self.numel() != 1 or self.dtype.is_floating_point:
@@ -795,13 +865,13 @@ class Tensor:
         is cast to the dtype and written to the storage at the view's offset, and the
         storage's ``_version`` goes up by 1. Lesson dyad-inplace writes the two other
         basic paths: a tensor ``value`` is copied into the view (``copy_``), and a
-        number fills a view that has axes (``fill_``). An index that holds a list or a
-        tensor other than a 0-d int64 tensor is handed to ``_setitem_tensors``, which
-        lesson dyad-index-tensors writes.
+        number fills a view that has axes (``fill_``). An index that holds a list, a
+        tuple, or a tensor other than a 0-d int64 tensor is handed to
+        ``_setitem_tensors``, which lesson dyad-index-put writes.
         """
         index = index if isinstance(index, tuple) else (index,)
         if _has_tensor_index(index):
-            return self._setitem_tensors(index, value)  # dyad-index-tensors
+            return self._setitem_tensors(index, value)  # dyad-index-put
         target = self[index]
         if isinstance(value, Tensor):
             return target.copy_(value)  # dyad-inplace
@@ -896,11 +966,13 @@ class Tensor:
             self._offset,
         )
 
-    # ---- dyad-contiguity ----
+    # ---- dyad-factories (given) ----
 
     def _operand(self):
         """The record a kernel takes for this tensor."""
         return View(self._storage.buffer, self._offset, self.shape, self._strides)
+
+    # ---- dyad-contiguity ----
 
     def is_contiguous(self):
         """Whether the tensor is laid out in row-major order, by PyTorch's test.
@@ -1114,11 +1186,12 @@ class Tensor:
 
         When the two name one axis, the result is ``self`` itself. A 0-d tensor gives
         shape ``(1,)``. Raises ``RuntimeError`` when ``start_dim`` comes after
-        ``end_dim`` and ``IndexError`` for an axis out of range.
+        ``end_dim`` and ``IndexError`` for an axis out of range, which for a 0-d
+        tensor is anything but 0 and -1.
         """
+        start, end = _normalize_dim(start_dim, self.ndim), _normalize_dim(end_dim, self.ndim)
         if self.ndim == 0:
             return self.reshape(1)
-        start, end = _normalize_dim(start_dim, self.ndim), _normalize_dim(end_dim, self.ndim)
         if start > end:
             raise RuntimeError("flatten() has invalid args: start_dim cannot come after end_dim")
         if start == end:
@@ -1184,16 +1257,44 @@ class Tensor:
     # ---- dyad-elementwise ----
 
     def __add__(self, other):
+        """``self + other``, for a tensor or a Python number, through ``_binary_op``."""
         return _binary_op("add", self, other)
 
-    def __radd__(self, other):
-        return _binary_op("add", other, self)
-
     def __sub__(self, other):
+        """``self - other``, through ``_binary_op``."""
         return _binary_op("sub", self, other)
 
     def __rsub__(self, other):
+        """``other - self``, for a Python number on the left."""
         return _binary_op("sub", other, self)
+
+    def __pow__(self, exponent):
+        """``self ** exponent``, through ``_binary_op``.
+
+        A negative Python int as the exponent of a tensor that is not floating point
+        raises ``RuntimeError``.
+        """
+        if isinstance(exponent, int) and exponent < 0 and not self.dtype.is_floating_point:
+            raise RuntimeError("Integers to negative integer powers are not allowed.")
+        return _binary_op("pow", self, exponent)
+
+    def __neg__(self):
+        """``-self``, through ``_unary_op``. A bool tensor raises ``RuntimeError``."""
+        if self.dtype is bool:
+            raise RuntimeError(
+                "Negation, the `-` operator, on a bool tensor is not supported. If you are "
+                "trying to invert a mask, use the `~` or `logical_not()` operator instead."
+            )
+        return _unary_op("neg", self)
+
+    def exp(self):
+        """``e ** self`` elementwise. A tensor that is not floating point gives float32."""
+        return _unary_op("exp", self, floating=True)
+
+    # ---- dyad-elementwise (given) ----
+
+    def __radd__(self, other):
+        return _binary_op("add", other, self)
 
     def __mul__(self, other):
         return _binary_op("mul", self, other)
@@ -1207,29 +1308,13 @@ class Tensor:
     def __rtruediv__(self, other):
         return _binary_op("div", other, self)
 
-    def __pow__(self, exponent):
-        if isinstance(exponent, int) and exponent < 0 and not self.dtype.is_floating_point:
-            raise RuntimeError("Integers to negative integer powers are not allowed.")
-        return _binary_op("pow", self, exponent)
-
     def __rpow__(self, base):
         return _binary_op("pow", base, self)
-
-    def __neg__(self):
-        if self.dtype is bool:
-            raise RuntimeError(
-                "Negation, the `-` operator, on a bool tensor is not supported. If you are "
-                "trying to invert a mask, use the `~` or `logical_not()` operator instead."
-            )
-        return _unary_op("neg", self)
 
     def abs(self):
         if self.dtype is bool:
             raise RuntimeError("abs is not implemented for bool tensors")
         return _unary_op("abs", self)
-
-    def exp(self):
-        return _unary_op("exp", self, floating=True)
 
     def log(self):
         return _unary_op("log", self, floating=True)
@@ -1240,14 +1325,38 @@ class Tensor:
     def tanh(self):
         return _unary_op("tanh", self, floating=True)
 
+    def maximum(self, other):
+        return maximum(self, other)
+
+    def minimum(self, other):
+        return minimum(self, other)
+
+    # ---- dyad-comparisons ----
+
     def __eq__(self, other):
+        """``self == other`` elementwise, as a bool tensor, through ``_binary_op``."""
         return _binary_op("eq", self, other)
+
+    def __lt__(self, other):
+        """``self < other`` elementwise, as a bool tensor, through ``_binary_op``."""
+        return _binary_op("lt", self, other)
+
+    def logical_and(self, other):
+        """Whether both elements are nonzero, as a bool tensor, through ``_binary_op``."""
+        return _binary_op("logical_and", self, other)
+
+    def logical_not(self):
+        """Whether each element is zero, as a bool tensor. The operand is cast to bool first."""
+        return _unary_op("logical_not", self.to(bool))
+
+    def __and__(self, other):
+        """``self & other`` for bool tensors, through ``_mask_op``."""
+        return _mask_op("logical_and", self, other)
+
+    # ---- dyad-comparisons (given) ----
 
     def __ne__(self, other):
         return _binary_op("ne", self, other)
-
-    def __lt__(self, other):
-        return _binary_op("lt", self, other)
 
     def __le__(self, other):
         return _binary_op("le", self, other)
@@ -1261,26 +1370,11 @@ class Tensor:
     def __hash__(self):
         return id(self)  # defining __eq__ would otherwise make tensors unhashable
 
-    def maximum(self, other):
-        return maximum(self, other)
-
-    def minimum(self, other):
-        return minimum(self, other)
-
-    def logical_and(self, other):
-        return _binary_op("logical_and", self, other)
-
     def logical_or(self, other):
         return _binary_op("logical_or", self, other)
 
     def logical_xor(self, other):
         return _binary_op("logical_xor", self, other)
-
-    def logical_not(self):
-        return _unary_op("logical_not", self.to(bool))
-
-    def __and__(self, other):
-        return _mask_op("logical_and", self, other)
 
     def __or__(self, other):
         return _mask_op("logical_or", self, other)
@@ -1291,31 +1385,41 @@ class Tensor:
     def __invert__(self):
         return _mask_op("logical_not", self, self)
 
+    # ---- dyad-masks ----
+
+    def masked_fill(self, mask, value):
+        """A copy of ``self`` with ``value`` wherever the bool tensor ``mask`` is true."""
+        if mask.dtype is not bool:
+            raise RuntimeError(
+                f"masked_fill only supports boolean masks, but got dtype {mask.dtype.name}"
+            )
+        if isinstance(value, Tensor):
+            value = value.item()
+        value = tensor(value, dtype=self.dtype, device=self._storage.device)
+        return where(mask, value, self)
+
+    def nonzero(self):
+        """The indices of the nonzero elements: an int64 tensor of shape ``(count, ndim)``.
+
+        The size of the result depends on the data, so the mask is downloaded and
+        the rows are built on the host.
+        """
+        flags = (self != 0)._storage.tolist()  # a new tensor: its storage is exactly its elements
+        every_index = itertools.product(*map(range, self.shape))
+        rows = [index for index, flag in zip(every_index, flags) if flag]
+        flat = [i for index in rows for i in index]
+        storage = Storage(self._storage.device, int64, values=flat)
+        return Tensor(storage, (len(rows), self.ndim))
+
     # ---- dyad-inplace ----
 
     def add_(self, other):
+        """``self += other`` in place, through ``_inplace_op``. Returns ``self``."""
         return _inplace_op("add", self, other)
 
-    def sub_(self, other):
-        return _inplace_op("sub", self, other)
-
-    def mul_(self, other):
-        return _inplace_op("mul", self, other)
-
-    def div_(self, other):
-        return _inplace_op("div", self, other)
-
     def __iadd__(self, other):
+        """The ``+=`` operator: ``add_``, so the name stays bound to the same tensor."""
         return self.add_(other)
-
-    def __isub__(self, other):
-        return self.sub_(other)
-
-    def __imul__(self, other):
-        return self.mul_(other)
-
-    def __itruediv__(self, other):
-        return self.div_(other)
 
     def fill_(self, value):
         """Set every element to ``value``, a Python scalar or a 0-d tensor."""
@@ -1332,6 +1436,7 @@ class Tensor:
         return self
 
     def zero_(self):
+        """Set every element to 0. Returns ``self``."""
         return self.fill_(0)
 
     def copy_(self, src):
@@ -1343,19 +1448,53 @@ class Tensor:
         self._storage._version += 1
         return self
 
+    # ---- dyad-inplace (given) ----
+
+    def sub_(self, other):
+        return _inplace_op("sub", self, other)
+
+    def mul_(self, other):
+        return _inplace_op("mul", self, other)
+
+    def div_(self, other):
+        return _inplace_op("div", self, other)
+
+    def __isub__(self, other):
+        return self.sub_(other)
+
+    def __imul__(self, other):
+        return self.mul_(other)
+
+    def __itruediv__(self, other):
+        return self.div_(other)
+
     # ---- dyad-reductions ----
 
     def sum(self, dim=None, keepdim=False):
+        """The sum over ``dim``: one axis, a tuple of axes, or every axis for ``None`` or ``()``.
+
+        A bool or int64 tensor is summed in int64. ``keepdim`` keeps each reduced axis
+        with size 1.
+        """
         source = self if self.dtype.is_floating_point else self.to(int64)
         return _reduce("add", source, dim, keepdim, initial=0)
 
     def prod(self, dim=None, keepdim=False):
+        """The product over every axis, or over the one axis ``dim``.
+
+        A bool or int64 tensor is multiplied in int64. A ``dim`` that is not an int
+        raises ``TypeError``.
+        """
         if dim is not None and not isinstance(dim, int):
             raise TypeError("prod() takes one dim, an int")
         source = self if self.dtype.is_floating_point else self.to(int64)
         return _reduce("mul", source, dim, keepdim, initial=1)
 
     def mean(self, dim=None, keepdim=False):
+        """The mean over ``dim``: the sum divided by the number of elements reduced.
+
+        A tensor that is not floating point raises ``RuntimeError``.
+        """
         if not self.dtype.is_floating_point:
             raise RuntimeError(
                 "mean(): could not infer output dtype. Input dtype must be either a floating "
@@ -1365,26 +1504,49 @@ class Tensor:
         return self.sum(dim, keepdim) / count
 
     def amax(self, dim=(), keepdim=False):
+        """The largest element over ``dim``: one axis, a tuple of axes, or every axis for ``()``.
+
+        A nan in a slice is its maximum. A reduced axis of size 0 raises, as in PyTorch.
+        """
         return _reduce("maximum", self, dim, keepdim)
 
-    def amin(self, dim=(), keepdim=False):
-        return _reduce("minimum", self, dim, keepdim)
-
     def all(self, dim=None, keepdim=False):
+        """Whether every element over ``dim`` is nonzero, as a bool tensor.
+
+        ``None`` reduces every axis. An empty tuple reduces nothing, unlike ``sum``.
+        """
         if isinstance(dim, (tuple, list)) and not dim:
             return self != 0  # unlike sum, all and any over an empty tuple reduce nothing
         return _reduce("logical_and", self.to(bool), dim, keepdim, initial=True)
 
     def any(self, dim=None, keepdim=False):
+        """Whether some element over ``dim`` is nonzero, as a bool tensor.
+
+        ``None`` reduces every axis. An empty tuple reduces nothing, unlike ``sum``.
+        """
         if isinstance(dim, (tuple, list)) and not dim:
             return self != 0
         return _reduce("logical_or", self.to(bool), dim, keepdim, initial=False)
 
+    # ---- dyad-reductions (given) ----
+
+    def amin(self, dim=(), keepdim=False):
+        return _reduce("minimum", self, dim, keepdim)
+
+    # ---- dyad-argmax ----
+
     def argmax(self, dim=None, keepdim=False):
+        """The index of the largest element along the one axis ``dim``, as an int64 tensor.
+
+        Without ``dim`` the index is into the flattened tensor. Ties take the first
+        index. A bool tensor raises ``RuntimeError`` and a ``dim`` that is not an int
+        raises ``TypeError``.
+        """
         _check_arg_reduce(self, dim)
         return _arg_reduce("maximum", self, dim, keepdim)
 
     def argmin(self, dim=None, keepdim=False):
+        """The index of the smallest element along the one axis ``dim``, as ``argmax`` gives it."""
         _check_arg_reduce(self, dim)
         return _arg_reduce("minimum", self, dim, keepdim)
 
@@ -1407,9 +1569,11 @@ class Tensor:
     # ---- dyad-matmul ----
 
     def matmul(self, other):
+        """``dd.matmul(self, other)``."""
         return matmul(self, other)
 
     def __matmul__(self, other):
+        """``self @ other``. An operand that is not a tensor is refused with ``NotImplemented``."""
         return matmul(self, other) if isinstance(other, Tensor) else NotImplemented
 
     # ---- dyad-index-tensors ----
@@ -1422,6 +1586,27 @@ class Tensor:
         out = zeros(positions.shape, dtype=self.dtype, device=device)
         device.take(out._operand(), self._storage.buffer, positions._operand())
         return out
+
+    # ---- dyad-gather ----
+
+    def gather(self, dim, index):
+        """``out[i][j][k] = self[index[i][j][k]][j][k]`` for ``dim == 0``, and so on per axis."""
+        device = _common_device(self, index)
+        dim = _normalize_dim(dim, self.ndim)
+        positions = _positions_along(self, dim, index, "index")
+        out = zeros(index.shape, dtype=self.dtype, device=device)
+        device.take(out._operand(), self._storage.buffer, positions._operand())
+        return out
+
+    def index_select(self, dim, index):
+        """The slices of ``self`` along ``dim`` picked by the 1-D int64 tensor ``index``. A copy."""
+        dim = _normalize_dim(dim, self.ndim)
+        if index.ndim > 1:
+            raise IndexError("index_select(): Index is supposed to be a vector")
+        index = _checked_index(index.reshape(-1), self.shape[dim], dim, RuntimeError)
+        return self[(slice(None),) * dim + (index,)]
+
+    # ---- dyad-index-put ----
 
     def _setitem_tensors(self, index, value):
         """Assignment through tensor indices. For a repeated index the last value wins."""
@@ -1447,15 +1632,6 @@ class Tensor:
         )
         self._storage._version += 1
 
-    def gather(self, dim, index):
-        """``out[i][j][k] = self[index[i][j][k]][j][k]`` for ``dim == 0``, and so on per axis."""
-        device = _common_device(self, index)
-        dim = _normalize_dim(dim, self.ndim)
-        positions = _positions_along(self, dim, index, "index")
-        out = zeros(index.shape, dtype=self.dtype, device=device)
-        device.take(out._operand(), self._storage.buffer, positions._operand())
-        return out
-
     def scatter_(self, dim, index, src):
         """``self[index[i][j][k]][j][k] = src[i][j][k]`` for ``dim == 0``. ``src`` may be a scalar.
 
@@ -1466,14 +1642,6 @@ class Tensor:
     def scatter_add_(self, dim, index, src):
         """Like ``scatter_``, but values that land on one element are added to it."""
         return _scatter("put_add", self, dim, index, src)
-
-    def index_select(self, dim, index):
-        """The slices of ``self`` along ``dim`` picked by the 1-D int64 tensor ``index``. A copy."""
-        dim = _normalize_dim(dim, self.ndim)
-        if index.ndim > 1:
-            raise IndexError("index_select(): Index is supposed to be a vector")
-        index = _checked_index(index.reshape(-1), self.shape[dim], dim, RuntimeError)
-        return self[(slice(None),) * dim + (index,)]
 
     def index_add_(self, dim, index, source):
         """``self[index[i]] += source[i]`` along ``dim``. A repeated index accumulates."""
@@ -1505,30 +1673,6 @@ class Tensor:
         device.put_add(self._storage.buffer, positions._operand(), source._operand())
         self._storage._version += 1
         return self
-
-    def masked_fill(self, mask, value):
-        """A copy of ``self`` with ``value`` wherever the bool tensor ``mask`` is true."""
-        if mask.dtype is not bool:
-            raise RuntimeError(
-                f"masked_fill only supports boolean masks, but got dtype {mask.dtype.name}"
-            )
-        if isinstance(value, Tensor):
-            value = value.item()
-        value = tensor(value, dtype=self.dtype, device=self._storage.device)
-        return where(mask, value, self)
-
-    def nonzero(self):
-        """The indices of the nonzero elements: an int64 tensor of shape ``(count, ndim)``.
-
-        The size of the result depends on the data, so the mask is downloaded and
-        the rows are built on the host.
-        """
-        flags = (self != 0)._storage.tolist()  # a new tensor: its storage is exactly its elements
-        every_index = itertools.product(*map(range, self.shape))
-        rows = [index for index, flag in zip(every_index, flags) if flag]
-        flat = [i for index in rows for i in index]
-        storage = Storage(self._storage.device, int64, values=flat)
-        return Tensor(storage, (len(rows), self.ndim))
 
     # ---- dyad-join-split ----
 
@@ -1597,12 +1741,35 @@ class Tensor:
         values = packed._storage.tolist()[packed._offset : packed._offset + packed.numel()]
         return Tensor(Storage(target, self.dtype, values=values), self.shape)
 
+    # ---- dyad-forward-pass ----
+
+    def logsumexp(self, dim, keepdim=False):
+        """``log(sum(exp(self)))`` over ``dim``, computed so that it cannot overflow.
+
+        ``dim`` is one axis or a tuple of axes and has no default. The result is
+        ``top + log(sum(exp(self - top)))``, where ``top`` is the largest element
+        along ``dim``: with it taken out, every exponent is at most 0. Where ``top``
+        is infinite it is left in (0 is taken out), so that slice gives ``inf`` or
+        ``-inf`` and not ``nan``. A tensor with no elements is computed without
+        ``top``. A tensor that is not floating point is computed in float32. As in
+        PyTorch, ``top`` is added in place to the logarithm of the sum, so an empty
+        tuple, which reduces every axis and squeezes none, raises ``RuntimeError``
+        without ``keepdim`` unless the tensor is 0-d.
+        """
+        x = self if self.dtype.is_floating_point else self.to(float32)
+        if x.numel() == 0:
+            return x.exp().sum(dim, keepdim).log()
+        top = x.amax(dim, keepdim=True)
+        top = top.masked_fill(top.abs() == math.inf, 0.0)
+        total = (x - top).exp().sum(dim, keepdim)
+        return total.log().add_(top if keepdim else top.squeeze(dim))
+
 
 # =====================================================================================
 # Module functions, in lesson order.
 # =====================================================================================
 
-# ---- dyad-storage-and-strides ----
+# ---- dyad-from-nested-lists ----
 
 
 def _flatten_nested(data):
@@ -1633,6 +1800,17 @@ def _flatten_nested(data):
     return (len(data), *(inner or ())), flat
 
 
+def _scalar_dtype(value):
+    """The dtype PyTorch gives a Python scalar: bool, int64, or the default float32."""
+    if isinstance(value, builtins.bool):
+        return bool
+    if isinstance(value, int):
+        return int64
+    if isinstance(value, float):
+        return float32
+    raise TypeError(f"expected a bool, an int, or a float, but got {type(value).__name__}")
+
+
 def tensor(data, dtype=None, device=None):
     """A tensor from a number or from nested lists.
 
@@ -1652,7 +1830,7 @@ def tensor(data, dtype=None, device=None):
     return Tensor(Storage(_find_device(device), dtype, values=flat), shape)
 
 
-# ---- dyad-contiguity ----
+# ---- dyad-factories ----
 
 
 def zeros(*size, dtype=None, device=None):
@@ -1732,6 +1910,9 @@ def arange(start, end=None, step=None, dtype=None, device=None):
     return tensor([start + i * step for i in range(count)], dtype=dtype, device=device)
 
 
+# ---- dyad-factories (given) ----
+
+
 def rand(*size, generator, dtype=None, device=None):
     """Uniform samples in [0, 1), drawn in row-major order from a ``random.Random``."""
     size = _unpack(size)
@@ -1756,7 +1937,10 @@ def broadcast_shapes(*shapes):
     with one axis. Shapes align from the right. On each axis the sizes must agree,
     except that a size of 1 (or a missing axis) stretches to match. No shapes give
     ``()``. Raises ``RuntimeError`` when two sizes on one axis differ and neither
-    is 1.
+    is 1. A negative size raises as in PyTorch: ``ValueError`` where the sizes
+    before it on that axis are all 1 (or it is the first), and ``RuntimeError``
+    where it meets another size. Within one shape the axes are checked from the
+    last to the first.
     """
     shapes = [(shape,) if isinstance(shape, int) else tuple(shape) for shape in shapes]
     result = []
@@ -1764,7 +1948,10 @@ def broadcast_shapes(*shapes):
         ndim = max(len(result), len(shape))
         ours = [1] * (ndim - len(result)) + result
         theirs = [1] * (ndim - len(shape)) + list(shape)
-        for i, (a, b) in enumerate(zip(ours, theirs)):
+        for i in range(ndim - 1, -1, -1):
+            a, b = ours[i], theirs[i]
+            if a == 1 and b < 0:
+                raise ValueError("Attempting to broadcast a dimension with negative length!")
             if a != b and a != 1 and b != 1:
                 raise RuntimeError(
                     f"The size of tensor a ({a}) must match the size of tensor b ({b}) at "
@@ -1775,7 +1962,11 @@ def broadcast_shapes(*shapes):
 
 
 def broadcast_to(input, size):
-    """``input.expand(size)``. ``size`` is a tuple or a list."""
+    """``input.expand(size)``. ``size`` is a tuple or a list: anything else raises ``TypeError``."""
+    if not isinstance(size, (tuple, list)):
+        raise TypeError(
+            f"broadcast_to(): argument 'size' must be tuple of ints, not {type(size).__name__}"
+        )
     return input.expand(size)
 
 
@@ -1896,7 +2087,7 @@ def result_type(*operands):
     return result
 
 
-# ---- dyad-elementwise ----
+# ---- dyad-elementwise (given) ----
 
 
 def _common_device(*tensors):
@@ -1911,6 +2102,16 @@ def _common_device(*tensors):
     return device
 
 
+def _is_bool(operand):
+    """Whether an operand of an operator is a bool tensor or a Python bool."""
+    return (
+        operand.dtype is bool if isinstance(operand, Tensor) else isinstance(operand, builtins.bool)
+    )
+
+
+# ---- dyad-elementwise ----
+
+
 def _unary_op(op, t, floating=False):
     """Allocate the result and run the ``unary`` kernel. ``floating`` computes ints in float32."""
     if floating and not t.dtype.is_floating_point:
@@ -1919,13 +2120,6 @@ def _unary_op(op, t, floating=False):
     out = zeros(t.shape, dtype=t.dtype, device=device)
     device.unary(op, out._operand(), t._operand())
     return out
-
-
-def _is_bool(operand):
-    """Whether an operand of an operator is a bool tensor or a Python bool."""
-    return (
-        operand.dtype is bool if isinstance(operand, Tensor) else isinstance(operand, builtins.bool)
-    )
 
 
 def _binary_op(op, a, b):
@@ -1937,9 +2131,9 @@ def _binary_op(op, a, b):
         return NotImplemented
     dtype = out_dtype = result_type(a, b)
     if op in _LOGICAL:
-        dtype = out_dtype = bool
+        dtype = out_dtype = bool  # dyad-comparisons
     elif op in _COMPARISONS:
-        out_dtype = bool
+        out_dtype = bool  # dyad-comparisons
     elif op == "div" and not dtype.is_floating_point:
         dtype = out_dtype = float32  # true division of integers gives the default float
     elif op == "sub" and any(_is_bool(x) for x in (a, b)):
@@ -1962,11 +2156,7 @@ def _binary_op(op, a, b):
     return out
 
 
-def _mask_op(op, a, b):
-    """``&``, ``|``, ``^``, and ``~``, which dyad defines for bool tensors only."""
-    if not all(isinstance(x, Tensor) and x.dtype is bool for x in (a, b)):
-        raise RuntimeError("dyad supports &, |, ^ and ~ on bool tensors only")
-    return _unary_op(op, a) if op == "logical_not" else _binary_op(op, a, b)
+# ---- dyad-elementwise (given) ----
 
 
 def maximum(input, other):
@@ -1979,6 +2169,19 @@ def minimum(input, other):
     if not isinstance(other, Tensor):
         raise TypeError("minimum(): argument 'other' must be Tensor")
     return _binary_op("minimum", input, other)
+
+
+# ---- dyad-comparisons ----
+
+
+def _mask_op(op, a, b):
+    """``&``, ``|``, ``^``, and ``~``, which dyad defines for bool tensors only."""
+    if not all(isinstance(x, Tensor) and x.dtype is bool for x in (a, b)):
+        raise RuntimeError("dyad supports &, |, ^ and ~ on bool tensors only")
+    return _unary_op(op, a) if op == "logical_not" else _binary_op(op, a, b)
+
+
+# ---- dyad-masks ----
 
 
 def where(condition, input, other):
@@ -2000,7 +2203,7 @@ def where(condition, input, other):
     return out
 
 
-# ---- dyad-inplace ----
+# ---- dyad-overlap ----
 
 
 def _is_non_overlapping_and_dense(t):
@@ -2055,6 +2258,9 @@ def _check_no_partial_overlap(dst, src):
         )
 
 
+# ---- dyad-inplace ----
+
+
 def _inplace_op(op, t, other):
     """Run a binary kernel with ``t`` as both the left operand and the destination."""
     dtype = result_type(t, other)
@@ -2090,9 +2296,6 @@ def _inplace_op(op, t, other):
 
 
 # ---- dyad-reductions ----
-
-MaxResult = namedtuple("max", ["values", "indices"])
-MinResult = namedtuple("min", ["values", "indices"])
 
 
 def _reduction_dims(dim, ndim):
@@ -2140,6 +2343,14 @@ def _reduce(op, t, dim, keepdim, initial=None):
     return out
 
 
+# ---- dyad-argmax (given) ----
+
+MaxResult = namedtuple("max", ["values", "indices"])
+MinResult = namedtuple("min", ["values", "indices"])
+
+# ---- dyad-argmax ----
+
+
 def _check_arg_reduce(t, dim):
     """The argument checks of ``argmax`` and ``argmin``. ``max(dim)`` accepts bool, these do not."""
     if dim is not None and not isinstance(dim, int):
@@ -2167,14 +2378,14 @@ def _arg_reduce(op, t, dim, keepdim):
     length = t.shape[dim]
     if length == 0:
         raise IndexError("Expected reduction dim to have non-zero size.")
-    best = _reduce(op, t, dim, True)
+    best = t.amax(dim, True) if op == "maximum" else t.amin(dim, True)
     hits = t == best
     if t.dtype.is_floating_point:
         hits = hits.logical_or(t != t)  # noqa: PLR0124 (only a nan differs from itself)
     along = [1] * t.ndim
     along[dim] = length
     steps = arange(length, device=t._storage.device).view(along)
-    return _reduce("minimum", where(hits, steps, length), dim, keepdim)
+    return where(hits, steps, length).amin(dim, keepdim)
 
 
 # ---- dyad-matmul ----
@@ -2251,14 +2462,14 @@ def _split_index(t, index):
     """Do the basic part of an index, and line the tensor part up with the axes it leaves.
 
     Integers, slices, ``None``, and ``...`` are applied as a view, with ``:`` standing
-    in for each index tensor. A bool mask with k axes becomes k index tensors, the
-    columns of ``nonzero``. Returns the view and a list with one entry per axis of the
+    in for each index tensor. A list or a tuple is made into a tensor first. A bool
+    mask with k axes becomes k index tensors, the columns of ``nonzero``. Returns the view and a list with one entry per axis of the
     view: an int64 tensor of in-range indices, or ``None`` for an axis taken whole.
     """
     device = t._storage.device
     basic, pending = [], []  # pending[i]: None, or (index tensor, the size a mask expects)
     for item in index:
-        if isinstance(item, list):
+        if isinstance(item, (list, tuple)):
             item = tensor(item, dtype=None if item else int64, device=device)
         elif isinstance(item, Tensor) and item.ndim == 0 and item.dtype is int64:
             item = item.item()  # PyTorch treats a 0-d index tensor as an integer
@@ -2344,6 +2555,9 @@ def _index_positions(source, indices):
     return positions
 
 
+# ---- dyad-gather ----
+
+
 def _positions_along(t, dim, index, name):
     """Storage positions for ``gather`` and the scatters: ``index`` picks along ``dim`` and
     every other axis keeps its own coordinate."""
@@ -2364,6 +2578,9 @@ def _positions_along(t, dim, index, name):
                 index.shape[d], t._strides[d], d, t.ndim, device
             )
     return positions
+
+
+# ---- dyad-index-put ----
 
 
 def _scatter(kernel, t, dim, index, src):
@@ -2458,3 +2675,39 @@ def register_device(device):
 def device(name):
     """The registered device called ``name``."""
     return _find_device(name)
+
+
+# ---- dyad-forward-pass ----
+
+
+def rnn_language_model_logits(embedding, W, U, b, V, c, tokens, h0):
+    """The logits of a tanh RNN language model at every step: shape ``(B, T, vocab)``.
+
+    ``embedding`` is ``(vocab, D)``, ``W`` is ``(D, H)``, ``U`` is ``(H, H)``, ``b`` is
+    ``(H,)``, ``V`` is ``(H, vocab)``, and ``c`` is ``(vocab,)``. ``tokens`` is int64 of
+    shape ``(B, T)`` with ``T`` at least 1, and ``h0`` is ``(B, H)``. At step ``t``
+    the input ``x`` holds the row of ``embedding`` for each token of ``tokens[:, t]``,
+    the state becomes ``h = tanh(x @ W + h @ U + b)``, starting from ``h0``, and the
+    logits of the step are ``h @ V + c``.
+    """
+    h = h0
+    steps = []
+    for step in range(tokens.shape[1]):
+        x = embedding[tokens[:, step]]  # (B, D): one row of the table per token
+        h = (x @ W + h @ U + b).tanh()
+        steps.append(h @ V + c)
+    return stack(steps, 1)
+
+
+def rnn_language_model_loss(embedding, W, U, b, V, c, tokens, targets, h0):
+    """The mean cross-entropy of the model's logits against ``targets``, as a 0-d tensor.
+
+    The arguments are those of ``rnn_language_model_logits``, and ``targets`` is
+    int64 of shape ``(B, T)``. The log-probabilities are the logits minus their
+    ``logsumexp`` over the vocabulary axis. The loss is minus the mean, over all
+    ``B * T`` positions, of the log-probability of the target token.
+    """
+    logits = rnn_language_model_logits(embedding, W, U, b, V, c, tokens, h0)
+    log_probs = logits - logits.logsumexp(2, keepdim=True)
+    picked = log_probs.gather(2, targets.unsqueeze(2))  # (B, T, 1)
+    return -picked.mean()

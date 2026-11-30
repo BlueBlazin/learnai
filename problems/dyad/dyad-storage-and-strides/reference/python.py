@@ -27,7 +27,7 @@ from collections import namedtuple
 # The fixed layout: dtypes, the view record, and the device contract.
 # =====================================================================================
 
-# ---- dyad-storage-and-strides (given) ----
+# ---- dyad-device-memory (given) ----
 
 
 class DType:
@@ -185,7 +185,7 @@ def _find_device(spec):
 # =====================================================================================
 
 
-# ---- dyad-storage-and-strides ----
+# ---- dyad-device-memory ----
 
 
 class PythonDevice(Device):
@@ -193,7 +193,7 @@ class PythonDevice(Device):
 
     name = "python"
 
-    # ---- dyad-storage-and-strides: memory ----
+    # ---- dyad-device-memory: memory ----
 
     def allocate(self, n, dtype):
         """See ``Device.allocate``. A buffer of this device is an ``array.array``."""
@@ -223,7 +223,7 @@ _devices["python"] = PythonDevice()
 # Storage and Tensor.
 # =====================================================================================
 
-# ---- dyad-storage-and-strides ----
+# ---- dyad-device-memory ----
 
 
 class Storage:
@@ -257,6 +257,9 @@ class Storage:
         return self.device.download(self.buffer)
 
 
+# ---- dyad-storage-and-strides ----
+
+
 def _contiguous_strides(shape):
     """The strides of a row-major layout: each stride is the product of the sizes to its right.
 
@@ -268,15 +271,7 @@ def _contiguous_strides(shape):
     return tuple(strides)
 
 
-def _scalar_dtype(value):
-    """The dtype PyTorch gives a Python scalar: bool, int64, or the default float32."""
-    if isinstance(value, builtins.bool):
-        return bool
-    if isinstance(value, int):
-        return int64
-    if isinstance(value, float):
-        return float32
-    raise TypeError(f"expected a bool, an int, or a float, but got {type(value).__name__}")
+# ---- dyad-storage-and-strides (given) ----
 
 
 def _normalize_dim(dim, ndim):
@@ -293,28 +288,6 @@ def _normalize_dim(dim, ndim):
             f"but got {dim})"
         )
     return dim % limit
-
-
-def _unpack(args):
-    """Accept sizes or dims as separate arguments or as one sequence: ``f(2, 3)``, ``f((2, 3))``."""
-    if not args:
-        raise TypeError("missing the sizes or dims")
-    if len(args) == 1 and isinstance(args[0], (tuple, list)):
-        return tuple(args[0])
-    return tuple(args)
-
-
-def _has_tensor_index(index):
-    """Whether an index tuple holds a list or an index tensor.
-
-    Every tensor is an index tensor except a 0-d int64 tensor, which acts as an
-    integer, as in PyTorch.
-    """
-    return any(
-        isinstance(item, list)
-        or (isinstance(item, Tensor) and not (item.ndim == 0 and item.dtype is int64))
-        for item in index
-    )
 
 
 def _format_tensor(t):
@@ -363,6 +336,9 @@ def _format_tensor(t):
     return f"tensor({body}{suffix})"
 
 
+# ---- dyad-storage-and-strides ----
+
+
 class Tensor:
     """A view of a storage: an offset, a shape, and strides.
 
@@ -385,9 +361,6 @@ class Tensor:
         self._offset = offset
         self._base = None
 
-    def __repr__(self):
-        return _format_tensor(self)
-
     @property
     def dtype(self):
         """The dtype of the storage."""
@@ -396,15 +369,6 @@ class Tensor:
     @property
     def ndim(self):
         """The number of axes."""
-        return len(self.shape)
-
-    @property
-    def _version(self):
-        """The version number of the storage, so every view of it reports the same."""
-        return self._storage._version
-
-    def dim(self):
-        """The number of axes, as a method. PyTorch has both spellings."""
         return len(self.shape)
 
     def size(self, dim=None):
@@ -436,12 +400,6 @@ class Tensor:
     def numel(self):
         """The number of elements: the product of the sizes, which is 1 for a 0-d tensor."""
         return math.prod(self.shape)
-
-    def __len__(self):
-        """The size of axis 0. A 0-d tensor raises ``TypeError``."""
-        if self.ndim == 0:
-            raise TypeError("len() of a 0-d tensor")
-        return self.shape[0]
 
     def item(self):
         """The one element of a one-element tensor, as a Python value.
@@ -478,56 +436,27 @@ class Tensor:
 
         return walk(0, self._offset)
 
+    # ---- dyad-storage-and-strides (given) ----
+
+    def __repr__(self):
+        return _format_tensor(self)
+
+    @property
+    def _version(self):
+        """The version number of the storage, so every view of it reports the same."""
+        return self._storage._version
+
+    def dim(self):
+        """The number of axes, as a method. PyTorch has both spellings."""
+        return len(self.shape)
+
+    def __len__(self):
+        """The size of axis 0. A 0-d tensor raises ``TypeError``."""
+        if self.ndim == 0:
+            raise TypeError("len() of a 0-d tensor")
+        return self.shape[0]
+
 
 # =====================================================================================
 # Module functions, in lesson order.
 # =====================================================================================
-
-# ---- dyad-storage-and-strides ----
-
-
-def _flatten_nested(data):
-    """``(shape, flat)`` for a number or for nested lists or tuples.
-
-    ``shape`` is the shape of the nesting and ``flat`` holds the values in row-major
-    order. Ragged nesting raises ``ValueError`` when two lists at one depth differ in
-    length and ``TypeError`` when a number stands beside a list. A string as the first
-    element of a list raises ``ValueError``: PyTorch reads it as one more level of
-    nesting.
-    """
-    if not isinstance(data, (list, tuple)):
-        return (), [data]
-    inner, flat = None, []
-    for position, child in enumerate(data):
-        if position == 0 and isinstance(child, str):
-            raise ValueError("too many dimensions 'str'")
-        shape, values = _flatten_nested(child)
-        if inner is None:
-            inner = shape
-        elif len(shape) != len(inner):
-            raise TypeError("ragged nesting: an element is a number where a list is expected")
-        elif shape != inner:
-            raise ValueError(
-                f"ragged nesting: element {position} has shape {shape}, element 0 has {inner}"
-            )
-        flat.extend(values)
-    return (len(data), *(inner or ())), flat
-
-
-def tensor(data, dtype=None, device=None):
-    """A tensor from a number or from nested lists.
-
-    The shape comes from the nesting and the elements are stored in row-major order.
-    Without ``dtype``, all bools give bool, bools and ints give int64, and any float
-    gives float32. An empty list gives float32. With ``dtype``, every value is cast to
-    it. ``device`` is ``None``, a registered name, or a ``Device``. The result owns a
-    new storage of exactly its elements, with contiguous strides and offset 0. Ragged
-    nesting raises ``ValueError`` or ``TypeError``. An int outside the range of int64
-    raises ``ValueError`` when the dtype is int64.
-    """
-    shape, flat = _flatten_nested(data)
-    if dtype is None:
-        dtype = max(map(_scalar_dtype, flat), key=lambda d: d.category, default=float32)
-    if dtype is int64 and any(isinstance(v, int) and not -(2**63) <= v < 2**63 for v in flat):
-        raise ValueError("Overflow when unpacking long long")
-    return Tensor(Storage(_find_device(device), dtype, values=flat), shape)

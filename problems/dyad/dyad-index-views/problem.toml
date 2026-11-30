@@ -1,7 +1,7 @@
 id = "dyad-index-views"
 title = "Indexing Makes Views"
 track = "dyad"
-order = 20
+order = 40
 difficulty = "medium"
 level = 2
 frameworks = ["python"]

@@ -1,7 +1,7 @@
 id = "dyad-expand-broadcast"
 title = "Expand and Broadcasting"
 track = "dyad"
-order = 60
+order = 110
 difficulty = "medium"
 level = 1
 frameworks = ["python"]

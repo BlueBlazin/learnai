@@ -1057,29 +1057,45 @@ def test_the_dyad_chain_cuts_cleanly():
     """Cheap checks of libraries/dyad. Its own tests are run by test_dyad_library_tests."""
     chain = chains.load_chain(REPO_ROOT, "dyad")
     plan = chains.Plan(chain)
-    assert plan.errors == [] and len(chain.lessons) == 16
+    assert plan.errors == [] and len(chain.lessons) == 27
+    assert [item.order for item in chain.lessons] == list(range(10, 280, 10))
     assert plan.reference_text(chain.lessons[-1]) == chain.source()
     for item in chain.lessons:
         reference, starter = plan.reference_text(item), plan.starter_text(item)
         ast.parse(starter)
         assert chains.starter_leaks(plan, item, starter) == []
-        if plan.stubbed(item):
-            assert starter != reference
+        assert plan.stubbed(item) or plan.handed(item), f"{item.id} has nothing to write"
+        assert starter != reference
         blanked = chains.blank(plan, item, reference).text
         assert chains.adopt(plan, item, blanked).text == reference
-    # The three functions that hand off: a stub line before the marked lesson, the
-    # library's line from it on, and a complete function in that lesson's starter.
+        # The size budget of docs/CURRICULUM.md 11.2: about 10 functions to write.
+        assert len(plan.stubbed(item)) <= 11, (item.id, plan.stubbed(item))
+    # The functions that hand off: a stub line before the marked lesson, the library's
+    # line from it on, and a complete function in that lesson's starter.
     by_id = {item.id: item for item in chain.lessons}
     assert {(m.function, m.lesson) for m in plan.hand_offs if m.simple} == {
+        ("Tensor.__getitem__", "dyad-index-newaxis"),
         ("Tensor.__getitem__", "dyad-index-tensors"),
-        ("Tensor.__setitem__", "dyad-index-tensors"),
         ("Tensor.__setitem__", "dyad-inplace"),
+        ("Tensor.__setitem__", "dyad-index-put"),
+        ("_binary_op", "dyad-comparisons"),
         ("Tensor.to", "dyad-devices"),
     }
-    second = plan.reference_text(by_id["dyad-index-views"])
-    assert second.count("raise NotImplementedError  # dyad-inplace") == 2
-    assert second.count("raise NotImplementedError  # dyad-index-tensors") == 2
-    assert "_getitem_tensors" not in second.replace("``_getitem_tensors``", "")
+    views = plan.reference_text(by_id["dyad-index-views"])
+    assert views.count("raise NotImplementedError  # dyad-index-newaxis") == 1
+    assert views.count("raise NotImplementedError  # dyad-index-tensors") == 1
+    assert "_getitem_tensors" not in views.replace("``_getitem_tensors``", "")
+    assert "def __setitem__" not in views and "def _getitem_new_axes" not in views
+    newaxis = plan.reference_text(by_id["dyad-index-newaxis"])
+    assert newaxis.count("raise NotImplementedError  # dyad-inplace") == 2
+    assert newaxis.count("raise NotImplementedError  # dyad-index-put") == 1
+    assert "self._getitem_new_axes(index)  # dyad-index-newaxis" in newaxis
+    assert plan.handed(by_id["dyad-index-newaxis"]) == ["Tensor.__getitem__"]
+    assert "for d, item in enumerate(index):" in plan.starter_text(by_id["dyad-index-newaxis"])
+    elementwise = plan.reference_text(by_id["dyad-elementwise"])
+    assert elementwise.count("raise NotImplementedError  # dyad-comparisons") == 2
+    assert plan.handed(by_id["dyad-comparisons"]) == ["_binary_op"]
+    assert "out_dtype = bool  # dyad-comparisons" in plan.reference_text(by_id["dyad-comparisons"])
     inplace = plan.starter_text(by_id["dyad-inplace"])
     assert plan.handed(by_id["dyad-inplace"]) == ["Tensor.__setitem__"]
     assert inplace.count("raise NotImplementedError  # dyad-inplace") == 2
@@ -1087,6 +1103,13 @@ def test_the_dyad_chain_cuts_cleanly():
     assert "target.copy_(value)  # dyad-inplace" in plan.reference_text(by_id["dyad-inplace"])
     assert "Storage.__init__" in plan.stubbed(by_id["dyad-devices"])
     assert plan.handed(by_id["dyad-devices"]) == ["Tensor.to"]
+    # A given wrapper is complete in the starter of its lesson, beside the stub it calls.
+    starter = plan.starter_text(by_id["dyad-elementwise"])
+    assert 'def __radd__(self, other):\n        return _binary_op("add", other, self)' in starter
+    assert "Tensor.__radd__" not in plan.stubbed(by_id["dyad-elementwise"])
+    # The first lesson is the smallest: its starter is the shortest file of the chain.
+    sizes = [len(plan.starter_text(item).splitlines()) for item in chain.lessons]
+    assert sizes[0] == min(sizes) and len(plan.stubbed(chain.lessons[0])) == 7
 
 
 def test_dyad_library_tests():

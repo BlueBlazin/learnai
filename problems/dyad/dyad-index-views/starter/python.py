@@ -27,7 +27,7 @@ from collections import namedtuple
 # The fixed layout: dtypes, the view record, and the device contract.
 # =====================================================================================
 
-# ---- dyad-storage-and-strides (given) ----
+# ---- dyad-device-memory (given) ----
 
 
 class DType:
@@ -185,7 +185,7 @@ def _find_device(spec):
 # =====================================================================================
 
 
-# ---- dyad-storage-and-strides ----
+# ---- dyad-device-memory ----
 
 
 class PythonDevice(Device):
@@ -193,7 +193,7 @@ class PythonDevice(Device):
 
     name = "python"
 
-    # ---- dyad-storage-and-strides: memory ----
+    # ---- dyad-device-memory: memory ----
 
     def allocate(self, n, dtype):
         """See ``Device.allocate``. A buffer of this device is an ``array.array``."""
@@ -223,7 +223,7 @@ _devices["python"] = PythonDevice()
 # Storage and Tensor.
 # =====================================================================================
 
-# ---- dyad-storage-and-strides ----
+# ---- dyad-device-memory ----
 
 
 class Storage:
@@ -257,6 +257,9 @@ class Storage:
         return self.device.download(self.buffer)
 
 
+# ---- dyad-storage-and-strides ----
+
+
 def _contiguous_strides(shape):
     """The strides of a row-major layout: each stride is the product of the sizes to its right.
 
@@ -268,15 +271,7 @@ def _contiguous_strides(shape):
     return tuple(strides)
 
 
-def _scalar_dtype(value):
-    """The dtype PyTorch gives a Python scalar: bool, int64, or the default float32."""
-    if isinstance(value, builtins.bool):
-        return bool
-    if isinstance(value, int):
-        return int64
-    if isinstance(value, float):
-        return float32
-    raise TypeError(f"expected a bool, an int, or a float, but got {type(value).__name__}")
+# ---- dyad-storage-and-strides (given) ----
 
 
 def _normalize_dim(dim, ndim):
@@ -293,28 +288,6 @@ def _normalize_dim(dim, ndim):
             f"but got {dim})"
         )
     return dim % limit
-
-
-def _unpack(args):
-    """Accept sizes or dims as separate arguments or as one sequence: ``f(2, 3)``, ``f((2, 3))``."""
-    if not args:
-        raise TypeError("missing the sizes or dims")
-    if len(args) == 1 and isinstance(args[0], (tuple, list)):
-        return tuple(args[0])
-    return tuple(args)
-
-
-def _has_tensor_index(index):
-    """Whether an index tuple holds a list or an index tensor.
-
-    Every tensor is an index tensor except a 0-d int64 tensor, which acts as an
-    integer, as in PyTorch.
-    """
-    return any(
-        isinstance(item, list)
-        or (isinstance(item, Tensor) and not (item.ndim == 0 and item.dtype is int64))
-        for item in index
-    )
 
 
 def _format_tensor(t):
@@ -363,6 +336,26 @@ def _format_tensor(t):
     return f"tensor({body}{suffix})"
 
 
+# ---- dyad-index-views (given) ----
+
+
+def _has_tensor_index(index):
+    """Whether an index tuple holds a list, a tuple, or an index tensor.
+
+    A list or a tuple inside the index is read as an index tensor, as in PyTorch:
+    ``x[(0, 1),]`` picks rows 0 and 1, while ``x[0, 1]`` is two integers. Every
+    tensor is an index tensor except a 0-d int64 tensor, which acts as an integer.
+    """
+    return any(
+        isinstance(item, (list, tuple))
+        or (isinstance(item, Tensor) and not (item.ndim == 0 and item.dtype is int64))
+        for item in index
+    )
+
+
+# ---- dyad-storage-and-strides ----
+
+
 class Tensor:
     """A view of a storage: an offset, a shape, and strides.
 
@@ -385,9 +378,6 @@ class Tensor:
         self._offset = offset
         self._base = None
 
-    def __repr__(self):
-        return _format_tensor(self)
-
     @property
     def dtype(self):
         """The dtype of the storage."""
@@ -396,15 +386,6 @@ class Tensor:
     @property
     def ndim(self):
         """The number of axes."""
-        return len(self.shape)
-
-    @property
-    def _version(self):
-        """The version number of the storage, so every view of it reports the same."""
-        return self._storage._version
-
-    def dim(self):
-        """The number of axes, as a method. PyTorch has both spellings."""
         return len(self.shape)
 
     def size(self, dim=None):
@@ -436,12 +417,6 @@ class Tensor:
     def numel(self):
         """The number of elements: the product of the sizes, which is 1 for a 0-d tensor."""
         return math.prod(self.shape)
-
-    def __len__(self):
-        """The size of axis 0. A 0-d tensor raises ``TypeError``."""
-        if self.ndim == 0:
-            raise TypeError("len() of a 0-d tensor")
-        return self.shape[0]
 
     def item(self):
         """The one element of a one-element tensor, as a Python value.
@@ -478,6 +453,26 @@ class Tensor:
 
         return walk(0, self._offset)
 
+    # ---- dyad-storage-and-strides (given) ----
+
+    def __repr__(self):
+        return _format_tensor(self)
+
+    @property
+    def _version(self):
+        """The version number of the storage, so every view of it reports the same."""
+        return self._storage._version
+
+    def dim(self):
+        """The number of axes, as a method. PyTorch has both spellings."""
+        return len(self.shape)
+
+    def __len__(self):
+        """The size of axis 0. A 0-d tensor raises ``TypeError``."""
+        if self.ndim == 0:
+            raise TypeError("len() of a 0-d tensor")
+        return self.shape[0]
+
     # ---- dyad-index-views ----
 
     def _make_view(self, shape, strides, offset):
@@ -491,37 +486,18 @@ class Tensor:
     def __getitem__(self, index):
         """Basic indexing: ``self[index]`` as a view of the same storage.
 
-        ``index`` is one item or a tuple of items: integers (a 0-d int64 tensor counts
-        as one), slices with a step of 1 or more, ``None``, and ``...``. Raises
-        ``IndexError`` for an integer out of range, for more integers and slices than
-        axes, and for a float or any other object that is not an integer, and
+        ``index`` is one item or a tuple of items: integers and slices with a step of
+        1 or more. Raises ``IndexError`` for an integer out of range, for more items
+        than axes, and for a float or any other object that is not an integer, and
         ``ValueError`` for a step below 1. Two items differ from that: a string raises
         ``TypeError``, as in PyTorch, and a Python bool raises ``IndexError`` (PyTorch
-        reads it as a mask, which dyad does not support). An index that holds a list
-        or a tensor other than a 0-d int64 tensor is handed to ``_getitem_tensors``,
-        which lesson dyad-index-tensors writes.
-        """
-        raise NotImplementedError
+        reads it as a mask, which dyad does not support).
 
-    def __index__(self):
-        """The element of a one-element int64 or bool tensor as a Python ``int``.
-
-        Python calls this where it needs an integer. The tensor may have any number
-        of axes. A float tensor, and any other number of elements, raises
-        ``TypeError``.
-        """
-        raise NotImplementedError
-
-    def __setitem__(self, index, value):
-        """``self[index] = value``: write through the view that ``index`` selects.
-
-        When ``index`` selects a 0-d view and ``value`` is a Python number, the number
-        is cast to the dtype and written to the storage at the view's offset, and the
-        storage's ``_version`` goes up by 1. Lesson dyad-inplace writes the two other
-        basic paths: a tensor ``value`` is copied into the view (``copy_``), and a
-        number fills a view that has axes (``fill_``). An index that holds a list or a
-        tensor other than a 0-d int64 tensor is handed to ``_setitem_tensors``, which
-        lesson dyad-index-tensors writes.
+        Two kinds of index are handed on, in one line each. An index that holds a
+        list, a tuple, or a tensor other than a 0-d int64 tensor goes to
+        ``_getitem_tensors``, which lesson dyad-index-tensors writes. An index that
+        holds ``None`` or ``...`` goes to ``_getitem_new_axes``, which lesson
+        dyad-index-newaxis writes.
         """
         raise NotImplementedError
 
@@ -530,7 +506,7 @@ class Tensor:
 # Module functions, in lesson order.
 # =====================================================================================
 
-# ---- dyad-storage-and-strides ----
+# ---- dyad-from-nested-lists ----
 
 
 def _flatten_nested(data):
@@ -559,6 +535,17 @@ def _flatten_nested(data):
             )
         flat.extend(values)
     return (len(data), *(inner or ())), flat
+
+
+def _scalar_dtype(value):
+    """The dtype PyTorch gives a Python scalar: bool, int64, or the default float32."""
+    if isinstance(value, builtins.bool):
+        return bool
+    if isinstance(value, int):
+        return int64
+    if isinstance(value, float):
+        return float32
+    raise TypeError(f"expected a bool, an int, or a float, but got {type(value).__name__}")
 
 
 def tensor(data, dtype=None, device=None):

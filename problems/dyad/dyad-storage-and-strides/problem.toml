@@ -1,7 +1,7 @@
 id = "dyad-storage-and-strides"
 title = "Storage, Shape, and Strides"
 track = "dyad"
-order = 10
+order = 20
 difficulty = "medium"
 level = 2
 frameworks = ["python"]

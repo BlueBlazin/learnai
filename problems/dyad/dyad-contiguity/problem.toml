@@ -1,7 +1,7 @@
 id = "dyad-contiguity"
 title = "Contiguity and the Strided Copy"
 track = "dyad"
-order = 40
+order = 90
 difficulty = "medium"
 level = 3
 frameworks = ["python"]

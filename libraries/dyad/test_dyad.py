@@ -4,6 +4,10 @@ One test class per lesson of the course, in lesson order. ``LESSONS`` maps each 
 id to its class. A test that takes the ``device`` fixture runs on the python device and
 on the opaque device of ``testing_devices``. Random cases are seeded.
 
+The tests of a lesson use only what the library has at that lesson, so that the class
+of a lesson and every class before it pass on that lesson's cut of the library.
+``check_prefix.py`` runs that check for every lesson.
+
 Result tensors are compared on shape, dtype, and values. Views are also compared on
 strides, offset, contiguity, ``_base``, and whether they share the storage of the
 tensor they came from.
@@ -64,10 +68,21 @@ def values(rng, n, dtype):
     return [round(rng.uniform(-3, 3), 3) for _ in range(n)]
 
 
+def raw(flat, shape, dtype=dd.float32, device="python", strides=None, offset=0):
+    """A dyad tensor laid directly over a new storage that holds ``flat``."""
+    storage = dd.Storage(dd._find_device(device), dtype, values=flat)
+    return dd.Tensor(storage, shape, strides, offset)
+
+
 def pair(rng, shape, dtype=dd.float32, device="python"):
-    """A contiguous dyad tensor and a torch tensor with the same random elements."""
-    data = nest(values(rng, math.prod(shape), dtype), shape)
-    return dd.tensor(data, dtype=dtype, device=device), torch.tensor(data, dtype=TORCH[dtype])
+    """A contiguous dyad tensor and a torch tensor with the same random elements.
+
+    The dyad tensor is built on ``Storage`` and ``Tensor`` directly, so this works from
+    lesson dyad-storage-and-strides on.
+    """
+    flat = values(rng, math.prod(shape), dtype)
+    t = torch.tensor(flat, dtype=TORCH[dtype]).reshape(tuple(shape))
+    return raw(flat, shape, dtype, device), t
 
 
 def strided_pair(rng, shape, dtype=dd.float32, device="python"):
@@ -139,7 +154,7 @@ def check_view(d, t, root_d=None, root_t=None):
 def fresh(d):
     """``d`` owns a storage of exactly its elements: it is a new contiguous tensor."""
     assert d._base is None and d.storage_offset() == 0
-    assert d.is_contiguous() and d._storage.size == d.numel()
+    assert d.stride() == dd._contiguous_strides(d.shape) and d._storage.size == d.numel()
 
 
 def kind(error):
@@ -175,8 +190,9 @@ def maybe(rng, value, p=0.3):
     return None if rng.random() < p else value
 
 
-def random_index(rng, shape):
-    """A random basic index: integers, slices with steps, ``None``, and ``...``."""
+def random_index(rng, shape, new_axes=True):
+    """A random basic index: integers and slices with steps, and with ``new_axes`` also
+    ``None`` and ``...``."""
     items = []
     for n in shape:
         r = rng.random()
@@ -188,11 +204,11 @@ def random_index(rng, shape):
             items.append(slice(start, stop, maybe(rng, rng.randint(1, 3))))
         else:
             items.append(slice(None))
-        if rng.random() < 0.15:
+        if new_axes and rng.random() < 0.15:
             items.append(None)
     if rng.random() < 0.3:
         items = items[: rng.randint(0, len(items))]
-    if rng.random() < 0.3:
+    if new_axes and rng.random() < 0.3:
         i = rng.randint(0, len(items))
         j = rng.randint(i, len(items))
         items[i:j] = [Ellipsis]
@@ -220,6 +236,11 @@ def factor(rng, n):
 
 # View operations for random chains. Each takes (rng, dyad tensor) and returns a function
 # that applies one operation to a dyad tensor or to a torch tensor.
+
+
+def op_index_plain(rng, d):
+    index = random_index(rng, d.shape, new_axes=False)
+    return lambda x: x[index]
 
 
 def op_index(rng, d):
@@ -313,7 +334,8 @@ def op_unflatten(rng, d):
     return lambda x: x.unflatten(dim, sizes)
 
 
-OPS_INDEX = [op_index]
+OPS_INDEX_PLAIN = [op_index_plain]  # integers and slices: lesson dyad-index-views
+OPS_INDEX = [op_index_plain, op_index]
 OPS_PERMUTE = OPS_INDEX + [op_permute, op_transpose, op_mT, op_squeeze, op_unsqueeze]
 OPS_CONTIGUOUS = OPS_PERMUTE + [op_contiguous]
 OPS_AS_STRIDED = OPS_CONTIGUOUS + [op_diagonal, op_unfold, op_as_strided]
@@ -353,36 +375,76 @@ def chains(seed, ops, device, count=120):
 # -------------------------------------------------------------------------------------
 
 
-class TestL01StorageAndStrides:
-    lesson = "dyad-storage-and-strides"
-
-    @pytest.mark.parametrize(
-        "data",
-        [3, 2.5, True, [1, 2, 3], [1.5, 2, -3], [True, False], [True, 2], [[1, 2], [3, 4]]]
-        + [[[1.0], [2.0]], [], [[], []], [[[1, 2, 3]]], (1, 2), [(1.0, 2.0), (3.0, 4.0)]],
-    )
-    def test_tensor_from_nesting(self, data, device):
-        d, t = dd.tensor(data, device=device), torch.tensor(data)
-        check_view(d, t)
-        assert d.numel() == t.numel() and d.dim() == t.dim() == d.ndim
-        assert d._base is None and d._version == 0
-
-    @pytest.mark.parametrize(
-        "data", [[[1, 2], [3]], [[1, 2], 3], [3, [1, 2]], [[[1], [2]], [3, 4]]]
-    )
-    def test_ragged_nesting_is_refused(self, data):
-        assert both(lambda: dd.tensor(data), lambda: torch.tensor(data)) is None
+class TestL01DeviceMemory:
+    lesson = "dyad-device-memory"
 
     @pytest.mark.parametrize("dtype", DTYPES)
-    def test_explicit_dtype_casts(self, dtype, device):
-        data = [[1.7, -1.7, 0.0], [2, True, 0.1]]
-        check_view(
-            dd.tensor(data, dtype=dtype, device=device), torch.tensor(data, dtype=TORCH[dtype])
-        )
+    def test_allocate_gives_zeros(self, dtype, device):
+        dev = dd._find_device(device)
+        for n in (0, 1, 5):
+            assert dev.download(dev.allocate(n, dtype)) == torch.zeros(n, dtype=TORCH[dtype]).tolist()
+        assert all(type(v) is dtype.python_type for v in dev.download(dev.allocate(3, dtype)))
+
+    @pytest.mark.parametrize("dtype", DTYPES)
+    def test_upload_casts_and_download_returns_python_values(self, dtype, device):
+        dev = dd._find_device(device)
+        data = [1.7, -1.7, 0.0, 2, True, 0.1, False, -3]
+        got = dev.download(dev.upload(data, dtype))
+        want = torch.tensor(data, dtype=torch.float64).to(TORCH[dtype]).tolist()
+        assert got == want and [type(v) for v in got] == [type(v) for v in want]
+        assert dev.download(dev.upload([], dtype)) == []
+
+    @pytest.mark.parametrize("dtype", DTYPES)
+    def test_read_and_write_one_element(self, dtype, device):
+        dev = dd._find_device(device)
+        buffer = dev.upload([0, 0, 0, 0], dtype)
+        t = torch.zeros(4, dtype=TORCH[dtype])
+        for position, value in [(2, 2.7), (0, -1.2), (3, True), (2, 0.1), (1, 5)]:
+            dev.write(buffer, position, value)
+            t[position] = value
+            assert dev.read(buffer, position) == t[position].item()
+            assert type(dev.read(buffer, position)) is dtype.python_type
+        assert dev.download(buffer) == t.tolist()
 
     def test_float32_is_rounded_on_store(self, device):
-        assert dd.tensor([0.1], device=device).item() == torch.tensor([0.1]).item() != 0.1
-        assert dd.tensor([0.1], dtype=dd.float64, device=device).item() == 0.1
+        dev = dd._find_device(device)
+        assert dev.read(dev.upload([0.1], dd.float32), 0) == torch.tensor([0.1]).item() != 0.1
+        assert dev.read(dev.upload([0.1], dd.float64), 0) == 0.1
+
+    @pytest.mark.parametrize("dtype", DTYPES)
+    def test_storage(self, dtype, device):
+        dev = dd._find_device(device)
+        zeros = dd.Storage(dev, dtype, size=3)
+        assert zeros.tolist() == torch.zeros(3, dtype=TORCH[dtype]).tolist()
+        assert (zeros.device, zeros.dtype, zeros.size, zeros._version) == (dev, dtype, 3, 0)
+        data = [1.5, 0, -2, True]
+        filled = dd.Storage(dev, dtype, values=data)
+        assert filled.tolist() == torch.tensor(data, dtype=torch.float64).to(TORCH[dtype]).tolist()
+        assert filled.size == 4 and filled._version == 0
+        assert dd.Storage(dev, dtype).size == 0 and dd.Storage(dev, dtype).tolist() == []
+        assert dd.Storage(dev, dtype, values=[]).size == 0
+
+    def test_the_default_device_and_the_registry(self):
+        python = dd._find_device(None)
+        assert isinstance(python, dd.PythonDevice) and python is dd._find_device("python")
+        assert python.name == "python" and repr(python) == "device(type='python')"
+        assert all(python.supports(dtype) for dtype in DTYPES)
+        with pytest.raises(RuntimeError):
+            dd._find_device("nowhere")
+
+
+class TestL02StorageAndStrides:
+    lesson = "dyad-storage-and-strides"
+
+    def test_a_tensor_is_a_record_over_a_storage(self, device):
+        storage = dd.Storage(dd._find_device(device), dd.int64, values=list(range(24)))
+        d, t = dd.Tensor(storage, [2, 3, 4]), torch.arange(24).view(2, 3, 4)
+        check_view(d, t)
+        assert d._storage is storage and d._base is None and d._version == 0
+        assert isinstance(d.shape, tuple) and isinstance(d.stride(), tuple)
+        assert d.numel() == t.numel() and d.dim() == t.dim() == d.ndim
+        for shape in [(), (0,), (3, 0, 2), (1, 1), (5,), (2, 0), (0, 0)]:
+            assert dd._contiguous_strides(shape) == tuple(torch.zeros(shape).stride())
 
     def test_address_formula(self, device):
         """Tensors built directly with unusual strides and offsets read through the formula."""
@@ -406,18 +468,90 @@ class TestL01StorageAndStrides:
         assert len(d) == len(t) == 3
         for call in (lambda x: x.item(), lambda x: bool(x)):
             assert both(lambda: call(d), lambda: call(t)) is None
+        one = raw([2.5], (1, 1), device=device)
+        assert one.item() == 2.5 and bool(one) is True
+        assert isinstance(raw([3], (1,), dd.int64, device).item(), int)
+        assert raw([True], (1,), dd.bool, device).item() is True
+        scalar, tscalar = raw([0.0], (), device=device), torch.tensor(0.0)
+        assert bool(scalar) is bool(tscalar) is False
+        assert both(lambda: len(scalar), lambda: len(tscalar)) is None
+
+    def test_bool_messages_follow_pytorch(self):
+        for data, shape in ([], (0,)), ([[], []], (2, 0)), ([1.0, 2.0], (2,)):
+            with pytest.raises(RuntimeError) as torch_error:
+                bool(torch.tensor(data))
+            with pytest.raises(RuntimeError) as dyad_error:
+                bool(raw([v for v in data if not isinstance(v, list)], shape))
+            assert str(dyad_error.value) == str(torch_error.value)
+
+    def test_size_and_stride_refuse_a_0d_tensor(self, device):
+        d, t = raw([1], (), dd.int64, device), torch.tensor(1)
+        for dim in (0, -1, 1):
+            for name in ("size", "stride"):
+                with pytest.raises(IndexError) as torch_error:
+                    getattr(t, name)(dim)
+                with pytest.raises(IndexError) as dyad_error:
+                    getattr(d, name)(dim)
+                assert str(dyad_error.value) == str(torch_error.value)
+        assert d.size() == tuple(t.size()) == () and d.stride() == tuple(t.stride()) == ()
+        assert dd._normalize_dim(0, 0) == dd._normalize_dim(-1, 0) == 0
+
+    def test_repr_of_a_tensor_over_raw_storage(self):
+        d = raw([0.0, 1.5, 2.0, -3.0, 9.0, 9.0], (2, 2), strides=(2, 1), offset=1)
+        t = torch.tensor([0.0, 1.5, 2.0, -3.0, 9.0, 9.0]).as_strided((2, 2), (2, 1), 1)
+        assert repr(d) == repr(t)
+
+
+class TestL03FromNestedLists:
+    lesson = "dyad-from-nested-lists"
+
+    @pytest.mark.parametrize(
+        "data",
+        [3, 2.5, True, [1, 2, 3], [1.5, 2, -3], [True, False], [True, 2], [[1, 2], [3, 4]]]
+        + [[[1.0], [2.0]], [], [[], []], [[[1, 2, 3]]], (1, 2), [(1.0, 2.0), (3.0, 4.0)]],
+    )
+    def test_tensor_from_nesting(self, data, device):
+        d, t = dd.tensor(data, device=device), torch.tensor(data)
+        check_view(d, t)
+        assert d.numel() == t.numel() and d.dim() == t.dim() == d.ndim
+        assert d._base is None and d._version == 0
+        fresh(d)
+
+    @pytest.mark.parametrize(
+        "data", [[[1, 2], [3]], [[1, 2], 3], [3, [1, 2]], [[[1], [2]], [3, 4]]]
+    )
+    def test_ragged_nesting_is_refused(self, data):
+        assert both(lambda: dd.tensor(data), lambda: torch.tensor(data)) is None
+
+    @pytest.mark.parametrize("dtype", DTYPES)
+    def test_explicit_dtype_casts(self, dtype, device):
+        data = [[1.7, -1.7, 0.0], [2, True, 0.1]]
+        check_view(
+            dd.tensor(data, dtype=dtype, device=device), torch.tensor(data, dtype=TORCH[dtype])
+        )
+
+    def test_float32_is_rounded_on_store(self, device):
+        assert dd.tensor([0.1], device=device).item() == torch.tensor([0.1]).item() != 0.1
+        assert dd.tensor([0.1], dtype=dd.float64, device=device).item() == 0.1
+
+    def test_item_and_bool_of_tensors_from_nesting(self, device):
         one = dd.tensor([[2.5]], device=device)
         assert one.item() == 2.5 and bool(one) is True
         assert isinstance(dd.tensor([3], device=device).item(), int)
         assert dd.tensor([True], device=device).item() is True
-
-    def test_bool_messages_follow_pytorch(self):
         for data in ([], [[], []], [1.0, 2.0]):
             with pytest.raises(RuntimeError) as torch_error:
                 bool(torch.tensor(data))
             with pytest.raises(RuntimeError) as dyad_error:
                 bool(dd.tensor(data))
             assert str(dyad_error.value) == str(torch_error.value)
+
+    def test_scalar_dtype(self):
+        for value in (True, 3, 2.5, -0.0, False):
+            assert TORCH[dd._scalar_dtype(value)] == torch.tensor(value).dtype
+        for value in ("a", None, [1], 1j):
+            with pytest.raises(TypeError):
+                dd._scalar_dtype(value)
 
     @pytest.mark.parametrize(
         "data", [2**63, [2**63], -(2**63) - 1, [True, 2**63], ["a"], ["a", 1], [1, "a"], "a"]
@@ -439,18 +573,6 @@ class TestL01StorageAndStrides:
             lambda: torch.tensor(2**63, dtype=torch.int64),
         ) is None
 
-    def test_size_and_stride_refuse_a_0d_tensor(self, device):
-        d, t = dd.tensor(1, device=device), torch.tensor(1)
-        for dim in (0, -1, 1):
-            for name in ("size", "stride"):
-                with pytest.raises(IndexError) as torch_error:
-                    getattr(t, name)(dim)
-                with pytest.raises(IndexError) as dyad_error:
-                    getattr(d, name)(dim)
-                assert str(dyad_error.value) == str(torch_error.value)
-        assert d.size() == tuple(t.size()) == () and d.stride() == tuple(t.stride()) == ()
-        assert dd._normalize_dim(0, 0) == dd._normalize_dim(-1, 0) == 0
-
     @pytest.mark.parametrize(
         "data", [[1.5, 2, -3], [[1.0, 2.0], [3.0, 4.0]], [1, 20], [True, False], 2.5, [[]]]
     )
@@ -458,7 +580,7 @@ class TestL01StorageAndStrides:
         assert repr(dd.tensor(data)) == repr(torch.tensor(data))
 
 
-class TestL02IndexViews:
+class TestL04IndexViews:
     lesson = "dyad-index-views"
 
     def test_integer_indices_read_through_the_formula(self, device):
@@ -489,7 +611,7 @@ class TestL02IndexViews:
         assert both(lambda: len(d[0, 0]), lambda: len(t[0, 0])) is None
 
     def test_random_index_chains(self, device):
-        chains(20, OPS_INDEX, device, count=200)
+        chains(20, OPS_INDEX_PLAIN, device, count=200)
 
     def test_base_is_the_root(self, device):
         d, t = pair(random.Random(21), (2, 3, 4), device=device)
@@ -500,13 +622,82 @@ class TestL02IndexViews:
     @pytest.mark.parametrize(
         "index",
         [(slice(None, None, -1),), (slice(None, None, 0),), (0, 0, 0, 0), (1.0,), (5,), (0, -4)]
-        + [(Ellipsis, 0, Ellipsis), (None, Ellipsis, None), (Ellipsis,), ()],
+        + [()],
     )
     def test_index_errors_and_edges(self, index, device):
         d, t = pair(random.Random(22), (2, 3, 4), device=device)
         result = both(lambda: d[index], lambda: t[index])
         if result:
             check_view(*result, d, t)
+
+    def test_a_python_bool_index_is_refused(self, device):
+        """PyTorch reads `x[True]` as a mask. dyad refuses it, so it never returns `x[1]`."""
+        d, t = pair(random.Random(26), (3, 5), device=device)
+        assert tuple(t[True].shape) == (1, 3, 5)
+        for index in (True, False, (0, True), (True, 0)):
+            with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
+                d[index]
+
+    @pytest.mark.parametrize("index", ["a", (0, "a"), 1.5, (0, 1.5), {}, (0, 0, "a")])
+    def test_error_types_of_other_items_follow_pytorch(self, index, device):
+        d, t = pair(random.Random(27), (3, 5), device=device)
+        assert both(lambda: d[index], lambda: t[index]) is None
+
+    def test_error_messages_name_the_axis(self, device):
+        d, t = pair(random.Random(29), (3, 5), device=device)
+        for index in [5, (0, 5), (-4,), (2, -6), (0, 0, 0)]:
+            with pytest.raises(IndexError) as torch_error:
+                t[index]
+            with pytest.raises(IndexError) as dyad_error:
+                d[index]
+            assert str(dyad_error.value) == str(torch_error.value)
+
+    def test_an_index_that_changes_nothing_still_makes_a_view(self, device):
+        d, t = pair(random.Random(28), (2, 3, 4), device=device)
+        for index in ((), slice(None), (slice(None), slice(None))):
+            view, tview = d[index], t[index]
+            assert tview is not t and view is not d and view._base is d
+            check_view(view, tview, d, t)
+        scalar, tscalar = raw([5.0], (), device=device), torch.tensor(5.0)
+        assert tscalar[()]._base is tscalar and scalar[()]._base is scalar
+
+
+class TestL05IndexNewaxis:
+    lesson = "dyad-index-newaxis"
+
+    def test_random_index_chains(self, device):
+        chains(20, OPS_INDEX, device, count=200)
+
+    @pytest.mark.parametrize(
+        "index",
+        [(Ellipsis, 0, Ellipsis), (None, Ellipsis, None), (Ellipsis,), (None,), (None, None)]
+        + [(0, None, 1), (Ellipsis, None), (None, 1, Ellipsis, slice(1, None, 2), None)]
+        + [(0, 0, 0, None, 0), (None, 0, 0, 0, 0), (Ellipsis, 0, 0, 0, 0), (Ellipsis, Ellipsis)],
+    )
+    def test_index_errors_and_edges(self, index, device):
+        d, t = pair(random.Random(22), (2, 3, 4), device=device)
+        result = both(lambda: d[index], lambda: t[index])
+        if result:
+            check_view(*result, d, t)
+
+    def test_the_stride_of_a_new_axis(self, device):
+        """PyTorch adds the axis before it applies the items to its right."""
+        d, t = pair(random.Random(30), (4, 6), device=device)
+        for index in [(None, slice(1, 3)), (slice(None, None, 2), None, slice(1, None, 3))]:
+            check_view(d[index], t[index], d, t)
+        assert d[None, 1:3].stride() == (24, 6, 1) and d[::2, None, 1::3].stride() == (12, 6, 3)
+        step, tstep = d[::2, ::3], t[::2, ::3]
+        for index in [(None,), (0, None), (Ellipsis, None), (None, Ellipsis, None, 1)]:
+            check_view(step[index], tstep[index], d, t)
+
+    def test_error_messages_name_the_axis_of_the_result(self, device):
+        d, t = pair(random.Random(29), (3, 5), device=device)
+        for index in [(None, 5), (Ellipsis, None, 7), (None, 0, 9), (None, 0, 0, 0)]:
+            with pytest.raises(IndexError) as torch_error:
+                t[index]
+            with pytest.raises(IndexError) as dyad_error:
+                d[index]
+            assert str(dyad_error.value) == str(torch_error.value)
 
     @pytest.mark.parametrize(
         "data", [1, -2, True, False, [1], [[2]], [True], [[[False]]], 1.0, [1.0], [1, 2], [[1, 2]]]
@@ -542,24 +733,22 @@ class TestL02IndexViews:
             assert dd._has_tensor_index((0, dd.tensor(data))) is True
 
     def test_a_python_bool_index_is_refused(self, device):
-        """PyTorch reads `x[True]` as a mask. dyad refuses it, so it never returns `x[1]`."""
-        d, t = pair(random.Random(26), (3, 5), device=device)
-        assert tuple(t[True].shape) == (1, 3, 5)
-        for index in (True, False, (0, True), (True, 0), (Ellipsis, False), (None, True)):
+        d, _ = pair(random.Random(26), (3, 5), device=device)
+        for index in ((Ellipsis, False), (None, True)):
             with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
                 d[index]
         with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
             d[0, True] = 1.0
         assert d._version == 0
 
-    @pytest.mark.parametrize("index", ["a", (0, "a"), (None, "a"), 1.5, (0, 1.5), {}, (0, 0, "a")])
+    @pytest.mark.parametrize("index", [(None, "a"), (Ellipsis, 1.5), (None, {})])
     def test_error_types_of_other_items_follow_pytorch(self, index, device):
         d, t = pair(random.Random(27), (3, 5), device=device)
         assert both(lambda: d[index], lambda: t[index]) is None
 
     def test_an_index_that_changes_nothing_still_makes_a_view(self, device):
         d, t = pair(random.Random(28), (2, 3, 4), device=device)
-        for index in (Ellipsis, (), slice(None), (slice(None), Ellipsis)):
+        for index in (Ellipsis, (slice(None), Ellipsis)):
             view, tview = d[index], t[index]
             assert tview is not t and view is not d and view._base is d
             check_view(view, tview, d, t)
@@ -576,9 +765,13 @@ class TestL02IndexViews:
         d, t = pair(random.Random(24), (3,), dd.int64, device)
         d[0], t[0] = 2.7, 2.7
         check_view(d, t)
+        d, t = pair(random.Random(24), (2, 3), device=device)
+        d[1, ..., -1], t[1, ..., -1] = 4.0, 4.0
+        check_view(d, t)
+        assert d._version == t._version == 1
 
 
-class TestL03PermuteSqueeze:
+class TestL06PermuteSqueeze:
     lesson = "dyad-permute-squeeze"
 
     @pytest.mark.parametrize("shape", SHAPES + SHAPES_4D)
@@ -617,12 +810,33 @@ class TestL03PermuteSqueeze:
         ):
             assert both(lambda: call(d), lambda: call(t)) is None
 
+    def test_dims_are_ints(self, device):
+        """A float among the dims raises TypeError, as in PyTorch, and so does a bool that
+        comes first. PyTorch reads a bool after the first entry as 0 or 1."""
+        d, t = pair(random.Random(34), (2, 3, 4), device=device)
+        for call in (
+            lambda x: x.permute(0.0, 1, 2),
+            lambda x: x.permute((0, 1.0, 2)),
+            lambda x: x.permute(0, 1, 2.0),
+            lambda x: x.permute(True, 0, 2),
+            lambda x: x.permute((True, 2, 0)),
+            lambda x: x.permute("012"),
+            lambda x: x.permute(None),
+        ):
+            with pytest.raises(TypeError):
+                call(t)
+            with pytest.raises(TypeError):
+                call(d)
+        check_view(d.permute((0, 2, True)), t.permute((0, 2, True)), d, t)
+        check_view(d.permute(2, False, True), t.permute(2, False, True), d, t)
+        assert dd._unpack((2, 3)) == dd._unpack(([2, 3],)) == (2, 3) and dd._unpack(((),)) == ()
+
     def test_random_chains(self, device):
         chains(33, OPS_PERMUTE, device)
 
 
-class TestL04Contiguity:
-    lesson = "dyad-contiguity"
+class TestL07StridedLoop:
+    lesson = "dyad-strided-loop"
 
     def test_strided_positions_is_the_address_formula(self):
         rng = random.Random(40)
@@ -636,26 +850,36 @@ class TestL04Contiguity:
             ]
             assert list(dd.strided_positions(dd.View(None, offset, shape, strides))) == expected
 
-    def test_is_contiguous_and_copies(self, device):
-        rng = random.Random(41)
-        for _ in range(150):
-            d, t = pair(rng, rng.choice(SHAPES + SHAPES_4D[:1]), rng.choice(DTYPES), device)
-            d, t = run_chain(rng, OPS_PERMUTE, d, t, steps=3)
-            assert d.is_contiguous() == t.is_contiguous()
-            packed = d.contiguous()
-            assert (packed is d) == (t.contiguous() is t), "contiguous() copies only when it must"
-            check(packed, t.contiguous(), exact=True)
-            assert packed.is_contiguous()
-            copy = d.clone()
-            check(copy, t, exact=True)
-            fresh(copy)
-            assert copy._storage is not d._storage
+    def test_strided_positions_on_the_edges(self):
+        view = dd.View
+        assert list(dd.strided_positions(view(None, 7, (), ()))) == [7]
+        assert list(dd.strided_positions(view(None, 7, (0,), (1,)))) == []
+        assert list(dd.strided_positions(view(None, 7, (3, 0, 2), (4, 2, 1)))) == []
+        assert list(dd.strided_positions(view(None, 2, (3,), (0,)))) == [2, 2, 2]
+        assert list(dd.strided_positions(view(None, 1, (2, 2), (0, 0)))) == [1, 1, 1, 1]
+        assert list(dd.strided_positions(view(None, 0, (2, 3), (0, 2)))) == [0, 2, 4, 0, 2, 4]
+        assert list(dd.strided_positions(view(None, 0, (2, 1, 2), (5, 9, 1)))) == [0, 1, 5, 6]
 
-    def test_clone_does_not_share(self, device):
-        d, t = pair(random.Random(42), (3, 5), device=device)
-        copy = d.clone()
-        copy[0, 0] = 99.0
-        check(d, t, exact=True)
+    @pytest.mark.parametrize("dtype", DTYPES)
+    def test_fill_writes_only_the_cells_of_the_view(self, dtype, device):
+        rng = random.Random(45)
+        dev = dd._find_device(device)
+        for _ in range(60):
+            shape = [rng.randint(0, 3) for _ in range(rng.randint(0, 3))]
+            strides = [rng.randint(0, 4) for _ in shape]
+            offset = rng.randint(0, 4)
+            size = offset + sum(max(n - 1, 0) * s for n, s in zip(shape, strides)) + rng.randint(1, 3)
+            flat = values(rng, size, dtype)
+            storage = dd.Storage(dev, dtype, values=flat)
+            t = torch.tensor(flat, dtype=TORCH[dtype])
+            value = rng.choice([2.7, -1, True, 0, 0.1])
+            dev.fill(dd.View(storage.buffer, offset, tuple(shape), tuple(strides)), value)
+            t.as_strided(shape, strides, offset).fill_(value)
+            assert storage.tolist() == t.tolist()
+
+
+class TestL08Factories:
+    lesson = "dyad-factories"
 
     def test_factories(self, device):
         cases = [
@@ -757,11 +981,92 @@ class TestL04Contiguity:
         n = dd.randn(500, generator=random.Random(6), dtype=dd.float64, device=device)
         assert n.dtype is dd.float64 and abs(sum(n.tolist()) / 500) < 0.2
 
+    def test_sizes_are_ints(self, device):
+        """A float or a bool among the sizes raises TypeError, as in PyTorch."""
+        for call in (
+            lambda m, **k: m.zeros(2.0, **k),
+            lambda m, **k: m.zeros((2.0, 3), **k),
+            lambda m, **k: m.zeros(2, 3.0, **k),
+            lambda m, **k: m.zeros(True, **k),
+            lambda m, **k: m.zeros("a", **k),
+            lambda m, **k: m.zeros(None, **k),
+            lambda m, **k: m.zeros(**k),
+            lambda m, **k: m.ones(2.0, **k),
+            lambda m, **k: m.ones((True, 2), **k),
+            lambda m, **k: m.ones(**k),
+            lambda m, **k: m.full((2.0,), 1, **k),
+            lambda m, **k: m.full((2, 3.0), 1, **k),
+        ):
+            with pytest.raises(TypeError):
+                call(torch)
+            with pytest.raises(TypeError):
+                call(dd, device=device)
+        # PyTorch reads a bool after the first size as 0 or 1.
+        check(dd.ones((2, True), device=device), torch.ones((2, True)))
+        check(dd.zeros(2, True, device=device), torch.zeros(2, True))
+        check(dd.full((2, False), 1, device=device), torch.full((2, False), 1))
+        check(dd.zeros((), device=device), torch.zeros(()))
+        check(dd.zeros([2, 3], device=device), torch.zeros([2, 3]))
+        with pytest.raises(TypeError):
+            dd.rand(2.0, generator=random.Random(0))
+
+    def test_the_operand_record(self, device):
+        d = dd.arange(24, device=device)
+        view = dd.Tensor(d._storage, (2, 3), (8, 2), 3)
+        assert view._operand() == dd.View(d._storage.buffer, 3, (2, 3), (8, 2))
+
+
+class TestL09Contiguity:
+    lesson = "dyad-contiguity"
+
+    def test_is_contiguous_and_copies(self, device):
+        rng = random.Random(41)
+        for _ in range(150):
+            d, t = pair(rng, rng.choice(SHAPES + SHAPES_4D[:1]), rng.choice(DTYPES), device)
+            d, t = run_chain(rng, OPS_PERMUTE, d, t, steps=3)
+            assert d.is_contiguous() == t.is_contiguous()
+            packed = d.contiguous()
+            assert (packed is d) == (t.contiguous() is t), "contiguous() copies only when it must"
+            check(packed, t.contiguous(), exact=True)
+            assert packed.is_contiguous()
+            copy = d.clone()
+            check(copy, t, exact=True)
+            fresh(copy)
+            assert copy._storage is not d._storage
+
+    def test_clone_does_not_share(self, device):
+        d, t = pair(random.Random(42), (3, 5), device=device)
+        copy = d.clone()
+        copy[0, 0] = 99.0
+        check(d, t, exact=True)
+
+    def test_copy_kernel_walks_both_views_and_casts(self, device):
+        rng = random.Random(46)
+        dev = dd._find_device(device)
+        for _ in range(80):
+            source, target = rng.choice(DTYPES), rng.choice(DTYPES)
+            shape = [rng.randint(0, 3) for _ in range(rng.randint(0, 3))]
+            src, tsrc = strided_pair(rng, shape, source, device)
+            big = [2 * n + 1 for n in shape]
+            root, troot = pair(rng, big, target, device)
+            steps = (slice(1, None, 2),) * len(shape)
+            dst, tdst = root[steps], troot[steps]
+            dev.copy(dst._operand(), src._operand())
+            tdst.copy_(tsrc)
+            check(root, troot, exact=True)
+        # A source with stride 0 is read again and again.
+        dst, tdst = pair(rng, (2, 3), device=device)
+        one = dd.Tensor(dst._storage, (2, 3), (0, 0), 4)
+        tone = tdst.as_strided((2, 3), (0, 0), 4).clone()
+        fresh_d, fresh_t = dd.zeros(2, 3, device=device), torch.zeros(2, 3)
+        dev.copy(fresh_d._operand(), one._operand())
+        check(fresh_d, fresh_t.copy_(tone), exact=True)
+
     def test_random_chains(self, device):
         chains(43, OPS_CONTIGUOUS, device)
 
 
-class TestL05AsStrided:
+class TestL10AsStrided:
     lesson = "dyad-as-strided"
 
     def test_as_strided(self, device):
@@ -835,7 +1140,7 @@ class TestL05AsStrided:
         chains(53, OPS_AS_STRIDED, device, count=250)
 
 
-class TestL06ExpandBroadcast:
+class TestL11ExpandBroadcast:
     lesson = "dyad-expand-broadcast"
 
     def test_broadcast_shapes(self):
@@ -891,11 +1196,69 @@ class TestL06ExpandBroadcast:
             is None
         )
 
+    def test_a_negative_size_in_broadcast_shapes(self):
+        """ValueError where the size meets only 1s, RuntimeError where it meets another size."""
+        cases = [
+            ((-1,),), (-1,), ((-2, 3),), ((1,), (-1,)), ((-1,), (2,)), ((-1,), (-1,)),
+            ((2,), (-1,)), ((4, 2), (-3, 1)), ((1, 2), (-3, 1)), ((-1, 2), (3, 1)),
+            ((3, -1), (3, 1)), ((4, 1), (3, -1)), ((4, 5), (3, -1)), ((0,), (-1,)),
+            ((), (-1,)), ((2,), (1,), (-1,)), ((1,), (1,), (-4, 1)),
+        ]  # fmt: skip
+        for shapes in cases:
+            with pytest.raises((ValueError, RuntimeError)) as torch_error:
+                torch.broadcast_shapes(*shapes)
+            with pytest.raises((ValueError, RuntimeError)) as dyad_error:
+                dd.broadcast_shapes(*shapes)
+            assert type(dyad_error.value) is type(torch_error.value), shapes
+        rng = random.Random(65)
+        for _ in range(300):
+            shapes = [
+                tuple(rng.choice([-2, -1, 0, 1, 1, 2, 3]) for _ in range(rng.randint(0, 3)))
+                for _ in range(rng.randint(1, 3))
+            ]
+            result = both(
+                lambda: dd.broadcast_shapes(*shapes), lambda: torch.broadcast_shapes(*shapes)
+            )
+            if result:
+                assert result[0] == tuple(result[1])
+
+    def test_broadcast_to_takes_a_tuple_or_a_list(self, device):
+        d, t = pair(random.Random(66), (3,), device=device)
+        for size in (3, None, 3.0, "3"):
+            with pytest.raises(TypeError):
+                torch.broadcast_to(t, size)
+            with pytest.raises(TypeError):
+                dd.broadcast_to(d, size)
+        for size in ((3,), [2, 3], (2, -1), ()):
+            result = both(lambda: dd.broadcast_to(d, size), lambda: torch.broadcast_to(t, size))
+            if result:
+                check_view(*result, d, t)
+
+    def test_sizes_are_ints(self, device):
+        """A float or a bool among the sizes raises TypeError, as in PyTorch."""
+        d, t = pair(random.Random(67), (1, 3), device=device)
+        for call in (
+            lambda m, x: x.expand(2.0, 3),
+            lambda m, x: x.expand((2.0, 3)),
+            lambda m, x: x.expand(2, 3.0),
+            lambda m, x: x.expand(True, 3),
+            lambda m, x: x.expand((True, 3)),
+            lambda m, x: x.expand(2, "3"),
+            lambda m, x: x.expand(),
+            lambda m, x: m.broadcast_to(x, (2.0, 3)),
+        ):
+            with pytest.raises(TypeError):
+                call(torch, t)
+            with pytest.raises(TypeError):
+                call(dd, d)
+        two, ttwo = dd.tensor(2, device=device), torch.tensor(2)
+        check_view(d.expand(two, 3), t.expand(ttwo, 3), d, t)  # a 0-d int64 tensor is an int
+
     def test_random_chains(self, device):
         chains(64, OPS_EXPAND, device)
 
 
-class TestL07ViewReshape:
+class TestL12ViewReshape:
     lesson = "dyad-view-reshape"
 
     def test_the_documented_cases(self, device):
@@ -970,6 +1333,46 @@ class TestL07ViewReshape:
         d, t = pair(rng, (2, 3, 4), device=device)
         assert both(lambda: d.unflatten(2, (3, 2)), lambda: t.unflatten(2, (3, 2))) is None
 
+    def test_flatten_checks_the_dims_of_a_0d_tensor(self, device):
+        d, t = pair(random.Random(75), (), device=device)
+        for dims in itertools.product(range(-3, 3), repeat=2):
+            result = both(lambda: d.flatten(*dims), lambda: t.flatten(*dims))
+            if result:
+                check_view(*result, d, t)
+        for dims in [(1, 0), (0, 1), (1, 1), (2, 0), (-2, 0)]:
+            with pytest.raises(IndexError) as torch_error:
+                t.flatten(*dims)
+            with pytest.raises(IndexError) as dyad_error:
+                d.flatten(*dims)
+            assert str(dyad_error.value) == str(torch_error.value)
+
+    def test_sizes_are_ints(self, device):
+        """A float or a bool among the sizes raises TypeError, as in PyTorch."""
+        d, t = pair(random.Random(76), (2, 3, 4), device=device)
+        for call in (
+            lambda x: x.view(2.0, 12),
+            lambda x: x.view((2.0, 12)),
+            lambda x: x.view(2, 12.0),
+            lambda x: x.view(True, 24),
+            lambda x: x.view((True, 24)),
+            lambda x: x.view(),
+            lambda x: x.view(None),
+            lambda x: x.reshape(2.0, 12),
+            lambda x: x.reshape((2.0, 12)),
+            lambda x: x.reshape((True, 24)),
+            lambda x: x.reshape(),
+            lambda x: x.unflatten(0, (2.0, 1)),
+        ):
+            with pytest.raises(TypeError):
+                call(t)
+            with pytest.raises(TypeError):
+                call(d)
+        two, ttwo = dd.tensor(2, device=device), torch.tensor(2)
+        check_view(d.view(two, 12), t.view(ttwo, 12), d, t)  # a 0-d int64 tensor is an int
+        # PyTorch reads a bool after the first size as 0 or 1.
+        check_view(d.view(24, True), t.view(24, True), d, t)
+        check_view(d.reshape((24, True)), t.reshape((24, True)), d, t)
+
     def test_gauntlet(self, device):
         chains(74, OPS_VIEW, device, count=250)
 
@@ -983,7 +1386,7 @@ def scalar_or_tensor_operands(rng, device):
     return operands + [(True, True), (2, 2), (1.5, 1.5)]
 
 
-class TestL08Dtypes:
+class TestL13Dtypes:
     lesson = "dyad-dtypes"
 
     def test_dtype_objects(self):
@@ -1023,6 +1426,8 @@ class TestL08Dtypes:
         assert dd.result_type(a, b, c) is dd.float32 and dd.result_type(a) is dd.int64
 
 
+ARITHMETIC = ["add", "sub", "mul", "div", "pow", "maximum", "minimum"]
+COMPARISONS = ["eq", "ne", "lt", "le", "gt", "ge", "logical_and", "logical_or", "logical_xor"]
 BINARY = {
     "add": lambda a, b: a + b,
     "sub": lambda a, b: a - b,
@@ -1066,10 +1471,46 @@ def result_ok(result):
         fresh(result[0])
 
 
-class TestL09Elementwise:
+EDGES = [0.0, -0.0, 1.0, -1.0, 1000.0, -1000.0, float("inf"), float("-inf"), float("nan"), 0.5]
+
+
+def broadcasting(op, device):
+    rng = random.Random(91)
+    for left, right in BROADCASTS:
+        if 0 in left:
+            (a, ta), (b, tb) = (
+                (dd.zeros(left, device=device), torch.zeros(left)),
+                pair(rng, right, device=device),
+            )
+        else:
+            (a, ta), (b, tb) = (
+                strided_pair(rng, left, device=device),
+                strided_pair(rng, right, dd.int64, device),
+            )
+        result_ok(both(lambda: op(a, b), lambda: op(ta, tb)))
+        result_ok(both(lambda: op(b, a), lambda: op(tb, ta)))
+
+
+def scalars_and_reflected(op, device):
+    rng = random.Random(92)
+    for dtype in DTYPES:
+        for a, ta in layouts(rng, (3, 5), dtype, device) + [pair(rng, (), dtype, device)]:
+            for scalar in (2, 1.5, True, -1, 0, 0.0):
+                result_ok(both(lambda: op(a, scalar), lambda: op(ta, scalar)))
+                result_ok(both(lambda: op(scalar, a), lambda: op(scalar, ta)))
+
+
+def unary(op, device):
+    rng = random.Random(94)
+    for dtype in DTYPES:
+        for a, ta in layouts(rng, (2, 3, 4), dtype, device) + [pair(rng, (), dtype, device)]:
+            result_ok(both(lambda: op(a), lambda: op(ta)))
+
+
+class TestL14Elementwise:
     lesson = "dyad-elementwise"
 
-    @pytest.mark.parametrize("name", BINARY)
+    @pytest.mark.parametrize("name", ARITHMETIC)
     def test_binary_dtypes_and_layouts(self, name, device):
         op = BINARY[name]
         rng = random.Random(90)
@@ -1079,35 +1520,13 @@ class TestL09Elementwise:
             ):
                 result_ok(both(lambda: op(a, b), lambda: op(ta, tb)))
 
-    @pytest.mark.parametrize("name", ["add", "mul", "lt", "maximum", "logical_or"])
+    @pytest.mark.parametrize("name", ["add", "mul", "maximum"])
     def test_broadcasting(self, name, device):
-        op = BINARY[name]
-        rng = random.Random(91)
-        for left, right in BROADCASTS:
-            if 0 in left:
-                (a, ta), (b, tb) = (
-                    (dd.zeros(left, device=device), torch.zeros(left)),
-                    pair(rng, right, device=device),
-                )
-            else:
-                (a, ta), (b, tb) = (
-                    strided_pair(rng, left, device=device),
-                    strided_pair(rng, right, dd.int64, device),
-                )
-            result_ok(both(lambda: op(a, b), lambda: op(ta, tb)))
-            result_ok(both(lambda: op(b, a), lambda: op(tb, ta)))
+        broadcasting(BINARY[name], device)
 
-    @pytest.mark.parametrize(
-        "name", ["add", "sub", "mul", "div", "pow", "eq", "ne", "lt", "le", "gt", "ge"]
-    )
+    @pytest.mark.parametrize("name", ["add", "sub", "mul", "div", "pow"])
     def test_scalars_and_reflected_operands(self, name, device):
-        op = BINARY[name]
-        rng = random.Random(92)
-        for dtype in DTYPES:
-            for a, ta in layouts(rng, (3, 5), dtype, device) + [pair(rng, (), dtype, device)]:
-                for scalar in (2, 1.5, True, -1, 0, 0.0):
-                    result_ok(both(lambda: op(a, scalar), lambda: op(ta, scalar)))
-                    result_ok(both(lambda: op(scalar, a), lambda: op(scalar, ta)))
+        scalars_and_reflected(BINARY[name], device)
 
     def test_zero_dim_tensors_do_not_widen(self, device):
         for (a, ta), (b, tb) in itertools.product(
@@ -1117,36 +1536,21 @@ class TestL09Elementwise:
                 result_ok(both(lambda: a + b, lambda: ta + tb))
                 result_ok(both(lambda: a / b, lambda: ta / tb))
 
-    @pytest.mark.parametrize("name", UNARY)
+    @pytest.mark.parametrize("name", ["neg", "abs", "exp", "log", "sqrt", "tanh"])
     def test_unary(self, name, device):
-        op = UNARY[name]
-        rng = random.Random(94)
-        for dtype in DTYPES:
-            for a, ta in layouts(rng, (2, 3, 4), dtype, device) + [pair(rng, (), dtype, device)]:
-                result_ok(both(lambda: op(a), lambda: op(ta)))
+        unary(UNARY[name], device)
 
     def test_edges_of_the_domain(self, device):
-        data = [
-            0.0,
-            -0.0,
-            1.0,
-            -1.0,
-            1000.0,
-            -1000.0,
-            float("inf"),
-            float("-inf"),
-            float("nan"),
-            0.5,
-        ]
         for dtype in FLOATS:
             a, ta = (
-                dd.tensor(data, dtype=dtype, device=device),
-                torch.tensor(data, dtype=TORCH[dtype]),
+                dd.tensor(EDGES, dtype=dtype, device=device),
+                torch.tensor(EDGES, dtype=TORCH[dtype]),
             )
-            for op in UNARY.values():
+            for name in ("neg", "abs", "exp", "log", "sqrt", "tanh"):
+                op = UNARY[name]
                 result_ok(both(lambda: op(a), lambda: op(ta)))
             b, tb = a.view(-1, 1), ta.view(-1, 1)
-            for name in ("add", "sub", "mul", "div", "maximum", "minimum", "eq", "lt", "ge", "pow"):
+            for name in ("add", "sub", "mul", "div", "maximum", "minimum", "pow"):
                 op = BINARY[name]
                 result_ok(both(lambda: op(a, b), lambda: op(ta, tb)))
         i, ti = dd.tensor([0, 1, -1, 2, -2], device=device), torch.tensor([0, 1, -1, 2, -2])
@@ -1154,6 +1558,74 @@ class TestL09Elementwise:
         result_ok(both(lambda: i**-1, lambda: ti**-1))
         result_ok(both(lambda: i ** i.view(-1, 1), lambda: ti ** ti.view(-1, 1)))
         result_ok(both(lambda: 2**i, lambda: 2**ti))
+
+    def test_other_operand_types(self, device):
+        a, ta = pair(random.Random(96), (4,), device=device)
+        assert both(lambda: a + [1.0, 2.0, 3.0, 4.0], lambda: ta + [1.0, 2.0, 3.0, 4.0]) is None
+        assert both(lambda: a.maximum(2.0), lambda: ta.maximum(2.0)) is None
+        assert both(lambda: dd.minimum(a, 2.0), lambda: torch.minimum(ta, 2.0)) is None
+
+    def test_shape_mismatch(self, device):
+        rng = random.Random(98)
+        (a, ta), (b, tb) = pair(rng, (2, 3), device=device), pair(rng, (3, 2), device=device)
+        for name in ARITHMETIC:
+            op = BINARY[name]
+            assert both(lambda: op(a, b), lambda: op(ta, tb)) is None
+
+    def test_kernels_take_any_layout(self, device):
+        """The two kernels called directly: every operand is walked by its own strides."""
+        rng = random.Random(99)
+        dev = dd._find_device(device)
+        (a, ta), (b, tb) = strided_pair(rng, (3, 4), device=device), pair(rng, (4,), device=device)
+        root, troot = pair(rng, (7, 9), device=device)
+        out, tout = root[1::2, 1::2], troot[1::2, 1::2]
+        dev.binary("sub", out._operand(), a._operand(), b.expand(3, 4)._operand())
+        tout.copy_(ta - tb)
+        check(root, troot)
+        dev.unary("neg", out._operand(), a._operand())
+        tout.copy_(-ta)
+        check(root, troot)
+        dev.binary("mul", out._operand(), out._operand(), a._operand())  # dst is also an input
+        tout.mul_(ta)
+        check(root, troot)
+
+
+class TestL15Comparisons:
+    lesson = "dyad-comparisons"
+
+    @pytest.mark.parametrize("name", COMPARISONS)
+    def test_binary_dtypes_and_layouts(self, name, device):
+        op = BINARY[name]
+        rng = random.Random(90)
+        for left, right in itertools.product(DTYPES, repeat=2):
+            for (a, ta), (b, tb) in zip(
+                layouts(rng, (2, 1, 4), left, device), layouts(rng, (3, 1), right, device)
+            ):
+                result_ok(both(lambda: op(a, b), lambda: op(ta, tb)))
+
+    @pytest.mark.parametrize("name", ["lt", "logical_or"])
+    def test_broadcasting(self, name, device):
+        broadcasting(BINARY[name], device)
+
+    @pytest.mark.parametrize("name", ["eq", "ne", "lt", "le", "gt", "ge"])
+    def test_scalars_and_reflected_operands(self, name, device):
+        scalars_and_reflected(BINARY[name], device)
+
+    @pytest.mark.parametrize("name", ["logical_not"])
+    def test_unary(self, name, device):
+        unary(UNARY[name], device)
+
+    def test_edges_of_the_domain(self, device):
+        for dtype in FLOATS:
+            a, ta = (
+                dd.tensor(EDGES, dtype=dtype, device=device),
+                torch.tensor(EDGES, dtype=TORCH[dtype]),
+            )
+            result_ok(both(lambda: a.logical_not(), lambda: ta.logical_not()))
+            b, tb = a.view(-1, 1), ta.view(-1, 1)
+            for name in COMPARISONS:
+                op = BINARY[name]
+                result_ok(both(lambda: op(a, b), lambda: op(ta, tb)))
 
     def test_masks(self, device):
         rng = random.Random(95)
@@ -1168,10 +1640,21 @@ class TestL09Elementwise:
 
     def test_other_operand_types(self, device):
         a, ta = pair(random.Random(96), (4,), device=device)
-        assert both(lambda: a + [1.0, 2.0, 3.0, 4.0], lambda: ta + [1.0, 2.0, 3.0, 4.0]) is None
-        assert both(lambda: a.maximum(2.0), lambda: ta.maximum(2.0)) is None
         assert (a == None) is False and (a == "x") is False
+        assert (a != None) is True
         assert {a: 1}[a] == 1
+        assert both(lambda: a < [1.0, 2.0, 3.0, 4.0], lambda: ta < [1.0, 2.0, 3.0, 4.0]) is None
+
+    def test_shape_mismatch(self, device):
+        rng = random.Random(98)
+        (a, ta), (b, tb) = pair(rng, (2, 3), device=device), pair(rng, (3, 2), device=device)
+        for name in COMPARISONS:
+            op = BINARY[name]
+            assert both(lambda: op(a, b), lambda: op(ta, tb)) is None
+
+
+class TestL16Masks:
+    lesson = "dyad-masks"
 
     def test_where(self, device):
         rng = random.Random(97)
@@ -1188,11 +1671,35 @@ class TestL09Elementwise:
         bad, tbad = pair(rng, (5,), dd.bool, device)
         assert both(lambda: dd.where(bad, a, a), lambda: torch.where(tbad, ta, ta)) is None
 
-    def test_shape_mismatch(self, device):
-        rng = random.Random(98)
-        (a, ta), (b, tb) = pair(rng, (2, 3), device=device), pair(rng, (3, 2), device=device)
-        for op in BINARY.values():
-            assert both(lambda: op(a, b), lambda: op(ta, tb)) is None
+    def test_where_kernel_takes_any_layout(self, device):
+        rng = random.Random(89)
+        dev = dd._find_device(device)
+        (a, ta), (b, tb) = strided_pair(rng, (3, 4), device=device), pair(rng, (4,), device=device)
+        c, tc = strided_pair(rng, (3, 4), dd.bool, device)
+        root, troot = pair(rng, (7, 9), device=device)
+        out, tout = root[1::2, 1::2], troot[1::2, 1::2]
+        dev.where(out._operand(), c._operand(), a._operand(), b.expand(3, 4)._operand())
+        tout.copy_(torch.where(tc, ta, tb))
+        check(root, troot)
+
+    def test_masked_fill_and_nonzero(self, device):
+        rng = random.Random(139)
+        for shape in SHAPES:
+            for dtype in DTYPES:
+                d, t = strided_pair(rng, shape, dtype, device)
+                mask, tmask = strided_pair(rng, shape, dd.bool, device)
+                for value in (-1.0, 2.7, 3, True):
+                    result_ok((d.masked_fill(mask, value), t.masked_fill(tmask, value)))
+                result_ok((d.nonzero(), t.nonzero()))
+        d, t = pair(rng, (2, 3), device=device)
+        (row, trow), (wide, twide) = (
+            pair(rng, (3,), dd.bool, device),
+            pair(rng, (2, 2, 3), dd.bool, device),
+        )
+        result_ok((d.masked_fill(row, 9), t.masked_fill(trow, 9)))
+        result_ok((d.masked_fill(wide, 9), t.masked_fill(twide, 9)))
+        assert both(lambda: d.masked_fill(d, 1.0), lambda: t.masked_fill(t, 1.0)) is None
+        result_ok((dd.zeros(3, device=device).nonzero(), torch.zeros(3).nonzero()))
 
 
 INPLACE = {
@@ -1217,7 +1724,106 @@ def inplace_ok(result, d, t, root_d, root_t):
     assert root_d._version == root_t._version
 
 
-class TestL10Inplace:
+class TestL17Overlap:
+    lesson = "dyad-overlap"
+
+    def layouts_of_one_storage(self, rng, device):
+        """Random views of one storage, as (dyad, torch) pairs: slices, steps, permutations,
+        expanded axes, and overlapping windows."""
+        root, troot = pair(rng, (6, 6), device=device)
+        views = []
+        for _ in range(4):
+            if rng.random() < 0.5:
+                # A dense block of nine cells, or a row of them, read in either order.
+                k = rng.randint(0, 27)
+                d, t = root.view(36)[k : k + 9], troot.view(36)[k : k + 9]
+                if rng.random() < 0.8:
+                    d, t = d.view(3, 3), t.view(3, 3)
+                    if rng.random() < 0.4:
+                        d, t = d.mT, t.mT
+                views.append((d, t))
+                continue
+            i, j = rng.randint(0, 3), rng.randint(0, 3)
+            step = rng.choice([1, 1, 2])
+            index = (slice(i, i + 3 * step, step), slice(j, j + 3))
+            if step == 2:
+                index = (slice(i % 2, i % 2 + 6, 2), slice(j, j + 3))
+            d, t = root[index], troot[index]
+            kind = rng.random()
+            if kind < 0.25:
+                d, t = d.permute(1, 0), t.permute(1, 0)
+            elif kind < 0.4:
+                d, t = d[:1].expand(3, 3), t[:1].expand(3, 3)
+            elif kind < 0.5:
+                d, t = d[:, :1].expand(3, 4), t[:, :1].expand(3, 4)
+            elif kind < 0.6:
+                d, t = d[0].unfold(0, 2, 1), t[0].unfold(0, 2, 1)
+            elif kind < 0.65:
+                d, t = d[1, 1], t[1, 1]
+            views.append((d, t))
+        return views
+
+    def test_non_overlapping_and_dense(self, device):
+        """True exactly when the elements fill one block of storage, each cell once."""
+        rng = random.Random(170)
+        seen = set()
+        for _ in range(200):
+            views = self.layouts_of_one_storage(rng, device)
+            for d, _ in views:
+                cells = list(dd.strided_positions(d._operand()))
+                dense = len(set(cells)) == len(cells) == max(cells) - min(cells) + 1
+                assert dd._is_non_overlapping_and_dense(d) is dense, (d.shape, d.stride())
+                seen.add(dense)
+        assert seen == {True, False}
+        # A tensor with no elements: only the axes of two or more elements are looked at.
+        assert dd._is_non_overlapping_and_dense(dd.Tensor(d._storage, (0, 3), (5, 1))) is True
+        assert dd._is_non_overlapping_and_dense(dd.Tensor(d._storage, (0, 3), (5, 2))) is False
+
+    def test_internal_overlap_is_what_pytorch_refuses(self, device):
+        rng = random.Random(171)
+        refused = 0
+        for _ in range(200):
+            views = self.layouts_of_one_storage(rng, device)
+            for d, t in views:
+                expected = torch._debug_has_internal_overlap(t) == 1
+                result = both(
+                    lambda: dd._check_no_internal_overlap(d),
+                    lambda: t.add_(1) if expected else t.clone(),
+                )
+                assert (result is None) == expected, (d.shape, d.stride())
+                refused += expected
+        assert refused > 20
+
+    def test_partial_overlap_is_what_pytorch_refuses(self, device):
+        rng = random.Random(172)
+        refused = allowed = 0
+        for _ in range(200):
+            views = self.layouts_of_one_storage(rng, device)
+            for (a, ta), (b, tb) in itertools.permutations(views, 2):
+                if a.shape != b.shape or torch._debug_has_internal_overlap(ta) == 1:
+                    continue
+                try:
+                    ta.clone().copy_(tb)  # the shapes agree
+                    ta.copy_(tb)
+                    wanted = False
+                except RuntimeError:
+                    wanted = True
+                try:
+                    dd._check_no_partial_overlap(a, b)
+                    got = False
+                except RuntimeError:
+                    got = True
+                assert got is wanted, (a.shape, a.stride(), a.storage_offset(), b.stride())
+                refused += wanted
+                allowed += not wanted
+            for a, _ in views:
+                assert dd._check_no_partial_overlap(a, a) is None
+                other = pair(rng, tuple(a.shape), device=device)[0]
+                assert dd._check_no_partial_overlap(a, other) is None  # another storage
+        assert refused > 20 and allowed > 20
+
+
+class TestL18Inplace:
     lesson = "dyad-inplace"
 
     @pytest.mark.parametrize("name", INPLACE)
@@ -1385,8 +1991,8 @@ REDUCTIONS = {
     "all": lambda x, *a, **k: x.all(*a, **k),
     "any": lambda x, *a, **k: x.any(*a, **k),
 }
+PROD = {"prod": lambda x, *a, **k: x.prod(*a, **k)}
 SINGLE_DIM = {
-    "prod": lambda x, *a, **k: x.prod(*a, **k),
     "argmax": lambda x, *a, **k: x.argmax(*a, **k),
     "argmin": lambda x, *a, **k: x.argmin(*a, **k),
     "max": lambda x, *a, **k: x.max(*a, **k),
@@ -1406,7 +2012,19 @@ def reduced_ok(result):
         result_ok(result)
 
 
-class TestL11Reductions:
+def one_dim_reductions(op, dtype, device):
+    rng = random.Random(111)
+    for shape in SHAPES + SHAPES_4D[:1]:
+        for d, t in layouts(rng, shape, dtype, device):
+            reduced_ok(both(lambda: op(d), lambda: op(t)))
+            for dim, keepdim in itertools.product(
+                range(-len(shape) - 1, len(shape) + 1), (False, True)
+            ):
+                reduced_ok(both(lambda: op(d, dim, keepdim), lambda: op(t, dim, keepdim)))
+    assert both(lambda: op(d, (0, 1)), lambda: op(t, (0, 1))) is None
+
+
+class TestL19Reductions:
     lesson = "dyad-reductions"
 
     @pytest.mark.parametrize("name", REDUCTIONS)
@@ -1428,19 +2046,53 @@ class TestL11Reductions:
                     )
                 )
 
+    @pytest.mark.parametrize("name", PROD)
+    @pytest.mark.parametrize("dtype", DTYPES)
+    def test_one_dim_reductions(self, name, dtype, device):
+        one_dim_reductions(PROD[name], dtype, device)
+
+    def test_nan(self, device):
+        nan = float("nan")
+        data = [[1.0, nan, 3.0], [nan, 1.0, nan], [1.0, 2.0, 3.0]]
+        d, t = dd.tensor(data, device=device), torch.tensor(data)
+        for name in ("amax", "amin", "sum", "mean"):
+            reduced_ok(both(lambda: REDUCTIONS[name](d, 1), lambda: REDUCTIONS[name](t, 1)))
+        reduced_ok(both(lambda: d.prod(1), lambda: t.prod(1)))
+
+    def test_empty_and_errors(self, device):
+        d, t = dd.zeros(0, 3, device=device), torch.zeros(0, 3)
+        for op in [*REDUCTIONS.values(), *PROD.values()]:
+            reduced_ok(both(lambda: op(d), lambda: op(t)))
+            for dim in (0, 1):
+                reduced_ok(both(lambda: op(d, dim), lambda: op(t, dim)))
+        d, t = pair(random.Random(112), (2, 3, 4), device=device)
+        for op in REDUCTIONS.values():
+            for dim in [(0, 0), 3, (0, -3), -4]:
+                assert both(lambda: op(d, dim), lambda: op(t, dim)) is None
+
+    def test_float32_sum_accumulates_in_float32(self, device):
+        d = dd.tensor([16777216.0, 1.0, 1.0, 1.0], device=device)
+        assert d.sum().item() == 16777216.0 and d.double().sum().item() == 16777219.0
+
+    def test_reduce_kernel_folds_into_a_stride_0_destination(self, device):
+        rng = random.Random(113)
+        dev = dd._find_device(device)
+        d, t = strided_pair(rng, (3, 4), dd.float64, device)
+        out = dd.zeros(3, 1, dtype=dd.float64, device=device)
+        dev.reduce("add", out.expand(3, 4)._operand(), d._operand())
+        check(out, t.sum(1, keepdim=True))
+        out = dd.full((1, 4), 1.0, dtype=dd.float64, device=device)
+        dev.reduce("mul", out.expand(3, 4)._operand(), d._operand())
+        check(out, t.prod(0, keepdim=True))
+
+
+class TestL20Argmax:
+    lesson = "dyad-argmax"
+
     @pytest.mark.parametrize("name", SINGLE_DIM)
     @pytest.mark.parametrize("dtype", DTYPES)
     def test_one_dim_reductions(self, name, dtype, device):
-        op = SINGLE_DIM[name]
-        rng = random.Random(111)
-        for shape in SHAPES + SHAPES_4D[:1]:
-            for d, t in layouts(rng, shape, dtype, device):
-                reduced_ok(both(lambda: op(d), lambda: op(t)))
-                for dim, keepdim in itertools.product(
-                    range(-len(shape) - 1, len(shape) + 1), (False, True)
-                ):
-                    reduced_ok(both(lambda: op(d, dim, keepdim), lambda: op(t, dim, keepdim)))
-        assert both(lambda: op(d, (0, 1)), lambda: op(t, (0, 1))) is None
+        one_dim_reductions(SINGLE_DIM[name], dtype, device)
 
     def test_ties_take_the_first_index(self, device):
         data = [[1, 3, 3, 0], [2, 2, 2, 2], [0, -1, -1, 0]]
@@ -1454,29 +2106,28 @@ class TestL11Reductions:
         nan = float("nan")
         data = [[1.0, nan, 3.0], [nan, 1.0, nan], [1.0, 2.0, 3.0]]
         d, t = dd.tensor(data, device=device), torch.tensor(data)
-        for name in ("amax", "amin", "sum", "mean"):
-            reduced_ok(both(lambda: REDUCTIONS[name](d, 1), lambda: REDUCTIONS[name](t, 1)))
         for name in ("argmax", "argmin", "max", "min"):
             reduced_ok(both(lambda: SINGLE_DIM[name](d, 1), lambda: SINGLE_DIM[name](t, 1)))
             reduced_ok(both(lambda: SINGLE_DIM[name](d), lambda: SINGLE_DIM[name](t)))
 
     def test_empty_and_errors(self, device):
         d, t = dd.zeros(0, 3, device=device), torch.zeros(0, 3)
-        for op in [*REDUCTIONS.values(), *SINGLE_DIM.values()]:
+        for op in SINGLE_DIM.values():
             reduced_ok(both(lambda: op(d), lambda: op(t)))
             for dim in (0, 1):
                 reduced_ok(both(lambda: op(d, dim), lambda: op(t, dim)))
         d, t = pair(random.Random(112), (2, 3, 4), device=device)
-        for op in REDUCTIONS.values():
-            for dim in [(0, 0), 3, (0, -3), -4]:
-                assert both(lambda: op(d, dim), lambda: op(t, dim)) is None
         assert both(lambda: d.max(keepdim=True), lambda: t.max(keepdim=True)) is None
         reduced_ok((d.argmax(keepdim=True), t.argmax(keepdim=True)))
         reduced_ok((d.mT.argmin(keepdim=True), t.mT.argmin(keepdim=True)))
 
-    def test_float32_sum_accumulates_in_float32(self, device):
-        d = dd.tensor([16777216.0, 1.0, 1.0, 1.0], device=device)
-        assert d.sum().item() == 16777216.0 and d.double().sum().item() == 16777219.0
+    def test_results_are_named_tuples(self, device):
+        d, t = pair(random.Random(114), (3, 4), device=device)
+        for got, want in [(d.max(1), t.max(1)), (d.min(0, True), t.min(0, True))]:
+            assert type(got).__name__ == type(want).__name__ and len(got) == 2
+            values, indices = got
+            check(values, want.values)
+            check(indices, want.indices)
 
 
 MATMUL_SHAPES = [
@@ -1504,7 +2155,7 @@ MATMUL_BAD = [
 MATMUL_BAD += [((5, 2, 3), (4, 3, 2)), ((5, 2, 3), (4,)), ((), (3,)), ((3,), ())]
 
 
-class TestL12Matmul:
+class TestL21Matmul:
     lesson = "dyad-matmul"
 
     @pytest.mark.parametrize("shapes", MATMUL_SHAPES)
@@ -1615,7 +2266,7 @@ def indexed_ok(result, d, t):
         result_ok(result)
 
 
-class TestL13IndexTensors:
+class TestL22IndexTensors:
     lesson = "dyad-index-tensors"
 
     def test_which_tensors_are_index_tensors(self, device):
@@ -1633,8 +2284,6 @@ class TestL13IndexTensors:
             d[dd.tensor(True, device=device)]
         with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
             d[True, [0, 1]]
-        with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
-            d[[0, 1], True] = 1.0
 
     def test_result_axes(self, device):
         d, t = strided_pair(random.Random(130), (2, 3, 4), device=device)
@@ -1707,6 +2356,103 @@ class TestL13IndexTensors:
         ]:
             assert both(lambda: d[index], lambda: t[tindex]) is None
 
+    def test_a_tuple_inside_the_index_is_an_index_tensor(self, device):
+        """`x[(0, 1),]` picks rows 0 and 1, as `x[[0, 1],]` does; `x[0, 1]` is two integers."""
+        d, t = strided_pair(random.Random(128), (3, 4), device=device)
+        for index in [
+            ((0, 1),),
+            ((0, 1), (1, 2)),
+            (0, (1, 2)),
+            (slice(None), (0, 1)),
+            ((0, 1), slice(None)),
+            ((),),
+            ((True, False, True),),
+            (((0, 1), (1, 0)),),
+            ((2, -1), None, slice(1, None)),
+            (Ellipsis, (3, 0, 0)),
+            ((5,),),
+            ((0, (1,)),),
+        ]:
+            result = both(lambda: d[index], lambda: t[index])
+            if result:
+                result_ok(result)
+                assert not same_storage(result[1], t) and result[0]._storage is not d._storage
+        assert dd._has_tensor_index(((0, 1),)) and dd._has_tensor_index((0, ()))
+        assert not dd._has_tensor_index((0, 1)) and not dd._has_tensor_index((slice(None), None))
+        check_view(d[(0, 1)], t[(0, 1)], d, t)  # the index itself is a tuple: two integers
+
+
+class TestL23Gather:
+    lesson = "dyad-gather"
+
+    def test_gather(self, device):
+        rng = random.Random(136)
+        for shape in [(4,), (3, 5), (2, 3, 4), (1, 3, 4)]:
+            for dtype in DTYPES:
+                d, t = strided_pair(rng, shape, dtype, device)
+                for dim in range(-len(shape), len(shape)):
+                    index_shape = [rng.randint(1, n) for n in shape]
+                    index_shape[dim] = rng.randint(1, 6)
+                    data = nest(
+                        [rng.randrange(shape[dim]) for _ in range(math.prod(index_shape))],
+                        index_shape,
+                    )
+                    index, tindex = strided_pair(rng, index_shape, dd.int64, device)
+                    index, tindex = index.clone(), tindex.clone()
+                    index.copy_(dd.tensor(data, device=device))
+                    tindex.copy_(torch.tensor(data))
+                    result_ok((d.gather(dim, index), t.gather(dim, tindex)))
+                    result_ok(
+                        (d.gather(dim, index.mT.mT), t.gather(dim, tindex.mT.mT))
+                        if len(shape) > 1
+                        else None
+                    )
+        d, t = pair(rng, (2, 3), device=device)
+        for data, dtype in [
+            ([[3]], dd.int64),
+            ([[-1]], dd.int64),
+            ([1], dd.int64),
+            ([[0], [0], [0]], dd.int64),
+            ([[0.0]], dd.float32),
+        ]:
+            index, tindex = (
+                dd.tensor(data, dtype=dtype, device=device),
+                torch.tensor(data, dtype=TORCH[dtype]),
+            )
+            assert both(lambda: d.gather(1, index), lambda: t.gather(1, tindex)) is None
+
+    def test_index_select(self, device):
+        rng = random.Random(138)
+        for shape in [(4,), (3, 5), (2, 3, 4), (1, 3, 4)]:
+            for dtype in (dd.float32, dd.int64):
+                for dim in range(-len(shape), len(shape)):
+                    d, t = strided_pair(rng, shape, dtype, device)
+                    picks = [rng.randrange(shape[dim]) for _ in range(5)]
+                    index, tindex = dd.tensor(picks, device=device), torch.tensor(picks)
+                    result_ok((d.index_select(dim, index), t.index_select(dim, tindex)))
+        d, t = pair(rng, (2, 3), device=device)
+
+        def tensors(data, dtype=dd.int64):
+            return dd.tensor(data, dtype=dtype, device=device), torch.tensor(
+                data, dtype=TORCH[dtype]
+            )
+
+        (grid, tgrid), (far, tfar), (one, tone) = tensors([[0, 1], [2, 0]]), tensors([3]), tensors(1)
+        result_ok((d.index_select(0, one), t.index_select(0, tone)))
+        assert both(lambda: d.index_select(1, grid), lambda: t.index_select(1, tgrid)) is None
+        assert both(lambda: d.index_select(1, far), lambda: t.index_select(1, tfar)) is None
+        assert both(lambda: d.index_select(2, one), lambda: t.index_select(2, tone)) is None
+
+
+class TestL24IndexPut:
+    lesson = "dyad-index-put"
+
+    def test_a_python_bool_index_is_refused(self, device):
+        d, _ = pair(random.Random(129), (3, 5), device=device)
+        with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
+            d[[0, 1], True] = 1.0
+        assert d._version == 0
+
     def test_random_set(self, device):
         rng = random.Random(134)
         for _ in range(200):
@@ -1762,42 +2508,6 @@ class TestL13IndexTensors:
         d[dd.tensor([0, 0, 1], device=device)] = dd.tensor([1.0, 2.0, 3.0], device=device)
         t[torch.tensor([0, 0, 1])] = torch.tensor([1.0, 2.0, 3.0])
         check(d, t)
-
-    def test_gather(self, device):
-        rng = random.Random(136)
-        for shape in [(4,), (3, 5), (2, 3, 4), (1, 3, 4)]:
-            for dtype in DTYPES:
-                d, t = strided_pair(rng, shape, dtype, device)
-                for dim in range(-len(shape), len(shape)):
-                    index_shape = [rng.randint(1, n) for n in shape]
-                    index_shape[dim] = rng.randint(1, 6)
-                    data = nest(
-                        [rng.randrange(shape[dim]) for _ in range(math.prod(index_shape))],
-                        index_shape,
-                    )
-                    index, tindex = strided_pair(rng, index_shape, dd.int64, device)
-                    index, tindex = index.clone(), tindex.clone()
-                    index.copy_(dd.tensor(data, device=device))
-                    tindex.copy_(torch.tensor(data))
-                    result_ok((d.gather(dim, index), t.gather(dim, tindex)))
-                    result_ok(
-                        (d.gather(dim, index.mT.mT), t.gather(dim, tindex.mT.mT))
-                        if len(shape) > 1
-                        else None
-                    )
-        d, t = pair(rng, (2, 3), device=device)
-        for data, dtype in [
-            ([[3]], dd.int64),
-            ([[-1]], dd.int64),
-            ([1], dd.int64),
-            ([[0], [0], [0]], dd.int64),
-            ([[0.0]], dd.float32),
-        ]:
-            index, tindex = (
-                dd.tensor(data, dtype=dtype, device=device),
-                torch.tensor(data, dtype=TORCH[dtype]),
-            )
-            assert both(lambda: d.gather(1, index), lambda: t.gather(1, tindex)) is None
 
     @pytest.mark.parametrize("method", ["scatter_", "scatter_add_"])
     def test_scatter(self, method, device):
@@ -1920,27 +2630,28 @@ class TestL13IndexTensors:
         ):
             assert both(lambda: call(d, index, src), lambda: call(t, tindex, tsrc)) is None
 
-    def test_masked_fill_and_nonzero(self, device):
-        rng = random.Random(139)
-        for shape in SHAPES:
-            for dtype in DTYPES:
-                d, t = strided_pair(rng, shape, dtype, device)
-                mask, tmask = strided_pair(rng, shape, dd.bool, device)
-                for value in (-1.0, 2.7, 3, True):
-                    result_ok((d.masked_fill(mask, value), t.masked_fill(tmask, value)))
-                result_ok((d.nonzero(), t.nonzero()))
-        d, t = pair(rng, (2, 3), device=device)
-        (row, trow), (wide, twide) = (
-            pair(rng, (3,), dd.bool, device),
-            pair(rng, (2, 2, 3), dd.bool, device),
-        )
-        result_ok((d.masked_fill(row, 9), t.masked_fill(trow, 9)))
-        result_ok((d.masked_fill(wide, 9), t.masked_fill(twide, 9)))
-        assert both(lambda: d.masked_fill(d, 1.0), lambda: t.masked_fill(t, 1.0)) is None
-        result_ok((dd.zeros(3, device=device).nonzero(), torch.zeros(3).nonzero()))
+    def test_a_tuple_inside_the_index_is_an_index_tensor(self, device):
+        rng = random.Random(127)
+        for index, value_shape in [
+            (((0, 1),), (4,)),
+            (((0, 2), (1, 3)), ()),
+            ((slice(None), (0, 1)), (3, 2)),
+            (((True, False, True),), (2, 4)),
+            (((),), ()),
+        ]:
+            d, t = strided_pair(rng, (3, 4), device=device)
+            value, tvalue = pair(rng, value_shape, device=device)
+            d[index], t[index] = value, tvalue
+            check(d, t)
+            d[index], t[index] = 2.5, 2.5
+            check(d, t)
+            assert d._version == 2
+        d, t = pair(rng, (3, 4), device=device)
+        d[(0, 1)], t[(0, 1)] = 9.0, 9.0  # the index itself is a tuple: one element
+        check(d, t)
 
 
-class TestL14JoinSplit:
+class TestL25JoinSplit:
     lesson = "dyad-join-split"
 
     def test_cat_and_stack(self, device):
@@ -2024,7 +2735,7 @@ class TestL14JoinSplit:
                 assert len(d.split(1)) == len(d.unbind()) == shape[0]
 
 
-class TestL15Devices:
+class TestL26Devices:
     lesson = "dyad-devices"
 
     def test_registry(self):
@@ -2218,32 +2929,25 @@ class TestL15Devices:
         assert cost(lambda: a[a > 0])["download"] == 1
 
 
-def rnn_language_model_loss(xp, embedding, W, U, b, V, c, tokens, targets, h0):
-    """The forward pass and mean cross-entropy of a tanh RNN language model.
-
-    ``xp`` is ``dyad`` or ``torch``: the code below is the same for both.
-
-    ``embedding`` is ``(vocab, D)``, ``W`` is ``(D, H)``, ``U`` is ``(H, H)``, ``b`` is
-    ``(H,)``, ``V`` is ``(H, vocab)``, ``c`` is ``(vocab,)``. ``tokens`` and ``targets``
-    are int64 of shape ``(B, T)`` and ``h0`` is ``(B, H)``. Returns a 0-d tensor.
-    """
+def torch_rnn_language_model_logits(embedding, W, U, b, V, c, tokens, h0):
+    """The model of ``dd.rnn_language_model_logits``, written in PyTorch."""
     h = h0
     steps = []
     for step in range(tokens.shape[1]):
         x = embedding[tokens[:, step]]  # (B, D): one row of the table per token
         h = (x @ W + h @ U + b).tanh()
         steps.append(h @ V + c)
-    logits = xp.stack(steps, 1)  # (B, T, vocab)
-    # A stable logsumexp: with the largest logit taken out, every exponent is <= 0.
-    top = logits.amax(2, keepdim=True)
-    log_z = top + (logits - top).exp().sum(2, keepdim=True).log()
-    log_probs = logits - log_z
-    picked = log_probs.gather(2, targets.unsqueeze(2))  # (B, T, 1)
-    return -picked.mean()
+    return torch.stack(steps, 1)  # (B, T, vocab)
+
+
+def torch_rnn_language_model_loss(embedding, W, U, b, V, c, tokens, targets, h0):
+    """The mean cross-entropy of that model, with PyTorch's own ``cross_entropy``."""
+    logits = torch_rnn_language_model_logits(embedding, W, U, b, V, c, tokens, h0)
+    return torch.nn.functional.cross_entropy(logits.flatten(0, 1), targets.flatten())
 
 
 def rnn_inputs(seed, B, T, D, H, vocab, scale=1.0):
-    """Seeded weights and data for ``rnn_language_model_loss``, as nested lists."""
+    """Seeded weights and data for the RNN language model, as nested lists."""
     rng = random.Random(seed)
 
     def normal(*shape):
@@ -2262,50 +2966,104 @@ def rnn_inputs(seed, B, T, D, H, vocab, scale=1.0):
     return weights, tokens, targets, normal(B, H)
 
 
-class TestL16ForwardPass:
+class TestL27ForwardPass:
     lesson = "dyad-forward-pass"
+
+    @pytest.mark.parametrize("dtype", DTYPES)
+    def test_logsumexp(self, dtype, device):
+        rng = random.Random(161)
+        for shape in SHAPES + SHAPES_4D[:1]:
+            d, t = strided_pair(rng, shape, dtype, device)
+            axes = range(-len(shape), len(shape))
+            dims = [*axes, *itertools.combinations(axes, 2), tuple(range(len(shape))), (), 0, -1]
+            for dim, keepdim in itertools.product(dims, (False, True)):
+                result_ok(both(lambda: d.logsumexp(dim, keepdim), lambda: t.logsumexp(dim, keepdim)))
+        assert both(lambda: d.logsumexp(), lambda: t.logsumexp()) is None
+
+    def test_logsumexp_does_not_overflow(self, device):
+        inf, nan = float("inf"), float("nan")
+        data = [[1000.0, 1000.0, 999.0], [-1000.0, -1001.0, -1000.0], [-inf, -inf, -inf]]
+        data += [[inf, 1.0, -inf], [nan, 1.0, 2.0], [-inf, 0.0, 700.0], [89.0, 88.0, 0.0]]
+        for dtype in FLOATS:
+            d, t = dd.tensor(data, dtype=dtype, device=device), torch.tensor(data, dtype=TORCH[dtype])
+            for dim in (0, 1, (0, 1)):
+                result_ok((d.logsumexp(dim), t.logsumexp(dim)))
+                result_ok((d.logsumexp(dim, keepdim=True), t.logsumexp(dim, keepdim=True)))
+        assert d.logsumexp(1).tolist()[0] == t.logsumexp(1).tolist()[0] != inf
+        empty, tempty = dd.zeros(2, 0, device=device), torch.zeros(2, 0)
+        for dim in (0, 1):
+            result_ok((empty.logsumexp(dim), tempty.logsumexp(dim)))
 
     @pytest.mark.parametrize("dtype, tol", [(dd.float64, 1e-12), (dd.float32, 1e-5)])
     @pytest.mark.parametrize("scale", [1.0, 30.0])
     def test_rnn_language_model(self, dtype, tol, scale, device):
         weights, tokens, targets, h0 = rnn_inputs(160, B=4, T=8, D=10, H=16, vocab=12, scale=scale)
-        loss = rnn_language_model_loss(
-            dd,
-            *[dd.tensor(w, dtype=dtype, device=device) for w in weights],
-            dd.tensor(tokens, device=device),
-            dd.tensor(targets, device=device),
-            dd.tensor(h0, dtype=dtype, device=device),
-        )
-        want = rnn_language_model_loss(
-            torch,
-            *[torch.tensor(w, dtype=TORCH[dtype]) for w in weights],
-            torch.tensor(tokens),
-            torch.tensor(targets),
-            torch.tensor(h0, dtype=TORCH[dtype]),
+        arguments = [dd.tensor(w, dtype=dtype, device=device) for w in weights]
+        tensors = [torch.tensor(w, dtype=TORCH[dtype]) for w in weights]
+        d_tokens, d_targets = dd.tensor(tokens, device=device), dd.tensor(targets, device=device)
+        d_h0, t_h0 = dd.tensor(h0, dtype=dtype, device=device), torch.tensor(h0, dtype=TORCH[dtype])
+        logits = dd.rnn_language_model_logits(*arguments, d_tokens, d_h0)
+        want_logits = torch_rnn_language_model_logits(*tensors, torch.tensor(tokens), t_h0)
+        assert logits.shape == (4, 8, 12) and logits.dtype is dtype
+        # A small logit is a sum of large terms, so the error is measured against the largest.
+        error = (torch.tensor(logits.tolist(), dtype=TORCH[dtype]) - want_logits).abs().max()
+        assert error.item() <= tol * max(1.0, want_logits.abs().max().item())
+        loss = dd.rnn_language_model_loss(*arguments, d_tokens, d_targets, d_h0)
+        want = torch_rnn_language_model_loss(
+            *tensors, torch.tensor(tokens), torch.tensor(targets), t_h0
         )
         assert loss.shape == () and loss.dtype is dtype and loss.device is dd.device(device)
         assert math.isfinite(loss.item())
         assert abs(loss.item() - want.item()) <= tol * max(1.0, abs(want.item()))
 
+    def test_one_step_and_one_sequence(self, device):
+        weights, tokens, targets, h0 = rnn_inputs(162, B=1, T=1, D=3, H=2, vocab=5)
+        arguments = [dd.tensor(w, dtype=dd.float64, device=device) for w in weights]
+        tensors = [torch.tensor(w, dtype=torch.float64) for w in weights]
+        loss = dd.rnn_language_model_loss(
+            *arguments,
+            dd.tensor(tokens, device=device),
+            dd.tensor(targets, device=device),
+            dd.tensor(h0, dtype=dd.float64, device=device),
+        )
+        want = torch_rnn_language_model_loss(
+            *tensors,
+            torch.tensor(tokens),
+            torch.tensor(targets),
+            torch.tensor(h0, dtype=torch.float64),
+        )
+        assert loss.shape == () and abs(loss.item() - want.item()) <= 1e-12
+
 
 LESSONS = {
     cls.lesson: cls
     for cls in (
-        TestL01StorageAndStrides,
-        TestL02IndexViews,
-        TestL03PermuteSqueeze,
-        TestL04Contiguity,
-        TestL05AsStrided,
-        TestL06ExpandBroadcast,
-        TestL07ViewReshape,
-        TestL08Dtypes,
-        TestL09Elementwise,
-        TestL10Inplace,
-        TestL11Reductions,
-        TestL12Matmul,
-        TestL13IndexTensors,
-        TestL14JoinSplit,
-        TestL15Devices,
-        TestL16ForwardPass,
+        TestL01DeviceMemory,
+        TestL02StorageAndStrides,
+        TestL03FromNestedLists,
+        TestL04IndexViews,
+        TestL05IndexNewaxis,
+        TestL06PermuteSqueeze,
+        TestL07StridedLoop,
+        TestL08Factories,
+        TestL09Contiguity,
+        TestL10AsStrided,
+        TestL11ExpandBroadcast,
+        TestL12ViewReshape,
+        TestL13Dtypes,
+        TestL14Elementwise,
+        TestL15Comparisons,
+        TestL16Masks,
+        TestL17Overlap,
+        TestL18Inplace,
+        TestL19Reductions,
+        TestL20Argmax,
+        TestL21Matmul,
+        TestL22IndexTensors,
+        TestL23Gather,
+        TestL24IndexPut,
+        TestL25JoinSplit,
+        TestL26Devices,
+        TestL27ForwardPass,
     )
 }

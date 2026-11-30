@@ -1,7 +1,7 @@
 id = "dyad-dtypes"
 title = "Dtypes, Casting, and Promotion"
 track = "dyad"
-order = 80
+order = 130
 difficulty = "medium"
 level = 1
 frameworks = ["python"]
