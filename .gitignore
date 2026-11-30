@@ -59,3 +59,6 @@ Thumbs.db
 *.code-workspace
 *.sw?
 *~
+
+# Raw and rejected art generations, kept locally (see art-archive/README.md)
+art-archive/
