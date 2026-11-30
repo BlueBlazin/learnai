@@ -1,0 +1,19 @@
+id = "rnn-memorize"
+title = "Train It: Memorize a Sequence"
+track = "backprop-by-hand"
+order = 70
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["backprop", "adam", "optimizer", "rnn", "training", "from-scratch"]
+prerequisites = ["gradient-norms-and-clipping"]
+requires = "cpu"
+entry = [
+    "Adam",
+    "train_rnn",
+    "greedy_generate",
+]
+time_limit_s = 10
+chain = "backprop"
+forbidden_source = ["torch", "jax", "mlx", "autograd", "tensorflow"]

@@ -11,4 +11,6 @@ core = [
     "rnn-step-backward",
     "bptt",
     "gradient-norms-and-clipping",
+    "rnn-memorize",
+    "lstm-step-backward",
 ]

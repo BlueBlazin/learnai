@@ -1,0 +1,20 @@
+id = "lstm-step-backward"
+title = "An LSTM Cell by Hand"
+track = "backprop-by-hand"
+order = 80
+difficulty = "hard"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["backprop", "lstm", "gated-rnn", "vanishing-gradients", "from-scratch"]
+prerequisites = ["rnn-memorize"]
+requires = "cpu"
+entry = [
+    "sigmoid",
+    "lstm_step_forward",
+    "lstm_step_backward",
+    "lstm_state_grad_norms",
+]
+time_limit_s = 10
+chain = "backprop"
+forbidden_source = ["torch", "jax", "mlx", "autograd", "tensorflow"]
