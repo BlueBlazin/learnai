@@ -86,5 +86,9 @@
   {
     "slug": "campfire",
     "accent": "#d14e15"
+  },
+  {
+    "slug": "gate",
+    "accent": "#6d35bc"
   }
 ]
