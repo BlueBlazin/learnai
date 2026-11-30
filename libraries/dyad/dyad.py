@@ -444,7 +444,14 @@ class PythonDevice(Device):
     # ---- dyad-matmul ----
 
     def matmul(self, dst, a, b):
-        """See ``Device.matmul``. Each view is read through its own offset and strides."""
+        """See ``Device.matmul``. ``dst`` has the shape ``(B, n, p)``.
+
+        Sets ``dst[t, i, j]`` to the sum over ``k`` of ``a[t, i, k] * b[t, k, j]``. Each
+        view is read through its own offset and strides, and any of them may be 0.
+        With ``m`` 0 the sum has no terms and every element of ``dst`` is set to 0.
+        Only the cells that ``dst`` covers change. An int64 result outside the range
+        of int64 is stored as ``_wrap_int64`` of it.
+        """
         batches, n, m = a.shape
         p = b.shape[2]
         out, x, y = dst.buffer, a.buffer, b.buffer
@@ -468,7 +475,12 @@ class PythonDevice(Device):
     # ---- dyad-index-tensors ----
 
     def take(self, dst, src_buffer, positions):
-        """See ``Device.take``. ``dst`` and ``positions`` are walked by their own strides."""
+        """See ``Device.take``. ``dst`` and ``positions`` have one shape.
+
+        Each is walked by its own offset and strides. An element of ``positions`` is
+        a position in ``src_buffer``, used as it is. Only the cells that ``dst``
+        covers change.
+        """
         out, index = dst.buffer, positions.buffer
         for po, pp in zip(strided_positions(dst), strided_positions(positions)):
             out[po] = src_buffer[index[pp]]
@@ -1689,20 +1701,29 @@ class Tensor:
     def argmax(self, dim=None, keepdim=False):
         """The index of the largest element along the one axis ``dim``, as an int64 tensor.
 
-        Without ``dim`` the index is into the flattened tensor. Ties take the first
-        index. A bool tensor raises ``RuntimeError`` and a ``dim`` that is not an int
-        raises ``TypeError``.
+        The result and the errors are those of ``_arg_reduce("maximum", self, dim,
+        keepdim)``, after the checks of ``_check_arg_reduce``: a ``dim`` that is
+        neither ``None`` nor an int raises ``TypeError``, and a bool tensor raises
+        ``RuntimeError``.
         """
         _check_arg_reduce(self, dim)
         return _arg_reduce("maximum", self, dim, keepdim)
 
     def argmin(self, dim=None, keepdim=False):
-        """The index of the smallest element along the one axis ``dim``, as ``argmax`` gives it."""
+        """The index of the smallest element along the one axis ``dim``: ``argmax`` with
+        ``"minimum"``, the same checks included."""
         _check_arg_reduce(self, dim)
         return _arg_reduce("minimum", self, dim, keepdim)
 
     def max(self, dim=None, keepdim=False):
-        """The largest element, or ``(values, indices)`` along the one axis ``dim``."""
+        """The largest element, or the largest along the one axis ``dim`` and where it is.
+
+        Called with no argument it is ``amax()``. With an int ``dim`` it returns
+        ``MaxResult(values, indices)``: ``values`` is ``amax(dim, keepdim)`` and
+        ``indices`` is what ``_arg_reduce("maximum", self, dim, keepdim)`` gives. A
+        bool tensor is accepted. ``keepdim=True`` without ``dim`` raises
+        ``TypeError``, and so does a ``dim`` that is a tuple, a list, or a float.
+        """
         if dim is None and not keepdim:
             return self.amax()
         if not isinstance(dim, int):
@@ -1710,7 +1731,8 @@ class Tensor:
         return MaxResult(self.amax(dim, keepdim), _arg_reduce("maximum", self, dim, keepdim))
 
     def min(self, dim=None, keepdim=False):
-        """The smallest element, or ``(values, indices)`` along the one axis ``dim``."""
+        """The smallest element, or the smallest along the one axis ``dim`` and where it is:
+        ``max`` with ``amin``, ``"minimum"``, and ``MinResult``."""
         if dim is None and not keepdim:
             return self.amin()
         if not isinstance(dim, int):
@@ -1720,17 +1742,29 @@ class Tensor:
     # ---- dyad-matmul ----
 
     def matmul(self, other):
-        """``dd.matmul(self, other)``."""
+        """``dd.matmul(self, other)``, for a tensor ``other``."""
         return matmul(self, other)
 
     def __matmul__(self, other):
-        """``self @ other``. An operand that is not a tensor is refused with ``NotImplemented``."""
+        """``self @ other``: ``dd.matmul(self, other)`` for a tensor ``other``.
+
+        For anything else it returns ``NotImplemented``, and Python raises
+        ``TypeError``.
+        """
         return matmul(self, other) if isinstance(other, Tensor) else NotImplemented
 
     # ---- dyad-index-tensors ----
 
     def _getitem_tensors(self, index):
-        """Indexing where some item is an int64 tensor, a bool mask, or a list. Returns a copy."""
+        """``self[index]`` for a tuple ``index`` in which some item is an index tensor.
+
+        An index tensor is an int64 tensor that is not 0-d, a bool mask, or a list or
+        a tuple, which is made into a tensor. The other items are integers, slices,
+        ``None``, and ``...``. Returns a new contiguous tensor that owns its storage,
+        with the dtype and device of ``self`` and the shape of ``_index_positions``
+        of what ``_split_index`` returns. Its elements are gathered by one call of
+        the device's ``take`` kernel. Errors are those of the two helpers.
+        """
         device = self._storage.device
         source, indices = _split_index(self, index)
         positions = _index_positions(source, indices)
@@ -2594,7 +2628,12 @@ MinResult = namedtuple("min", ["values", "indices"])
 
 
 def _check_arg_reduce(t, dim):
-    """The argument checks of ``argmax`` and ``argmin``. ``max(dim)`` accepts bool, these do not."""
+    """The argument checks that ``argmax`` and ``argmin`` share.
+
+    Raises ``TypeError`` when ``dim`` is neither ``None`` nor an int, and
+    ``RuntimeError`` when ``t`` is a bool tensor. ``max(dim)`` and ``min(dim)``
+    accept a bool tensor and do not call this.
+    """
     if dim is not None and not isinstance(dim, int):
         raise TypeError("argmax(): argument 'dim' must be int")
     if t.dtype is bool:
@@ -2602,11 +2641,19 @@ def _check_arg_reduce(t, dim):
 
 
 def _arg_reduce(op, t, dim, keepdim):
-    """The index of the largest or smallest element along ``dim``. Ties take the first index.
+    """Where the largest (``op`` ``"maximum"``) or smallest (``"minimum"``) element is along ``dim``.
 
-    Built from the earlier pieces. Compare ``t`` with its extreme value to mark the
-    hits, put the index along ``dim`` at each hit and the axis length elsewhere, and
-    take the minimum. A nan is the extreme value of its slice, as in PyTorch.
+    Returns a new contiguous int64 tensor on the device of ``t``. With an int
+    ``dim`` it has the shape of ``t`` without that axis, or with the axis at size 1
+    when ``keepdim`` is true, and each element is an index along ``dim``. With
+    ``dim=None`` the index counts the elements of ``t`` in row-major order: the
+    result is 0-d, or has ``t.ndim`` axes of size 1 when ``keepdim`` is true. Among
+    equal extremes the first index wins. A nan is the extreme of its elements for
+    both operations, and the first nan wins. A 0-d ``t`` gives 0, for a ``dim`` of
+    ``None``, 0, or -1.
+
+    Raises ``IndexError`` for a ``dim`` out of range, for an axis ``dim`` of size 0,
+    and for ``dim=None`` when ``t`` has no elements. No element is read on the host.
     """
     if dim is None:
         if t.numel() == 0:
@@ -2634,12 +2681,19 @@ def _arg_reduce(op, t, dim, keepdim):
 
 
 def matmul(input, other):
-    """Matrix product, with PyTorch's cases.
+    """The matrix product of two tensors, with PyTorch's cases.
 
-    A 1-D operand is treated as a row (on the left) or a column (on the right) and the
-    added axis is dropped from the result. Leading batch axes broadcast. The kernel
-    sees three axes: the batch axes are expanded with stride 0 and then folded into
-    one by ``reshape``.
+    The last two axes of each operand are a matrix, ``(n, m)`` and ``(m, p)``, and
+    the axes before them are batch axes, which broadcast. A 1-D ``input`` stands for
+    one row ``(1, m)`` and a 1-D ``other`` for one column ``(m, 1)``. The result has
+    the broadcast batch shape followed by ``n`` and ``p``, without the axis that was
+    added for a 1-D operand. It is a new contiguous tensor that owns its storage,
+    with the dtype of the operands, on their device.
+
+    Raises ``RuntimeError`` for a 0-d operand, for operands of two dtypes, for bool
+    operands, for inner sizes that differ, for batch shapes that do not broadcast,
+    and for operands on two devices. One call of the device's ``matmul`` kernel does
+    the arithmetic, and no element is read on the host.
     """
     device = _common_device(input, other)
     if input.ndim == 0 or other.ndim == 0:
@@ -2675,10 +2729,16 @@ def matmul(input, other):
 
 
 def _checked_index(index, size, dim, error, wrap=False):
-    """Check that an index tensor is int64 and in range for an axis of ``size`` elements.
+    """Check the tensor ``index`` against an axis of ``size`` elements and return it in range.
 
-    With ``wrap`` a negative index counts from the end, as in ``x[index]``. Without it
-    a negative index is out of range, as in ``gather``.
+    Returns an int64 tensor of the shape of ``index`` with every element in
+    ``[0, size)``. With ``wrap`` an element ``i`` in ``[-size, 0)`` stands for
+    ``i + size``, as in ``x[index]``. Without it a negative element is out of
+    range, as in ``gather``. An ``index`` with no elements passes for any ``size``.
+
+    Raises ``error(message)``, where ``error`` is an exception class, when the dtype
+    of ``index`` is not int64 and when an element is out of range. ``dim`` is the
+    number of the axis, for the message. At most two elements are read on the host.
     """
     if index.dtype is not int64:
         raise error("an index tensor must have dtype int64")
@@ -2693,20 +2753,31 @@ def _checked_index(index, size, dim, error, wrap=False):
 
 
 def _axis_positions(size, stride, axis, ndim, device):
-    """What a whole axis adds to a storage position: ``arange(size) * stride``, shaped to
-    broadcast along ``axis`` of a result with ``ndim`` axes."""
+    """What an axis taken whole adds to a storage position, as an int64 tensor on ``device``.
+
+    The values are ``0, stride, ..., (size - 1) * stride``. The shape has ``ndim``
+    axes: ``size`` at ``axis`` and 1 everywhere else, so that the tensor broadcasts
+    along that axis of a result with ``ndim`` axes.
+    """
     shape = [1] * ndim
     shape[axis] = size
     return (arange(size, device=device) * stride).view(shape)
 
 
 def _split_index(t, index):
-    """Do the basic part of an index, and line the tensor part up with the axes it leaves.
+    """Do the basic part of the index tuple ``index`` and line the tensor part up with it.
 
-    Integers, slices, ``None``, and ``...`` are applied as a view, with ``:`` standing
-    in for each index tensor. A list or a tuple is made into a tensor first. A bool
-    mask with k axes becomes k index tensors, the columns of ``nonzero``. Returns the view and a list with one entry per axis of the
-    view: an int64 tensor of in-range indices, or ``None`` for an axis taken whole.
+    Returns ``(source, indices)``. ``source`` is the view ``t[basic]``, where
+    ``basic`` is ``index`` with ``:`` in place of each int64 index tensor and k
+    times ``:`` in place of a bool mask with k axes. A list or a tuple is made into
+    a tensor first, and a 0-d int64 tensor is an integer. ``indices`` has one entry
+    per axis of ``source``: the index tensor for that axis, as ``_checked_index``
+    returns it with ``wrap=True``, or ``None`` for an axis taken whole. A mask gives
+    its k axes the k columns of its ``nonzero()``.
+
+    Raises ``IndexError`` for an index tensor that is neither int64 nor bool, for an
+    element out of range, and for a mask whose sizes differ from those of the axes
+    it covers. Errors of ``t[basic]`` are raised as they are.
     """
     device = t._storage.device
     basic, pending = [], []  # pending[i]: None, or (index tensor, the size a mask expects)
@@ -2758,15 +2829,17 @@ def _split_index(t, index):
 
 
 def _index_positions(source, indices):
-    """Storage positions of the elements that tensor indices select, shaped like the result.
+    """The storage positions of the elements that index tensors select, shaped like the result.
 
-    ``indices`` has one entry per axis of ``source``: an index tensor or ``None``.
-    The position of an element is the offset plus one term per axis. An indexed axis
-    adds ``index * stride``. An axis taken whole adds ``arange(size) * stride``. Every
-    term is shaped to broadcast against the others, so plain addition yields all
-    positions. The index tensors broadcast to one shape, and its axes sit where the
-    indexed axes were when those are adjacent, or come first when a slice separates
-    them.
+    ``source`` and ``indices`` are what ``_split_index`` returns, with at least one
+    index tensor among the entries. Returns an int64 tensor on the device of
+    ``source``. The index tensors broadcast to one shape. In the result that shape
+    stands where the indexed axes of ``source`` were when those axes are adjacent,
+    and comes first when an axis taken whole lies between two of them. The axes
+    taken whole keep their order. Each element is the position, in the storage of
+    ``source``, of the element of ``source`` that the result has at that index.
+
+    Raises ``IndexError`` when the index tensors do not broadcast to one shape.
     """
     device = source._storage.device
     indexed = [d for d, ix in enumerate(indices) if ix is not None]

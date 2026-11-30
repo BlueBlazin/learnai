@@ -24,4 +24,7 @@ core = [
     "dyad-overlap",
     "dyad-inplace",
     "dyad-reductions",
+    "dyad-argmax",
+    "dyad-matmul",
+    "dyad-index-tensors",
 ]

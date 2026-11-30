@@ -1,0 +1,16 @@
+id = "dyad-index-tensors"
+title = "Indexing with Tensors"
+track = "dyad"
+order = 220
+difficulty = "hard"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property", "cost"]
+tags = ["indexing", "advanced-indexing", "masks", "kernels", "from-scratch"]
+prerequisites = ["dyad-matmul"]
+requires = "cpu"
+entry = ["PythonDevice", "Tensor", "_checked_index", "_axis_positions", "_split_index", "_index_positions"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

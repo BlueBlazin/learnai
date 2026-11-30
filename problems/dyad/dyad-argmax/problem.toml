@@ -1,0 +1,16 @@
+id = "dyad-argmax"
+title = "`argmax`, `argmin`, and `max` with Indices"
+track = "dyad"
+order = 200
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property", "cost"]
+tags = ["reductions", "argmax", "ties", "nan", "from-scratch"]
+prerequisites = ["dyad-reductions"]
+requires = "cpu"
+entry = ["Tensor", "MaxResult", "MinResult"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

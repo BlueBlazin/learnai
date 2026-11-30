@@ -1,0 +1,16 @@
+id = "dyad-matmul"
+title = "`matmul`"
+track = "dyad"
+order = 210
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property", "cost"]
+tags = ["matmul", "kernels", "strides", "broadcasting", "from-scratch"]
+prerequisites = ["dyad-argmax"]
+requires = "cpu"
+entry = ["PythonDevice", "Tensor", "matmul"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

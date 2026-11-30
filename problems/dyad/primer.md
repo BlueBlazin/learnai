@@ -62,7 +62,7 @@ The tensor a storage was first made for is the **base** of all its views. A view
 | the **front end**: `Tensor` and the module functions | the records, the rules for views, shapes, and dtypes | read or write a **buffer** |
 | a **device** | memory (a buffer per storage) and every loop over it | decide a shape |
 
-The front end hands a device one record per operand, `View(buffer, offset, shape, strides)`, and the device runs a **kernel**: one loop that walks all operands by their strides. By the time a kernel is called, all its operands have the same shape, because the front end has already broadcast them. The first device is `python`: `array.array` buffers and Python loops that you write. Because nothing above the kernels knows what a buffer is, the last lessons can run the same library on a device whose buffers cannot be indexed at all.
+The front end hands a device one record per operand, `View(buffer, offset, shape, strides)`, and the device runs a **kernel**: one loop that walks all operands by their strides. By the time an elementwise kernel is called, all its operands have the same shape, because the front end has already broadcast them. Two later kernels differ: `matmul` gets three records with three shapes, and `take` gets a whole buffer and a record of positions in it. The first device is `python`: `array.array` buffers and Python loops that you write. Because nothing above the kernels knows what a buffer is, the last lessons can run the same library on a device whose buffers cannot be indexed at all.
 
 ## 4. The lessons
 

@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 168">
+  <title>Where the broadcast shape of the index tensors goes in the result</title>
+  <desc>Two indexing expressions on a tensor of shape (2, 3, 4, 5). Each row shows the source axes, the indexed ones marked, and the result axes.</desc>
+  <!-- Each row: the expression, one box per source axis holding its size (34 wide, gap 4, from x = 140) with the index tensor's name under an indexed axis, an arrow, and one box per result axis (from x = 340). B is the broadcast shape of the index tensors, here (6,). -->
+  <text x="140" y="18" font-size="13" style="fill: var(--figure-muted)">axes of the source</text>
+  <text x="340" y="18" font-size="13" style="fill: var(--figure-muted)">result</text>
+  <text x="20" y="47.5" font-size="13" style="font-family: var(--figure-mono)">y[:, i, k]</text>
+  <g stroke="currentColor" stroke-width="1.5" fill="none">
+    <rect x="140" y="30" width="34" height="26" rx="4"/>
+    <rect x="254" y="30" width="34" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="178" y="30" width="34" height="26" rx="4"/>
+    <rect x="216" y="30" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="157" y="47.5">2</text>
+    <text x="195" y="47.5">3</text>
+    <text x="233" y="47.5">4</text>
+    <text x="271" y="47.5">5</text>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">
+    <text x="195" y="74">i</text>
+    <text x="233" y="74">k</text>
+  </g>
+  <line x1="298" y1="43" x2="322" y2="43" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="322,39 330,43 322,47"/>
+  <g stroke="currentColor" stroke-width="1.5" fill="none">
+    <rect x="340" y="30" width="34" height="26" rx="4"/>
+    <rect x="416" y="30" width="34" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="378" y="30" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="357" y="47.5">2</text>
+    <text x="395" y="47.5">6</text>
+    <text x="433" y="47.5">5</text>
+  </g>
+  <text x="395" y="74" font-size="13" text-anchor="middle" style="font-family: var(--figure-serif); fill: var(--figure-accent)" font-style="italic">B</text>
+  <text x="20" y="123.5" font-size="13" style="font-family: var(--figure-mono)">y[:, i, :, k]</text>
+  <g stroke="currentColor" stroke-width="1.5" fill="none">
+    <rect x="140" y="106" width="34" height="26" rx="4"/>
+    <rect x="216" y="106" width="34" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="178" y="106" width="34" height="26" rx="4"/>
+    <rect x="254" y="106" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="157" y="123.5">2</text>
+    <text x="195" y="123.5">3</text>
+    <text x="233" y="123.5">4</text>
+    <text x="271" y="123.5">5</text>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">
+    <text x="195" y="150">i</text>
+    <text x="271" y="150">k</text>
+  </g>
+  <line x1="298" y1="119" x2="322" y2="119" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="322,115 330,119 322,123"/>
+  <g stroke="currentColor" stroke-width="1.5" fill="none">
+    <rect x="378" y="106" width="34" height="26" rx="4"/>
+    <rect x="416" y="106" width="34" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="340" y="106" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="357" y="123.5">6</text>
+    <text x="395" y="123.5">2</text>
+    <text x="433" y="123.5">4</text>
+  </g>
+  <text x="357" y="150" font-size="13" text-anchor="middle" style="font-family: var(--figure-serif); fill: var(--figure-accent)" font-style="italic">B</text>
+</svg>

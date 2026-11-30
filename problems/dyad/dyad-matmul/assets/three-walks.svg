@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 256">
+  <title>The cells read and written for one element of a matrix product</title>
+  <desc>The storage of a, of b, and of dst. Marked are row 1 of a, column 0 of b, and the one cell of dst that their product goes to.</desc>
+  <!-- Three rows: a name, the matrix strides of the record, the storage cells (34 wide, gap 2, from x = 25), and the storage position under each cell. Marked cells are the ones used for dst[0, 1, 0]. -->
+  <text x="25" y="20" font-size="13" style="font-family: var(--figure-mono)">a</text>
+  <text x="140" y="20" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">strides (3, 1)</text>
+  <g stroke="currentColor" stroke-width="1.5" fill="none">
+    <rect x="25" y="30" width="34" height="26" rx="4"/>
+    <rect x="61" y="30" width="34" height="26" rx="4"/>
+    <rect x="97" y="30" width="34" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="133" y="30" width="34" height="26" rx="4"/>
+    <rect x="169" y="30" width="34" height="26" rx="4"/>
+    <rect x="205" y="30" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="42" y="47.5">1</text>
+    <text x="78" y="47.5">2</text>
+    <text x="114" y="47.5">3</text>
+    <text x="150" y="47.5">4</text>
+    <text x="186" y="47.5">5</text>
+    <text x="222" y="47.5">6</text>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="42" y="74">0</text>
+    <text x="78" y="74">1</text>
+    <text x="114" y="74">2</text>
+    <text x="150" y="74">3</text>
+    <text x="186" y="74">4</text>
+    <text x="222" y="74">5</text>
+  </g>
+  <text x="253" y="47.5" font-size="13" style="fill: var(--figure-accent)">row 1, step 1</text>
+  <text x="253" y="74" font-size="13" style="fill: var(--figure-muted)">position</text>
+  <text x="25" y="104" font-size="13" style="font-family: var(--figure-mono)">b</text>
+  <text x="140" y="104" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">strides (2, 1)</text>
+  <g stroke="currentColor" stroke-width="1.5" fill="none">
+    <rect x="61" y="114" width="34" height="26" rx="4"/>
+    <rect x="133" y="114" width="34" height="26" rx="4"/>
+    <rect x="205" y="114" width="34" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="25" y="114" width="34" height="26" rx="4"/>
+    <rect x="97" y="114" width="34" height="26" rx="4"/>
+    <rect x="169" y="114" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="42" y="131.5">1</text>
+    <text x="78" y="131.5">0</text>
+    <text x="114" y="131.5">0</text>
+    <text x="150" y="131.5">1</text>
+    <text x="186" y="131.5">2</text>
+    <text x="222" y="131.5">-1</text>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="42" y="158">0</text>
+    <text x="78" y="158">1</text>
+    <text x="114" y="158">2</text>
+    <text x="150" y="158">3</text>
+    <text x="186" y="158">4</text>
+    <text x="222" y="158">5</text>
+  </g>
+  <text x="253" y="131.5" font-size="13" style="fill: var(--figure-accent)">column 0, step 2</text>
+  <text x="253" y="158" font-size="13" style="fill: var(--figure-muted)">position</text>
+  <text x="25" y="188" font-size="13" style="font-family: var(--figure-mono)">dst</text>
+  <text x="140" y="188" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">strides (2, 1)</text>
+  <g stroke="currentColor" stroke-width="1.5" fill="none">
+    <rect x="25" y="198" width="34" height="26" rx="4"/>
+    <rect x="61" y="198" width="34" height="26" rx="4"/>
+    <rect x="133" y="198" width="34" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="97" y="198" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="42" y="215.5">7</text>
+    <text x="78" y="215.5">-1</text>
+    <text x="114" y="215.5">16</text>
+    <text x="150" y="215.5">-1</text>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="42" y="242">0</text>
+    <text x="78" y="242">1</text>
+    <text x="114" y="242">2</text>
+    <text x="150" y="242">3</text>
+  </g>
+  <text x="181" y="215.5" font-size="13" style="fill: var(--figure-accent)">4·1 + 5·0 + 6·2</text>
+  <text x="181" y="242" font-size="13" style="fill: var(--figure-muted)">position</text>
+</svg>
