@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 166">
+  <title>One walk folds six source cells into three result cells</title>
+  <desc>The six cells of x and the three cells of the result. Under each cell are the steps of the walk that visit it.</desc>
+  <!-- Each row: a name, the strides of the record, the storage cells, and under each cell the steps that visit it. The cells of x are 34 wide with a gap of 2, from x = 25; the three result cells are 70 wide. -->
+  <text x="25" y="18" font-size="13" style="font-family: var(--figure-mono)">x</text>
+  <text x="140" y="18" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">strides (3, 1)</text>
+  <g stroke="currentColor" stroke-width="1.5" fill="none">
+    <rect x="25" y="28" width="34" height="26" rx="4"/>
+    <rect x="61" y="28" width="34" height="26" rx="4"/>
+    <rect x="97" y="28" width="34" height="26" rx="4"/>
+    <rect x="133" y="28" width="34" height="26" rx="4"/>
+    <rect x="169" y="28" width="34" height="26" rx="4"/>
+    <rect x="205" y="28" width="34" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="42" y="45.5">1</text>
+    <text x="78" y="45.5">2</text>
+    <text x="114" y="45.5">3</text>
+    <text x="150" y="45.5">4</text>
+    <text x="186" y="45.5">5</text>
+    <text x="222" y="45.5">6</text>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">
+    <text x="42" y="72">1</text>
+    <text x="78" y="72">2</text>
+    <text x="114" y="72">3</text>
+    <text x="150" y="72">4</text>
+    <text x="186" y="72">5</text>
+    <text x="222" y="72">6</text>
+  </g>
+  <text x="251" y="72" font-size="13" style="fill: var(--figure-muted)">step</text>
+  <text x="25" y="102" font-size="13" style="font-family: var(--figure-mono)">result</text>
+  <text x="140" y="102" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">strides (0, 1)</text>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="25" y="112" width="70" height="26" rx="4"/>
+    <rect x="97" y="112" width="70" height="26" rx="4"/>
+    <rect x="169" y="112" width="70" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="60" y="129.5">0+1+4</text>
+    <text x="132" y="129.5">0+2+5</text>
+    <text x="204" y="129.5">0+3+6</text>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">
+    <text x="60" y="156">1, 4</text>
+    <text x="132" y="156">2, 5</text>
+    <text x="204" y="156">3, 6</text>
+  </g>
+  <text x="251" y="156" font-size="13" style="fill: var(--figure-muted)">step</text>
+</svg>

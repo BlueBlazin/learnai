@@ -1,0 +1,16 @@
+id = "dyad-overlap"
+title = "When Views Overlap"
+track = "dyad"
+order = 170
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property", "cost"]
+tags = ["views", "aliasing", "strides", "in-place", "from-scratch"]
+prerequisites = ["dyad-masks"]
+requires = "cpu"
+entry = ["_is_non_overlapping_and_dense", "_check_no_internal_overlap", "_check_no_partial_overlap"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

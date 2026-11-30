@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 146">
+  <title>Internal overlap and partial overlap</title>
+  <desc>Left: two rows of three elements, both joined to one row of three storage cells. Right: four storage cells under two ranges that share the middle two.</desc>
+  <!-- Left panel: the elements of e above and below its three cells. Cells are 40 wide with a gap of 2, from x = 60. -->
+  <g font-size="13" text-anchor="end" style="font-family: var(--figure-mono)">
+    <text x="52" y="31.5">e[0]</text>
+    <text x="52" y="127.5">e[1]</text>
+  </g>
+  <text x="52" y="79.5" font-size="13" text-anchor="end" style="fill: var(--figure-muted)">cells</text>
+  <g fill="none" stroke="currentColor" stroke-width="1">
+    <rect x="60" y="14" width="40" height="26" rx="4"/>
+    <rect x="102" y="14" width="40" height="26" rx="4"/>
+    <rect x="144" y="14" width="40" height="26" rx="4"/>
+    <rect x="60" y="110" width="40" height="26" rx="4"/>
+    <rect x="102" y="110" width="40" height="26" rx="4"/>
+    <rect x="144" y="110" width="40" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="60" y="62" width="40" height="26" rx="4"/>
+    <rect x="102" y="62" width="40" height="26" rx="4"/>
+    <rect x="144" y="62" width="40" height="26" rx="4"/>
+  </g>
+  <g fill="none" stroke="currentColor" stroke-width="1">
+    <line x1="80" y1="40" x2="80" y2="62"/>
+    <line x1="122" y1="40" x2="122" y2="62"/>
+    <line x1="164" y1="40" x2="164" y2="62"/>
+    <line x1="80" y1="88" x2="80" y2="110"/>
+    <line x1="122" y1="88" x2="122" y2="110"/>
+    <line x1="164" y1="88" x2="164" y2="110"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="80" y="31.5">1.0</text>
+    <text x="122" y="31.5">2.0</text>
+    <text x="164" y="31.5">3.0</text>
+    <text x="80" y="79.5">1.0</text>
+    <text x="122" y="79.5">2.0</text>
+    <text x="164" y="79.5">3.0</text>
+    <text x="80" y="127.5">1.0</text>
+    <text x="122" y="127.5">2.0</text>
+    <text x="164" y="127.5">3.0</text>
+  </g>
+  <!-- Right panel: the four cells of v, the range of src above and the range of dst below. Cells from x = 280. -->
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <rect x="280" y="62" width="40" height="26" rx="4"/>
+    <rect x="406" y="62" width="40" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="322" y="62" width="40" height="26" rx="4"/>
+    <rect x="364" y="62" width="40" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="300" y="79.5">1.0</text>
+    <text x="342" y="79.5">2.0</text>
+    <text x="384" y="79.5">3.0</text>
+    <text x="426" y="79.5">4.0</text>
+  </g>
+  <g fill="none" stroke="currentColor" stroke-width="1">
+    <polyline points="280,54 280,48 404,48 404,54"/>
+    <polyline points="322,96 322,102 446,102 446,96"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="342" y="38">src = v[:-1]</text>
+    <text x="384" y="121">dst = v[1:]</text>
+  </g>
+</svg>

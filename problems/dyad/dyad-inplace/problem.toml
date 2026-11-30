@@ -1,0 +1,16 @@
+id = "dyad-inplace"
+title = "In-Place Operations"
+track = "dyad"
+order = 180
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property", "cost"]
+tags = ["in-place", "aliasing", "views", "kernels", "from-scratch"]
+prerequisites = ["dyad-overlap"]
+requires = "cpu"
+entry = ["Tensor", "_inplace_op"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

@@ -1,0 +1,16 @@
+id = "dyad-reductions"
+title = "Reductions"
+track = "dyad"
+order = 190
+difficulty = "medium"
+level = 3
+frameworks = ["python"]
+judges = ["numeric", "property", "cost"]
+tags = ["reductions", "kernels", "strides", "keepdim", "from-scratch"]
+prerequisites = ["dyad-inplace"]
+requires = "cpu"
+entry = ["PythonDevice", "Tensor", "_reduction_dims", "_reduce"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

@@ -400,7 +400,11 @@ class PythonDevice(Device):
     # ---- dyad-reductions ----
 
     def reduce(self, op, dst, src):
-        """See ``Device.reduce``. ``op`` is looked up in ``BINARY_FUNCTIONS``."""
+        """See ``Device.reduce``. Each view is walked by its own offset and strides.
+
+        ``op`` is a key of ``BINARY_FUNCTIONS``. Only the cells that ``dst`` covers
+        change.
+        """
         f = BINARY_FUNCTIONS[op]
         out, data = dst.buffer, src.buffer
         # dst has stride 0 on the reduced axes, so po stays put while ps moves along them.
@@ -1460,15 +1464,26 @@ class Tensor:
     # ---- dyad-inplace ----
 
     def add_(self, other):
-        """``self += other`` in place, through ``_inplace_op``. Returns ``self``."""
+        """Add ``other`` to ``self`` in place, through ``_inplace_op``. Returns ``self``."""
         return _inplace_op("add", self, other)
 
     def __iadd__(self, other):
-        """The ``+=`` operator: ``add_``, so the name stays bound to the same tensor."""
+        """The ``+=`` operator: ``add_(other)``.
+
+        Python binds the name on the left to whatever this returns, so it returns
+        ``self``.
+        """
         return self.add_(other)
 
     def fill_(self, value):
-        """Set every element to ``value``, a Python scalar or a 0-d tensor."""
+        """Set every element to ``value``, cast to the dtype of ``self``. Returns ``self``.
+
+        ``value`` is a Python bool, int, or float, or a 0-d tensor, whose element is
+        used. A tensor with one or more axes raises ``RuntimeError``. One call of the
+        device's ``fill`` kernel writes, and then the storage's ``_version`` goes up
+        by 1. No overlap check is made: a tensor with a stride of 0 is filled like
+        any other.
+        """
         if isinstance(value, Tensor):
             if value.ndim != 0:
                 raise RuntimeError(
@@ -1482,11 +1497,20 @@ class Tensor:
         return self
 
     def zero_(self):
-        """Set every element to 0. Returns ``self``."""
+        """Set every element to 0: ``fill_(0)``. Returns ``self``."""
         return self.fill_(0)
 
     def copy_(self, src):
-        """Copy ``src`` into ``self``, broadcast to its shape and cast to its dtype."""
+        """Copy the elements of the tensor ``src`` into ``self``. Returns ``self``.
+
+        ``src`` is broadcast to the shape of ``self`` and cast to its dtype, from any
+        dtype to any dtype, in one call of the device's ``copy`` kernel. Then the
+        storage's ``_version`` goes up by 1. Raises ``RuntimeError``, with nothing
+        written and the version unchanged, when ``src`` does not broadcast to the
+        shape of ``self``, when the two are on different devices, and when
+        ``_check_no_internal_overlap(self)`` or ``_check_no_partial_overlap(self, src)``
+        refuses.
+        """
         device = _common_device(self, src)
         _check_no_internal_overlap(self)
         _check_no_partial_overlap(self, src)
@@ -1517,19 +1541,19 @@ class Tensor:
     # ---- dyad-reductions ----
 
     def sum(self, dim=None, keepdim=False):
-        """The sum over ``dim``: one axis, a tuple of axes, or every axis for ``None`` or ``()``.
+        """The sum over ``dim``, through ``_reduce``, which defines ``dim`` and ``keepdim``.
 
-        A bool or int64 tensor is summed in int64. ``keepdim`` keeps each reduced axis
-        with size 1.
+        A floating-point tensor keeps its dtype. A bool or int64 tensor is summed in
+        int64. The sum of no elements is 0.
         """
         source = self if self.dtype.is_floating_point else self.to(int64)
         return _reduce("add", source, dim, keepdim, initial=0)
 
     def prod(self, dim=None, keepdim=False):
-        """The product over every axis, or over the one axis ``dim``.
+        """The product over the one axis ``dim``, an int, or over every axis without ``dim``.
 
-        A bool or int64 tensor is multiplied in int64. A ``dim`` that is not an int
-        raises ``TypeError``.
+        The dtype rule is that of ``sum``. The product of no elements is 1. A ``dim``
+        that is a tuple or a list raises ``TypeError``.
         """
         if dim is not None and not isinstance(dim, int):
             raise TypeError("prod() takes one dim, an int")
@@ -1537,9 +1561,10 @@ class Tensor:
         return _reduce("mul", source, dim, keepdim, initial=1)
 
     def mean(self, dim=None, keepdim=False):
-        """The mean over ``dim``: the sum divided by the number of elements reduced.
+        """The mean over ``dim``: the sum divided by the number of elements folded into one.
 
-        A tensor that is not floating point raises ``RuntimeError``.
+        ``dim`` and ``keepdim`` are those of ``sum``. A tensor that is not floating
+        point raises ``RuntimeError``. The mean of no elements is nan.
         """
         if not self.dtype.is_floating_point:
             raise RuntimeError(
@@ -1550,16 +1575,19 @@ class Tensor:
         return self.sum(dim, keepdim) / count
 
     def amax(self, dim=(), keepdim=False):
-        """The largest element over ``dim``: one axis, a tuple of axes, or every axis for ``()``.
+        """The largest element over ``dim``, through ``_reduce`` without a starting value.
 
-        A nan in a slice is its maximum. A reduced axis of size 0 raises, as in PyTorch.
+        The result has the dtype of ``self``. A nan among the elements folded into
+        one is their maximum. A reduced axis of size 0 raises, as ``_reduce`` says.
         """
         return _reduce("maximum", self, dim, keepdim)
 
     def all(self, dim=None, keepdim=False):
         """Whether every element over ``dim`` is nonzero, as a bool tensor.
 
-        ``None`` reduces every axis. An empty tuple reduces nothing, unlike ``sum``.
+        ``dim`` and ``keepdim`` are those of ``_reduce``, with one exception: an empty
+        tuple or list reduces nothing, and the result is ``self != 0`` whatever
+        ``keepdim`` is. A nan is nonzero. Over no elements the answer is ``True``.
         """
         if isinstance(dim, (tuple, list)) and not dim:
             return self != 0  # unlike sum, all and any over an empty tuple reduce nothing
@@ -1568,7 +1596,8 @@ class Tensor:
     def any(self, dim=None, keepdim=False):
         """Whether some element over ``dim`` is nonzero, as a bool tensor.
 
-        ``None`` reduces every axis. An empty tuple reduces nothing, unlike ``sum``.
+        ``dim`` and ``keepdim`` are those of ``all``, the empty tuple included. Over no
+        elements the answer is ``False``.
         """
         if isinstance(dim, (tuple, list)) and not dim:
             return self != 0
@@ -2271,10 +2300,12 @@ def where(condition, input, other):
 
 
 def _is_non_overlapping_and_dense(t):
-    """Whether the elements of ``t`` fill one block of storage, each position used once.
+    """Whether ``t`` is non-overlapping and dense, by PyTorch's test: ``True`` or ``False``.
 
-    True when the axes, taken from the smallest stride up, are laid out contiguously.
-    A permuted contiguous tensor passes. A stepped slice or an expanded tensor does not.
+    True when the elements of ``t`` are the ``numel()`` cells from its offset on, each
+    cell under exactly one element. The answer comes from the shape and the strides
+    alone, and axes of size 1 play no part in it. No cell is visited. The tests pass
+    tensors that have at least one element.
     """
     expected = 1
     for stride, size in sorted((s, n) for n, s in zip(t.shape, t._strides) if n >= 2):
@@ -2285,10 +2316,12 @@ def _is_non_overlapping_and_dense(t):
 
 
 def _check_no_internal_overlap(t):
-    """Refuse a write to a tensor in which several elements are one storage position.
+    """Raise ``RuntimeError`` when ``t`` is known to hold one cell under two elements.
 
-    Like PyTorch, this catches stride 0 on an axis longer than 1 (an expanded tensor)
-    and lets through the layouts it cannot decide cheaply, such as overlapping windows.
+    PyTorch knows it in one case: an axis of size 2 or more has stride 0. Every other
+    tensor passes and the function returns ``None``, also a tensor whose elements do
+    share cells in some other way (overlapping windows). No cell is visited. The
+    tests pass tensors that have at least one element.
     """
     if any(stride == 0 and size > 1 for size, stride in zip(t.shape, t._strides)):
         raise RuntimeError(
@@ -2298,12 +2331,14 @@ def _check_no_internal_overlap(t):
 
 
 def _check_no_partial_overlap(dst, src):
-    """Refuse an operation whose input shares part of its memory with the output.
+    """Raise ``RuntimeError`` when the input ``src`` partly overlaps the output ``dst``.
 
-    The loop would read elements it has already overwritten. Like PyTorch, the test is
-    made only when both tensors are dense blocks of one storage: the same block with
-    the same strides is fine (each element is read before it is written), and any
-    other intersection of the two blocks is refused.
+    This is PyTorch's decision. The function returns ``None`` when the two are over
+    different storages, when either has no elements, and when either is not
+    non-overlapping and dense. Otherwise each covers the block of ``numel()`` cells
+    from its offset on. Two equal blocks pass when the strides tuples are equal and
+    raise when they differ. Two different blocks raise when they share a cell. No
+    cell is visited.
     """
     if dst is src or dst._storage is not src._storage or dst.numel() == 0 or src.numel() == 0:
         return
@@ -2326,7 +2361,24 @@ def _check_no_partial_overlap(dst, src):
 
 
 def _inplace_op(op, t, other):
-    """Run a binary kernel with ``t`` as both the left operand and the destination."""
+    """``t = op(t, other)`` computed in the cells of ``t``. Returns ``t`` itself.
+
+    ``op`` is ``add``, ``sub``, ``mul``, or ``div``. ``other`` is a tensor or a Python
+    bool, int, or float, and any other type raises ``TypeError``, as in
+    ``result_type``. ``other`` is cast to the dtype of ``t`` and broadcast to its
+    shape. One call of the device's ``binary`` kernel then writes the result, with
+    the record of ``t`` as the destination and as the left operand, and the
+    storage's ``_version`` goes up by 1. ``add`` on a bool ``t`` runs the kernel
+    operation ``logical_or``.
+
+    Raises ``RuntimeError``, with nothing written and the version unchanged, when the
+    result type has a higher category than the dtype of ``t`` (the result type is
+    ``result_type(t, other)``, or float32 for ``div`` when that is not floating
+    point), when ``op`` is ``sub`` and an operand is bool, when the broadcast shape
+    of the two is not the shape of ``t``, when the tensors are on two devices, and
+    when ``_check_no_internal_overlap(t)`` or ``_check_no_partial_overlap(t, other)``
+    refuses.
+    """
     dtype = result_type(t, other)
     if op == "div" and not dtype.is_floating_point:
         dtype = float32
@@ -2363,7 +2415,13 @@ def _inplace_op(op, t, other):
 
 
 def _reduction_dims(dim, ndim):
-    """The sorted axes a reduction runs over. ``None`` or an empty tuple means every axis."""
+    """The axes that a reduction over ``dim`` folds, as a sorted tuple of ints in ``[0, ndim)``.
+
+    ``dim`` is an int, a tuple or a list of ints, or ``None``. ``None`` and an empty
+    tuple or list give every axis. A negative entry counts from the end. Raises
+    ``IndexError`` for an entry out of range and ``RuntimeError`` for an axis named
+    twice. With ``ndim`` 0 the entries 0 and -1 are in range and the result is ``()``.
+    """
     if dim is None or (isinstance(dim, (tuple, list)) and len(dim) == 0):
         return tuple(range(ndim))
     dims = [_normalize_dim(d, ndim) for d in (dim if isinstance(dim, (tuple, list)) else (dim,))]
@@ -2374,15 +2432,18 @@ def _reduction_dims(dim, ndim):
 
 
 def _reduce(op, t, dim, keepdim, initial=None):
-    """Fold ``t`` over ``dim`` with the binary function ``op``.
+    """The reduction of ``t`` over ``dim`` by the kernel operation ``op``, as a new tensor.
 
-    The result is allocated with its final shape and set to the starting value. It is
-    then viewed with the shape of ``t``: the reduced axes are put back with size 1 and
-    expanded with stride 0. The ``reduce`` kernel walks ``t`` and that view together,
-    so every element of ``t`` is folded into the one result element its index maps to.
+    ``dim`` is what ``_reduction_dims`` takes. The result has the dtype and device of
+    ``t`` and its shape without the reduced axes, or with each of them at size 1 when
+    ``keepdim`` is true. It is contiguous and owns its storage. Each element is
+    ``initial`` folded by ``op`` with every element of ``t`` whose index agrees with
+    it on the axes that are not reduced. One call of the device's ``reduce`` kernel
+    does all the folding.
 
-    Without ``initial`` (max and min) the result starts as the first slice along the
-    reduced axes, which must then not be empty.
+    With ``initial=None`` (max and min) there is no start value: each element is the
+    fold of its elements of ``t`` alone. A reduced axis of size 0 then raises
+    ``RuntimeError`` when ``dim`` is ``None`` or ``()``, and ``IndexError`` otherwise.
     """
     dims = _reduction_dims(dim, t.ndim)
     device = t._storage.device

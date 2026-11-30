@@ -1,0 +1,25 @@
+# BUG: div uses result_type as it is, without the rule that division of non-floats computes in float32, so an int64 tensor is not refused by div_(2) and the kernel's float quotient cannot be stored in its cells.
+# ruff: noqa: F821
+def _inplace_op(op, t, other):
+    dtype = result_type(t, other)
+    if dtype.category > t.dtype.category:
+        raise RuntimeError(
+            f"result type {dtype.name} can't be cast to the desired output type {t.dtype.name}"
+        )
+    if op == "sub" and (t.dtype is bool or result_type(other) is bool):
+        raise RuntimeError("Subtraction, the `-` operator, with a bool tensor is not supported.")
+    if t.dtype is bool and op == "add":
+        op = "logical_or"
+    if isinstance(other, Tensor):
+        device = _common_device(t, other)
+        if broadcast_shapes(t.shape, other.shape) != t.shape:
+            raise RuntimeError(f"output with shape {list(t.shape)} doesn't match the broadcast shape")
+        _check_no_partial_overlap(t, other)
+        other = other.to(t.dtype)
+    else:
+        device = t._storage.device
+        other = tensor(other, dtype=t.dtype, device=device)
+    _check_no_internal_overlap(t)
+    device.binary(op, t._operand(), t._operand(), other.expand(t.shape)._operand())
+    t._storage._version += 1
+    return t

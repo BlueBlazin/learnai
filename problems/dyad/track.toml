@@ -21,4 +21,7 @@ core = [
     "dyad-elementwise",
     "dyad-comparisons",
     "dyad-masks",
+    "dyad-overlap",
+    "dyad-inplace",
+    "dyad-reductions",
 ]
