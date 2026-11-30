@@ -10,14 +10,15 @@ Four stubs are at the end of `Tensor`, and two helper stubs, `_infer_size` and `
 
 ## Mental model
 
-A view under a new shape keeps the offset and needs strides for which the new shape, read in row-major order, visits the same cells in the same order as the old record. No cell moves, so such strides do not always exist. Two facts decide it.
+A view under a new shape keeps the offset and needs strides for which the new shape, read in row-major order, visits the same cells in the same order as the old record. No cell moves, so such strides do not always exist.
 
 - **Splitting an axis is always free.** An axis of size `n` and stride `s` is `n` positions `s` apart. Cut into axes of sizes `a` and `b` with `a * b == n`, it has strides `(b * s, s)`.
 - **Merging two axes needs even spacing.** One axis has one stride, so its elements are evenly spaced in storage. Adjacent axes with sizes `(n0, n1)` and strides `(s0, s1)` merge only when the step from the end of one row to the start of the next equals the step inside a row: `s0 == n1 * s1`.
+- **An axis of size 1 takes any stride.** Its only index is 0, so its stride is never used. That is why an old axis of size 1 never ends a chunk, and why, for a new one, the procedure below only fixes the number PyTorch gives it.
 
 ![Two views of a 3 by 4 tensor that are not contiguous: the cells of `x[:, ::2]` are evenly spaced, and those of `x[:, :2]` are not.](assets/chunks.svg)
 
-The old axes therefore fall into **chunks**: runs of adjacent axes that could be merged into one. A chunk is `count` elements that lie `base` cells apart. A view exists when every chunk is used up exactly by new axes: a new axis may split a chunk and may not span two. A contiguous tensor is one chunk with base 1, so it can always be viewed.
+The old axes therefore fall into **chunks**: runs of adjacent axes that could be merged into one. A chunk is `count` elements that lie `base` cells apart. A view exists when every chunk is used up exactly by new axes: a new axis may split a chunk and may not span two. A contiguous tensor is one chunk with base 1 and can always be viewed.
 
 > [!CHECK `m = dd.tensor([[0, 1, 2], [3, 4, 5]]).permute(1, 0)` has shape `(3, 2)` and strides `(1, 3)`. It is not contiguous. Which of `m.view(3, 2, 1)`, `m.view(6)`, and `m.view(1, 3, 2)` raise?]
 > Only `m.view(6)`. The axes of `m` are two chunks, because $1 \ne 2 \cdot 3$, and one axis of 6 would span both. The other two keep each chunk whole and add an axis of size 1, with strides `(1, 3, 3)` and `(3, 1, 3)`. The answer "all three, `m` is not contiguous" takes contiguity as required for a view. It is only sufficient.
@@ -51,8 +52,6 @@ Returns a view at the offset of `self`, made with `_make_view`: a new tensor obj
    - It grows to the axis at its left, `d - 1`, when that axis has size 1 or when `strides[d - 1] == count * base`. `count` is then multiplied by the size of that axis. Otherwise the chunk is finished, and axis `d - 1` starts the next one.
    - A finished chunk starts with `covered = 1`. While a new axis is left, and `covered < count` or that axis has size 1, the axis gets the stride `covered * base` and `covered` is multiplied by its size. Afterwards `covered` must equal `count`, or there is no view.
 
-PyTorch's message is `view size is not compatible with input tensor's size and stride (at least one dimension spans across two contiguous subspaces). Use .reshape(...) instead.`
-
 ### `reshape(*shape)`
 
 Returns what `view(shape)` returns when a view exists. Otherwise it returns a copy: a tensor of the new shape over the storage of `self.clone()`, with `_base` `None`, offset 0, and contiguous strides. The shape errors are those of `view`.
@@ -68,7 +67,7 @@ Merges the axes from `start_dim` through `end_dim` into one. Both go through `_n
 
 ### `unflatten(dim, sizes)`
 
-Returns `view` to the shape with axis `dim` replaced by `sizes`, a tuple or a list in which one entry may be `-1`. Sizes that cannot multiply to the size of the axis raise `RuntimeError`, as does a 0-d tensor. `dim` goes through `_normalize_dim`.
+Returns `view` to the shape with axis `dim` replaced by `sizes`, a tuple or a list in which one entry may be `-1`. Sizes that cannot multiply to the size of the axis raise `RuntimeError`, as does a 0-d tensor. So do empty `sizes`, also on an axis of size 1. `dim` goes through `_normalize_dim`.
 
 ## Example
 
@@ -76,8 +75,8 @@ Returns `view` to the shape with axis `dim` replaced by `sizes`, a tuple or a li
 
 **The chunks of `t`**, from the last axis:
 
-1. **Axis 2** starts a chunk: base 1, count 4. Axis 1 has stride 12, not $4 \cdot 1$, so the chunk is finished: 4 elements, 1 apart.
-2. **Axis 1** starts the next: base 12, count 2. Axis 0 has stride 4, not $2 \cdot 12$. Finished: 2 elements, 12 apart.
+1. **Axis 2** starts a chunk: base 1, count 4. Axis 1 has stride 12, not $4 \cdot 1$, so the chunk is finished.
+2. **Axis 1** starts the next: base 12, count 2. Axis 0 has stride 4, not $2 \cdot 12$. Finished.
 3. **Axis 0** is the last chunk: 3 elements, 4 apart.
 
 **`t.view(3, 2, 2, 2)`.** The first chunk takes the last new axis, with stride $1 \cdot 1 = 1$ and `covered` 2, and then the one before it, with stride $2 \cdot 1 = 2$ and `covered` 4, which is its count. The second chunk takes the new axis of size 2 with stride 12, and the third takes the axis of size 3 with stride 4. The view has strides `(4, 12, 2, 1)`.
@@ -106,6 +105,6 @@ Returns `view` to the shape with axis `dim` replaced by `sizes`, a tuple or a li
 
 ## Why this matters
 
-Attention code splits the last axis of a `(B, T, H * D)` tensor into `H` heads of size `D` with `x.view(B, T, H, D)` and moves the heads forward with `transpose(1, 2)`. Both are free. Merging the heads back is not: the two axes to merge are now separate chunks, `view` raises the error quoted above, and the code says `contiguous().view(...)` or `reshape(...)`. Either one copies.
+Attention code splits the last axis of a `(B, T, H * D)` tensor into `H` heads of size `D` with `x.view(B, T, H, D)` and moves the heads forward with `transpose(1, 2)`. Both are free. Merging the heads back is not: the two axes to merge are now separate chunks, `view` raises, and the code says `contiguous().view(...)` or `reshape(...)`. Either one copies.
 
-`reshape` hides that cost, and with it whether a write through its result reaches its input. PyTorch's documentation says not to depend on which one happens. With this lesson you can tell.
+`reshape` hides that cost, and with it whether a write through its result reaches its input.

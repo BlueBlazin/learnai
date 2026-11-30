@@ -981,6 +981,8 @@ class TestL09Factories:
             lambda m, **k: m.arange(2, 2, **k),
             lambda m, **k: m.arange(0, 5, 0, **k),
             lambda m, **k: m.arange(5, 0, **k),
+            lambda m, **k: m.arange(2.5, 0, **k),  # the wrong side, with floats
+            lambda m, **k: m.arange(0, 2.5, -0.5, **k),
             lambda m, **k: m.arange(6, step=2, **k),  # a step needs an end: TypeError
             lambda m, **k: m.arange(0, 6, step=2, **k),
         ]
@@ -1046,14 +1048,6 @@ class TestL09Factories:
                 call(dd)
         check(dd.arange(1, 6, step=2), torch.arange(1, 6, step=2))
 
-    def test_seeded_random_factories(self, device):
-        a = dd.rand(2, 3, generator=random.Random(5), device=device)
-        b = dd.rand((2, 3), generator=random.Random(5), device=device)
-        assert a.tolist() == b.tolist() and a.shape == (2, 3) and a.dtype is dd.float32
-        assert all(0 <= v < 1 for row in a.tolist() for v in row)
-        n = dd.randn(500, generator=random.Random(6), dtype=dd.float64, device=device)
-        assert n.dtype is dd.float64 and abs(sum(n.tolist()) / 500) < 0.2
-
     def test_sizes_are_ints(self, device):
         """A float or a bool among the sizes raises TypeError, as in PyTorch."""
         for call in (
@@ -1080,8 +1074,6 @@ class TestL09Factories:
         check(dd.full((2, False), 1, device=device), torch.full((2, False), 1))
         check(dd.zeros((), device=device), torch.zeros(()))
         check(dd.zeros([2, 3], device=device), torch.zeros([2, 3]))
-        with pytest.raises(TypeError):
-            dd.rand(2.0, generator=random.Random(0))
 
     def test_the_operand_record(self, device):
         d = dd.arange(24, device=device)
@@ -1405,6 +1397,25 @@ class TestL13ViewReshape:
                     check_view(*result, d, t)
         d, t = pair(rng, (2, 3, 4), device=device)
         assert both(lambda: d.unflatten(2, (3, 2)), lambda: t.unflatten(2, (3, 2))) is None
+
+    def test_unflatten_refuses_empty_sizes(self, device):
+        """No sizes raise RuntimeError, also on an axis of size 1 and before `dim` is checked."""
+        d, t = pair(random.Random(74), (2, 1, 4), device=device)
+        scalar, tscalar = pair(random.Random(74), (), device=device)
+        for call in (
+            lambda x: x.unflatten(1, ()),
+            lambda x: x.unflatten(1, []),
+            lambda x: x.unflatten(0, ()),
+            lambda x: x.unflatten(-1, ()),
+            lambda x: x.unflatten(5, ()),
+        ):
+            for mine, theirs in ((d, t), (scalar, tscalar)):
+                with pytest.raises(RuntimeError, match="sizes must be non-empty"):
+                    call(theirs)
+                with pytest.raises(RuntimeError, match="sizes must be non-empty"):
+                    call(mine)
+        check_view(d.unflatten(1, (1,)), t.unflatten(1, (1,)), d, t)
+        check_view(d.unflatten(1, (-1, 1)), t.unflatten(1, (-1, 1)), d, t)
 
     def test_flatten_checks_the_dims_of_a_0d_tensor(self, device):
         d, t = pair(random.Random(75), (), device=device)
@@ -2820,6 +2831,16 @@ class TestL27Devices:
             dd.zeros(2, device="nowhere")
         extra = dd.register_device(testing_devices.CountingDevice(name="extra"))
         assert dd.device("extra") is extra and dd.ones(2, device=extra).device is extra
+
+    def test_seeded_random_factories(self, device):
+        a = dd.rand(2, 3, generator=random.Random(5), device=device)
+        b = dd.rand((2, 3), generator=random.Random(5), device=device)
+        assert a.tolist() == b.tolist() and a.shape == (2, 3) and a.dtype is dd.float32
+        assert all(0 <= v < 1 for row in a.tolist() for v in row)
+        n = dd.randn(500, generator=random.Random(6), dtype=dd.float64, device=device)
+        assert n.dtype is dd.float64 and abs(sum(n.tolist()) / 500) < 0.2
+        with pytest.raises(TypeError):
+            dd.rand(2.0, generator=random.Random(0))
 
     def test_factories_take_a_device(self, device):
         g = random.Random(0)

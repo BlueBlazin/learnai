@@ -10,7 +10,8 @@ Negative sizes other than -1 are passed to `expand` only on an existing axis who
 is not 1, where PyTorch names the same error as for any other mismatch.
 
 Which case is written for which mutant:
-    aligns_from_the_left, shapes_align_from_the_left      worked_example, shapes
+    aligns_from_the_left                                  worked_example (check_alignment)
+    shapes_align_from_the_left                            worked_example, shapes
     shapes_take_the_maximum                               shapes
     expanded_axis_keeps_stride, new_axis_stride_not_zero  worked_example, expand
     expand_copies                                         worked_example, writes
@@ -46,6 +47,13 @@ STRETCH = (
 LEADING = (
     "a new leading axis starts as an axis of size 1 whose stride is size * stride of the axis "
     "to its right in the result (0 when there is none); stretched, its stride is 0"
+)
+ZERO_RIGHT = (
+    LEADING + "; a size of 0 to its right is not special: the product, and so the stride, is 0"
+)
+EXPAND_ALIGN = (
+    "expand aligns its sizes with the shape of the tensor at the right: the last size belongs "
+    "to the last axis, and the sizes left of every axis of the tensor are new leading axes"
 )
 REFUSE = (
     "expand raises RuntimeError for fewer sizes than axes, for a size that differs from an "
@@ -101,6 +109,15 @@ def apply(call, d, t, what, root, rule):
         dc.check_new_view(result[0], d, what)
         compare(*result, what, root, rule)
     return result
+
+
+def check_alignment(d, t, sizes, what):
+    """`d.expand(*sizes)` has PyTorch's shape, or both refuse: which size meets which axis."""
+    result = dc.both(lambda: d.expand(*sizes), lambda: t.expand(*sizes), what, EXPAND_ALIGN)
+    if result is not None:
+        got = tuple(result[0].shape) if isinstance(result[0], type(d)) else type(result[0]).__name__
+        want = tuple(result[1].shape)
+        check.that(got == want, f"shape after {what}: expected {want}, got {got}; {EXPAND_ALIGN}")
 
 
 def record_name(t, name="x"):
@@ -173,11 +190,14 @@ def worked_example(ctx):
     check_shapes(dd, [(2, 1, 4), (3, 1), ()])
     check_shapes(dd, [(2, 3), (3, 2)])
     c_d, c_t = dc.pair(dd, [[10], [20], [30]], "int64")
+    r_d, r_t = dc.pair(dd, [1, 2, 3], "int64")
+    # Which size meets which axis comes first, so that a wrong alignment is named as that.
+    check_alignment(c_d, c_t, (2, 3, 4), "c.expand(2, 3, 4) on shape (3, 1)")
+    check_alignment(r_d, r_t, (2, 3), "r.expand(2, 3) on shape (3,)")
     apply(lambda x: x.expand(2, 3, 4), c_d, c_t, "c.expand(2, 3, 4) on shape (3, 1)", (c_d, c_t), STRETCH)
     got = c_d.expand(2, 3, 4)[1, 2, 3].item()
     check.that(got == 30, f"c.expand(2, 3, 4)[1, 2, 3]: expected 30, got {got}; {STRETCH}")
     apply(lambda x: x.expand(-1, 4), c_d, c_t, "c.expand(-1, 4) on shape (3, 1)", (c_d, c_t), STRETCH)
-    r_d, r_t = dc.pair(dd, [1, 2, 3], "int64")
     for sizes in [(2, 3), (1, 3), (2, 1, 3), (1, 2, 3)]:
         what = f"r.expand({args_text(sizes)}) on shape (3,)"
         apply(lambda x: x.expand(*sizes), r_d, r_t, what, (r_d, r_t), LEADING)
@@ -258,6 +278,17 @@ def expand(ctx):
     r_d, r_t = counting(dd, (3,))
     for sizes in [(1, 3), (1, 1, 3), (1, 2, 3), (2, 1, 3), (1, 2, 1, 3)]:
         apply(lambda x: x.expand(*sizes), r_d, r_t, f"x.expand({args_text(sizes)}) on shape (3,)", (r_d, r_t), LEADING)
+    # A new leading axis left of an axis of size 0: size * stride is 0, also when it stays at 1.
+    for shape, sizes_list in [
+        ((0, 3), [(1, 0, 3), (2, 0, 3), (1, 1, 0, 3), (4, 1, 0, 3)]),
+        ((3, 0), [(1, 3, 0), (1, 1, 3, 0)]),
+        ((0,), [(1, 0), (1, 1, 0)]),
+        ((1, 0), [(1, 1, 0), (1, 3, 0)]),
+    ]:
+        z_d, z_t = dd.zeros(shape), torch.zeros(shape)
+        for sizes in sizes_list:
+            what = f"x.expand({args_text(sizes)}) on x = zeros{shape}"
+            apply(lambda x: x.expand(*sizes), z_d, z_t, what, (z_d, z_t), ZERO_RIGHT)
     # Tensors that are views with unusual strides and an offset: kept strides are the tensor's own.
     for shape, sizes in [((2, 1, 4), (3, 2, 5, 4)), ((1, 3), (4, 3)), ((3, 1), (3, 2)), ((2, 3), (1, 2, 3))]:
         (d, t), root = strided(dd, rng, shape)

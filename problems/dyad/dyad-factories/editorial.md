@@ -56,7 +56,7 @@ The count is one division in Python floats, which are doubles, and that is PyTor
 
 `(end - start) * step < 0` is the wrong-side test: the span and the step must have the same sign, or the span must be 0.
 
-`arange` builds a Python list and uploads it through `dd.tensor`. It calls no kernel, and the tests do not count its device calls.
+`arange` builds a Python list and uploads it through `dd.tensor`. It calls no kernel and writes no single element, and the case on the counting device checks both.
 
 The elements are where the reference and PyTorch part in the last bit. PyTorch 2.15 does not round `start + i * step` from double precision for every element: `arange(0, 2, 0.1)` differs from that at indices 9, 13, and 14 by one float32 step, and float64 ranges differ in the same way. Over 6,000 random ranges the largest difference was 3e-7 of the value for float32 and 6e-15 for float64, and the count never differed. That is why the tests compare float elements with a tolerance and the count exactly.
 

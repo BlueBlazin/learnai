@@ -508,6 +508,19 @@ def test_seed_adds_a_missing_import_that_a_given_definition_needs(root):
     ast.parse(text)
 
 
+def test_seed_adds_no_import_that_only_the_starters_own_version_of_a_function_needs(plan):
+    """The starter imports `math` for `Tally.total`. A learner who wrote `total` without
+    it gets no unused import; adopting a piece that needs it adds it."""
+    base = '"""Mine."""\n\nimport sys\n\n\nclass Tally:\n    def total(self):\n        return sum(self.values)\n'
+    last = plan.chain.lessons[-1]
+    assert "import math" in plan.starter_text(last)
+    text = chains.seed(plan, last, base).text
+    assert "import math" not in text and "def mean(" in text
+    ast.parse(text)
+    adopted = chains.adopt(plan, last, text).text
+    assert '"""Mine."""\n\nimport sys\nimport math\n' in adopted and "math.fsum(values)" in adopted
+
+
 def test_seed_appends_the_stubs_as_text_when_the_base_does_not_parse(plan):
     base = "class Tally:\n    def count(self):\n        return len(self.values\n"
     result = chains.seed(plan, lesson(plan, "tally-total"), base)

@@ -180,7 +180,7 @@ pieces = [
 ]
 extends = []
 given = [
-    "rand", "randn", "Tensor._operand",
+    "Tensor._operand",
 ]
 
 [[lesson]]
@@ -397,7 +397,9 @@ pieces = [
 extends = [
     "Storage.__init__", "Tensor.to", "_common_device",
 ]
-given = []
+given = [
+    "rand", "randn",
+]
 
 [[lesson]]
 id = "dyad-forward-pass"

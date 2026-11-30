@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import ast
 import io
+import textwrap
 import tokenize
 import tomllib
 from dataclasses import dataclass, field
@@ -609,11 +610,28 @@ def _import_keys(tree: ast.Module) -> dict[tuple[str, int, str, str | None], str
     return keys
 
 
-def _missing_imports(target: Outline, source: Outline) -> tuple[int, list[str]]:
+def _names_used(lines: list[str]) -> set[str] | None:
+    """The names that a block of definitions uses, or ``None`` when it does not parse."""
+    try:
+        tree = ast.parse(textwrap.dedent("\n".join(lines)))
+    except SyntaxError:
+        return None
+    return {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+
+
+def _missing_imports(
+    target: Outline, source: Outline, used: set[str] | None = None
+) -> tuple[int, list[str]]:
     """The import lines of ``source`` that ``target`` lacks (with the blank line that
-    sets them off), and the line to put them after."""
+    sets them off), and the line to put them after. With ``used``, only the imports
+    that bind one of those names."""
     have = _import_keys(target.tree)
-    new = [line for key, line in _import_keys(source.tree).items() if key not in have]
+    new = [
+        line
+        for key, line in _import_keys(source.tree).items()
+        if key not in have
+        and (used is None or key[2] == "*" or (key[3] or key[2].split(".")[0]) in used)
+    ]
     imports = [node for node in target.tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
     if not new:
         return 0, []
@@ -801,6 +819,8 @@ class _Merge:
         self.tail: list[str] = []
         self.replaced: list[str] = []
         self.inserted: list[str] = []
+        #: The lines of every definition put into the target, one block per definition.
+        self._put_in: list[str] = []
         self._appended: set[str] = set()
         #: A comment line to put above the first definition inserted in each place
         #: (each class, and the end of the file).
@@ -826,6 +846,7 @@ class _Merge:
 
     def replace(self, name: str, new: list[str]) -> None:
         first, *rest = self.outline.units[name]
+        self._put_in += textwrap.dedent("\n".join(new)).splitlines()
         pad = self.outline.indent_of(first.node)
         self.edits.append((first.first, first.last, _indent(new, pad)))
         for unit in rest:
@@ -837,6 +858,7 @@ class _Merge:
 
     def insert(self, name: str, new: list[str]) -> None:
         owner = name.rpartition(".")[0]
+        self._put_in += textwrap.dedent("\n".join(new)).splitlines()
         if self.layout is not None and self._insert_like(name, new):
             pass
         elif owner and owner in self.outline.classes:
@@ -948,8 +970,12 @@ class _Merge:
         self.edits.append((at + 1, at, _indent(out, pad)))
         return True
 
-    def add_imports(self, source: Outline) -> list[str]:
-        after, new = _missing_imports(self.outline, source)
+    def add_imports(self, source: Outline, *, used_only: bool = False) -> list[str]:
+        """Add the imports of ``source`` that the target lacks. With ``used_only``, only
+        those that the definitions put into the target use: the source may import for
+        a function that the target has its own version of."""
+        used = _names_used(self._put_in) if used_only else None
+        after, new = _missing_imports(self.outline, source, used)
         if new:
             self.edits.append((after + 1, after, new))
         return new
@@ -1096,7 +1122,7 @@ def seed(plan: Plan, lesson: Lesson, base: str | None) -> Result:
         for unit in plan.units_of(lesson, "given"):
             merge.labels.update(dict.fromkeys(unit.names, f"# ---- {lesson.id} (given) ----"))
         _put(merge, source, units, replace=False, notes=result.notes)
-        merge.add_imports(source)
+        merge.add_imports(source, used_only=True)
         result.text = merge.text()
         result.extra["added"] = merge.inserted
     except (SyntaxError, ChainError) as exc:
@@ -1148,7 +1174,7 @@ def adopt(plan: Plan, lesson: Lesson, text: str) -> Result:
         notes=result.notes,
     )
     _put(merge, source, plan.units_of(lesson, "given"), replace=False, notes=result.notes)
-    merge.add_imports(source)
+    merge.add_imports(source, used_only=True)
     result.text = merge.text()
     result.extra = {"replaced": merge.replaced, "inserted": merge.inserted}
     return result

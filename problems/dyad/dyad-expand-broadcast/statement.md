@@ -62,7 +62,7 @@ Returns a view of `self` with the shape `sizes`, given as separate ints or as on
 | any size of 0 or more when `n` is 1 | that size, stride 0 |
 | anything else | `RuntimeError` |
 
-**A new leading axis** (a position left of every axis of `self`) starts as an axis of size 1. Its stride is the size times the stride of the axis to its right in the result, which has just been computed, as `unsqueeze(0)` would give it. When there is no axis to its right, which happens only for a 0-d `self`, the stride is 0.
+**A new leading axis** (a position left of every axis of `self`) starts as an axis of size 1. Its stride is the size times the stride of the axis to its right in the result, which has just been computed, as `unsqueeze(0)` would give it. A size of 0 there is not special: the product is 0. With no axis to its right (a 0-d `self`), the stride is 0.
 
 | size asked for | result |
 |---|---|
@@ -75,7 +75,7 @@ Fewer sizes than `self` has axes raise `RuntimeError`. The offset does not chang
 ### `broadcast_to(input, size)` and `broadcast_tensors(*tensors)`
 
 - `broadcast_to(input, size)` returns `input.expand(size)`. `size` is a tuple or a list.
-- `broadcast_tensors(*tensors)` returns a tuple with one view per tensor, in order, each expanded to the shape that all of them broadcast to. With no tensors it returns `()`. It raises `RuntimeError` when the shapes do not broadcast. PyTorch hands back a tensor that already has that shape as it is. `dyad` returns a new view of it too, so that every result is made the same way.
+- `broadcast_tensors(*tensors)` returns a tuple with one view per tensor, in order, each expanded to the shape that all of them broadcast to. With no tensors it returns `()`. It raises `RuntimeError` when the shapes do not broadcast. PyTorch hands back a tensor that already has that shape as it is; `dyad` returns a new view of it too, so that every result is made the same way.
 
 None of the four reads an element.
 
@@ -101,10 +101,11 @@ The view is offset 0, shape `(2, 3, 4)`, strides `(0, 1, 0)`. Its element `[1, 2
 | `r.expand(2, 1, 3)` | `(2, 1, 3)` | ? |
 | `r.expand(1, 2, 3)` | `(1, 2, 3)` | ? |
 | `r.expand(2, 4)` | `RuntimeError` | |
+| `dd.zeros(0, 3).expand(1, 0, 3)` | `(1, 0, 3)` | `(0, 3, 1)` |
 
 Work out the two missing rows before you run them. In both, a new axis of size 1 takes its stride from the axis to its right, and the two answers differ. The first public case compares them with PyTorch's.
 
-**Together.** `dd.broadcast_tensors(c, r)` returns `(c.expand(3, 3), r.expand(3, 3))`, with strides `(1, 0)` and `(0, 1)`: `[[10, 10, 10], [20, 20, 20], [30, 30, 30]]` and `[[1, 2, 3], [1, 2, 3], [1, 2, 3]]`, six cells in all.
+**Together.** `dd.broadcast_tensors(c, r)` returns `(c.expand(3, 3), r.expand(3, 3))`, with strides `(1, 0)` and `(0, 1)`: `[[10, 10, 10], [20, 20, 20], [30, 30, 30]]` and `[[1, 2, 3], [1, 2, 3], [1, 2, 3]]`.
 
 ## Constraints
 

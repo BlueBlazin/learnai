@@ -57,7 +57,7 @@ def reshape(self, *shape):
     return self._make_view(shape, strides, self._offset)
 ```
 
-`Tensor(self.clone()._storage, shape)` lays the new shape over the clone's storage with contiguous strides. The clone holds the elements in row-major order of the old shape, which is the row-major order of the new one. `flatten` returns `self` for a single axis and otherwise calls `reshape` with the merged shape. `unflatten` infers a `-1` against the size of one axis and calls `view`.
+`Tensor(self.clone()._storage, shape)` lays the new shape over the clone's storage with contiguous strides. The clone holds the elements in row-major order of the old shape, which is the row-major order of the new one. `flatten` returns `self` for a single axis and otherwise calls `reshape` with the merged shape. `unflatten` infers a `-1` against the size of one axis and calls `view`. It refuses empty sizes before anything else, as PyTorch does: the product of no sizes is 1, so without that test `unflatten(1, ())` would remove an axis of size 1.
 
 ## Common mistakes
 

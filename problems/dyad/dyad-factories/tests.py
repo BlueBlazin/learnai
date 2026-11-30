@@ -54,6 +54,18 @@ KERNEL = (
     "kernel because a new buffer is already zero, and the front end reads and writes no "
     "single element"
 )
+UPLOAD = (
+    "arange runs no kernel and writes no single element: it computes its elements as Python "
+    "numbers and uploads them as one list, as dd.tensor does"
+)
+WRONG_SIDE = (
+    "an end on the wrong side of start for the sign of step raises RuntimeError, with ints "
+    "and with floats: the result is an error and not an empty tensor"
+)
+FLOAT_DTYPE = (
+    "arange with dtype=dd.float32 or dd.float64 has the count and the elements it has "
+    "without dtype=, cast to that dtype"
+)
 OPERAND = (
     "the given Tensor._operand() is the View of a tensor: the buffer of its storage and its "
     "own offset, shape, and strides"
@@ -125,9 +137,12 @@ REFUSED = [
     ("ones()", lambda m: m.ones(), "zeros and ones need a size and raise TypeError without one"),
     ("full(2, 3)", lambda m: m.full(2, 3), "the size of full is a tuple or a list, and anything else raises TypeError"),
     ("arange(0, 5, 0)", lambda m: m.arange(0, 5, 0), "a step of 0 raises RuntimeError"),
-    ("arange(5, 0)", lambda m: m.arange(5, 0), "an end on the wrong side of start for the sign of step raises RuntimeError"),
-    ("arange(0, 5, -1)", lambda m: m.arange(0, 5, -1), "an end on the wrong side of start for the sign of step raises RuntimeError"),
-    ("arange(-3)", lambda m: m.arange(-3), "an end on the wrong side of start for the sign of step raises RuntimeError"),
+    ("arange(5, 0)", lambda m: m.arange(5, 0), WRONG_SIDE),
+    ("arange(0, 5, -1)", lambda m: m.arange(0, 5, -1), WRONG_SIDE),
+    ("arange(-3)", lambda m: m.arange(-3), WRONG_SIDE),
+    ("arange(2.5, 0)", lambda m: m.arange(2.5, 0), WRONG_SIDE),
+    ("arange(0, 2.5, -0.5)", lambda m: m.arange(0, 2.5, -0.5), WRONG_SIDE),
+    ("arange(0.5, 0.2)", lambda m: m.arange(0.5, 0.2), WRONG_SIDE),
 ]  # fmt: skip
 
 
@@ -203,13 +218,21 @@ def factory_dtypes(ctx):
             ("arange(3, 3, dtype=dd.{})", lambda m, dt: m.arange(3, 3, dtype=dt)),
         ]:
             what = what.format(name)
-            dc.check(make(dd, mine), make(torch, theirs), what, dd=dd, rule=cast)
+            rule = cast if name == "int64" else FLOAT_DTYPE
+            dc.check(make(dd, mine), make(torch, theirs), what, dd=dd, rule=rule)
     d = dd.arange(0, 1, 0.125, dtype=dd.float64)
-    dc.check(d, torch.arange(0, 1, 0.125, dtype=torch.float64), "arange(0, 1, 0.125, dtype=dd.float64)", dd=dd)
+    what = "arange(0, 1, 0.125, dtype=dd.float64)"
+    dc.check(d, torch.arange(0, 1, 0.125, dtype=torch.float64), what, dd=dd, rule=FLOAT_DTYPE)
     for args, count in COUNTED:
         check_count(dd, args, count, "float64")
         what = f"arange({', '.join(map(str, args))}, dtype=dd.float64)"
-        dc.check(dd.arange(*args, dtype=dd.float64), torch.arange(*args, dtype=torch.float64), what, dd=dd)
+        want = torch.arange(*args, dtype=torch.float64)
+        dc.check(dd.arange(*args, dtype=dd.float64), want, what, dd=dd, rule=FLOAT_DTYPE)
+    for what, make in [
+        ("arange(2.5, 0, dtype=dd.float64)", lambda m, dt: m.arange(2.5, 0, dtype=dt)),
+        ("arange(0, 2.5, -0.5, dtype=dd.float64)", lambda m, dt: m.arange(0, 2.5, -0.5, dtype=dt)),
+    ]:
+        dc.check_raises(lambda: make(dd, dd.float64), lambda: make(torch, torch.float64), what, WRONG_SIDE)
 
 
 @case(
@@ -236,27 +259,6 @@ def arange_arguments(ctx):
         ("arange(2.5, step=0.5)", lambda m: m.arange(2.5, step=0.5)),
     ]:
         dc.check_raises(lambda: make(dd), lambda: make(torch), what, lone)
-
-
-@case("the given rand and randn: shape, dtype, and elements drawn in row-major order")
-def given_random(ctx):
-    dd = ctx.solution
-    given = "rand and randn are given complete: they draw their elements in row-major order from the generator"
-    for what, make, draw in [
-        ("rand(2, 3, generator=random.Random(5))", lambda g, **k: dd.rand(2, 3, generator=g, **k), lambda g: g.random()),
-        ("rand((2, 3), generator=random.Random(5))", lambda g, **k: dd.rand((2, 3), generator=g, **k), lambda g: g.random()),
-        ("randn(3, 2, generator=random.Random(5))", lambda g, **k: dd.randn(3, 2, generator=g, **k), lambda g: g.gauss(0.0, 1.0)),
-    ]:  # fmt: skip
-        generator = random.Random(5)
-        drawn = [draw(generator) for _ in range(6)]
-        shape = (3, 2) if "randn" in what else (2, 3)
-        for name in ("float32", "float64"):
-            typed = what if name == "float32" else what[:-1] + ", dtype=dd.float64)"
-            kwargs = {} if name == "float32" else {"dtype": dd.float64}
-            d = make(random.Random(5), **kwargs)
-            want = torch.tensor(drawn, dtype=dc.torch_dtype(name)).reshape(shape)
-            dc.check(d, want, typed, dd=dd, exact=True, rule=given)
-            dc.check_fresh(d, typed, FACTORY)
 
 
 @case("the given Tensor._operand(): the View a kernel takes for a tensor")
@@ -295,7 +297,7 @@ def random_ranges(ctx):
 
 
 @case(
-    "on a device that counts calls: full and ones are one fill, zeros is no kernel call",
+    "on a device that counts calls: full and ones are one fill, zeros and arange no kernel call",
     public=True,
 )
 def kernel_calls(ctx):
@@ -316,9 +318,13 @@ def kernel_calls(ctx):
             result._storage.device is device, f"{what}: the result must be on the device of device="
         )
     dc.check(dd.full((2, 3), 1.5, device=device), torch.full((2, 3), 1.5), "full((2, 3), 1.5) on the counting device", dd=dd, rule=KERNEL)
-    made = dd.arange(1, 7, 2, device=device)
-    check.that(made._storage.device is device, "arange(1, 7, 2, device=device): wrong device")
-    dc.check(made, torch.arange(1, 7, 2), "arange(1, 7, 2, device=device)", dd=dd)
+    for args in [(1, 7, 2), (0, 1, 0.25), (3, 3)]:
+        what = f"arange({', '.join(map(str, args))}, device=device)"
+        device.reset()
+        made = dd.arange(*args, device=device)
+        dc.check_calls(device, {}, what, UPLOAD)
+        check.that(made._storage.device is device, f"{what}: the result must be on the device of device=")
+        dc.check(made, torch.arange(*args), what, dd=dd, rule=UPLOAD)
 
 
 @case("on a device with opaque buffers: a factory never looks inside a buffer")

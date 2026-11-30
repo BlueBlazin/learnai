@@ -1047,9 +1047,10 @@ class Tensor:
     def unflatten(self, dim, sizes):
         """Split axis ``dim`` into axes of the given ``sizes``, as a view.
 
-        ``sizes`` is a tuple or a list, and one entry may be ``-1``. Raises
-        ``RuntimeError`` when the sizes do not multiply to the size of the axis and
-        for a 0-d tensor, and ``IndexError`` for ``dim`` out of range.
+        ``sizes`` is a tuple or a list with at least one entry, and one entry may be
+        ``-1``. Raises ``RuntimeError`` for empty ``sizes`` (whatever ``dim`` is),
+        when the sizes do not multiply to the size of the axis, and for a 0-d
+        tensor, and ``IndexError`` for ``dim`` out of range.
         """
         raise NotImplementedError
 
@@ -1171,13 +1172,14 @@ def arange(start, end=None, step=None, dtype=None, device=None):
     may be negative. A step of 0 raises ``RuntimeError``, and so does an ``end`` on
     the wrong side of ``start`` for the sign of ``step``.
 
-    There are ``ceil((end - start) / step)`` elements: counted exactly when the
-    three numbers are ints, and otherwise with that expression in Python floats.
+    There are ``ceil((end - start) / step)`` elements, with the division done
+    once in double precision (a Python float), whatever the dtype of the result.
 
     Without ``dtype``, the dtype is int64 when ``start``, ``end``, and ``step`` are
-    all ints and float32 otherwise. With ``dtype=int64``, ``start`` and ``step`` are
-    truncated to ints before the elements are computed, after the count is taken
-    from the numbers as given. ``dtype=bool`` raises ``RuntimeError``.
+    all ints and float32 otherwise. With a float ``dtype``, the elements are cast
+    to it. With ``dtype=int64``, ``start`` and ``step`` are truncated to ints before
+    the elements are computed, after the count is taken from the numbers as given.
+    ``dtype=bool`` raises ``RuntimeError``.
     """
     if end is None:
         if step is not None:
@@ -1202,23 +1204,6 @@ def arange(start, end=None, step=None, dtype=None, device=None):
     return tensor([start + i * step for i in range(count)], dtype=dtype, device=device)
 
 
-# ---- dyad-factories (given) ----
-
-
-def rand(*size, generator, dtype=None, device=None):
-    """Uniform samples in [0, 1), drawn in row-major order from a ``random.Random``."""
-    size = _unpack(size)
-    values = [generator.random() for _ in range(math.prod(size))]
-    return Tensor(Storage(_find_device(device), dtype or float32, values=values), size)
-
-
-def randn(*size, generator, dtype=None, device=None):
-    """Standard normal samples drawn in row-major order from ``generator``, a ``random.Random``."""
-    size = _unpack(size)
-    values = [generator.gauss(0.0, 1.0) for _ in range(math.prod(size))]
-    return Tensor(Storage(_find_device(device), dtype or float32, values=values), size)
-
-
 # ---- dyad-expand-broadcast ----
 
 
@@ -1229,10 +1214,8 @@ def broadcast_shapes(*shapes):
     with one axis. Shapes align from the right. On each axis the sizes must agree,
     except that a size of 1 (or a missing axis) stretches to match. No shapes give
     ``()``. Raises ``RuntimeError`` when two sizes on one axis differ and neither
-    is 1. A negative size raises as in PyTorch: ``ValueError`` where the sizes
-    before it on that axis are all 1 (or it is the first), and ``RuntimeError``
-    where it meets another size. Within one shape the axes are checked from the
-    last to the first.
+    is 1. Sizes are 0 or more: the result for a negative size is not part of
+    the contract.
     """
     shapes = [(shape,) if isinstance(shape, int) else tuple(shape) for shape in shapes]
     result = []

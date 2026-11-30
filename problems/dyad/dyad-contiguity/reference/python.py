@@ -989,13 +989,14 @@ def arange(start, end=None, step=None, dtype=None, device=None):
     may be negative. A step of 0 raises ``RuntimeError``, and so does an ``end`` on
     the wrong side of ``start`` for the sign of ``step``.
 
-    There are ``ceil((end - start) / step)`` elements: counted exactly when the
-    three numbers are ints, and otherwise with that expression in Python floats.
+    There are ``ceil((end - start) / step)`` elements, with the division done
+    once in double precision (a Python float), whatever the dtype of the result.
 
     Without ``dtype``, the dtype is int64 when ``start``, ``end``, and ``step`` are
-    all ints and float32 otherwise. With ``dtype=int64``, ``start`` and ``step`` are
-    truncated to ints before the elements are computed, after the count is taken
-    from the numbers as given. ``dtype=bool`` raises ``RuntimeError``.
+    all ints and float32 otherwise. With a float ``dtype``, the elements are cast
+    to it. With ``dtype=int64``, ``start`` and ``step`` are truncated to ints before
+    the elements are computed, after the count is taken from the numbers as given.
+    ``dtype=bool`` raises ``RuntimeError``.
     """
     if end is None:
         if step is not None:
@@ -1018,20 +1019,3 @@ def arange(start, end=None, step=None, dtype=None, device=None):
     if dtype is int64:
         start, step = int(start), int(step)
     return tensor([start + i * step for i in range(count)], dtype=dtype, device=device)
-
-
-# ---- dyad-factories (given) ----
-
-
-def rand(*size, generator, dtype=None, device=None):
-    """Uniform samples in [0, 1), drawn in row-major order from a ``random.Random``."""
-    size = _unpack(size)
-    values = [generator.random() for _ in range(math.prod(size))]
-    return Tensor(Storage(_find_device(device), dtype or float32, values=values), size)
-
-
-def randn(*size, generator, dtype=None, device=None):
-    """Standard normal samples drawn in row-major order from ``generator``, a ``random.Random``."""
-    size = _unpack(size)
-    values = [generator.gauss(0.0, 1.0) for _ in range(math.prod(size))]
-    return Tensor(Storage(_find_device(device), dtype or float32, values=values), size)

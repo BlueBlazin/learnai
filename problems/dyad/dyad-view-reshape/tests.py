@@ -405,6 +405,19 @@ def flatten(ctx):
             what = f"unflatten({dim}, {sizes}) of {name}"
             view(lambda x: x.unflatten(dim, sizes), source_d, source_t, what, root, UNFLATTEN)
     dc.check_raises(lambda: z_d.unflatten(0, (1,)), lambda: z_t.unflatten(0, (1,)), "unflatten(0, (1,)) of a 0-d tensor", "a 0-d tensor has no axis to split: RuntimeError")
+    no_sizes = "empty sizes raise RuntimeError, also on an axis of size 1: unflatten never removes an axis"
+    o_d, o_t = counting(dd, (2, 1, 4))
+    for source_d, source_t, name, dim, sizes in [
+        (o_d, o_t, "x of shape (2, 1, 4)", 1, ()),
+        (o_d, o_t, "x of shape (2, 1, 4)", 1, []),
+        (o_d, o_t, "x of shape (2, 1, 4)", -2, ()),
+        (o_d, o_t, "x of shape (2, 1, 4)", 0, ()),
+        (o_d[:, :, :1], o_t[:, :, :1], "x[:, :, :1] of shape (2, 1, 1)", 2, ()),
+        (z_d, z_t, "a 0-d tensor", 0, ()),
+    ]:
+        what = f"unflatten({dim}, {sizes}) of {name}"
+        dc.check_raises(lambda: source_d.unflatten(dim, sizes), lambda: source_t.unflatten(dim, sizes), what, no_sizes)
+    view(lambda x: x.unflatten(1, (1,)), o_d, o_t, "unflatten(1, (1,)) of x of shape (2, 1, 4)", (o_d, o_t), UNFLATTEN)
 
 
 @case("tensors with no elements and 0-d tensors", public=True)
