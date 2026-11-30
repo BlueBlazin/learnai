@@ -5629,7 +5629,9 @@ permute(1, 0, 2)
 
 `check_view` compares the layout before the values, because a wrong stride or offset
 also gives wrong values and the layout is the mistake to name. A `NotImplementedError`
-from the library is never taken as "both raise": a stub fails the case as an error.
+with no message is a stub and is never taken as "both raise": it fails the case as an
+error. One with a message is an answer, because PyTorch raises `NotImplementedError`
+for some operations (bool subtraction, bool `argmax`), and the library raises it too.
 Pass a device object as `device=` (`dc.opaque_device(dd)`); the library accepts a
 `Device` wherever it accepts a device name, from the first lesson on.
 
