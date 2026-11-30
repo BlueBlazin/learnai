@@ -1,0 +1,19 @@
+id = "gradient-norms-and-clipping"
+title = "Vanishing, Exploding, and Clipping"
+track = "backprop-by-hand"
+order = 60
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["backprop", "gradient-clipping", "vanishing-gradients", "exploding-gradients", "rnn", "from-scratch"]
+prerequisites = ["bptt"]
+requires = "cpu"
+entry = [
+    "global_grad_norm",
+    "clip_grad_norm",
+    "rnn_state_grad_norms",
+]
+time_limit_s = 10
+chain = "backprop"
+forbidden_source = ["torch", "jax", "mlx", "autograd", "tensorflow"]

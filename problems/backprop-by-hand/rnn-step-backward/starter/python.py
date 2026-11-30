@@ -1,0 +1,296 @@
+"""backprop: manual backpropagation for an RNN language model in NumPy float64.
+
+Every floating-point computation runs in ``numpy.float64`` so central finite-difference
+gradient checks achieve relative errors below ``1e-8`` at step size ``h = 1e-5``.
+No autodiff framework is used anywhere in the library.
+
+The RNN language model follows the same parameter convention as ``dyad-forward-pass``:
+a dict ``params`` with keys ``"E"`` ``(vocab, D)``, ``"W"`` ``(D, H)``, ``"U"``
+``(H, H)``, ``"b"`` ``(H,)``, ``"V"`` ``(H, vocab)``, and ``"c"`` ``(vocab,)``.
+At step ``t``, the token embedding is ``x_t = E[tokens[:, t]]``, the hidden state is
+``h_t = tanh(x_t @ W + h_{t-1} @ U + b)``, and the logits are ``h_t @ V + c``.
+
+The code stands in lesson order, with a dashed comment banner naming each lesson's id.
+"""
+
+import numpy as np
+
+# ---- gradient-checker ----
+
+
+def numeric_grad(f, x, h=1e-5):
+    """Central-difference gradient of scalar function ``f`` at array ``x``.
+
+    ``f`` maps a float64 ``np.ndarray`` of shape ``x.shape`` to a real scalar. ``x`` is
+    converted to float64 without mutating the caller's array. ``h`` is the positive
+    finite-difference step size.
+
+    Returns a float64 ``np.ndarray`` of shape ``x.shape`` whose entry at multi-index
+    ``idx`` is ``(f(x + h * e_idx) - f(x - h * e_idx)) / (2 * h)``. Raises
+    ``ValueError`` when ``h <= 0``.
+    """
+    if h <= 0:
+        raise ValueError(f"h must be positive, got {h}")
+    x_arr = np.array(x, dtype=np.float64, copy=True)
+    grad = np.zeros_like(x_arr, dtype=np.float64)
+    for idx in np.ndindex(x_arr.shape):
+        orig = x_arr[idx]
+        x_arr[idx] = orig + h
+        f_plus = float(f(x_arr.copy()))
+        x_arr[idx] = orig - h
+        f_minus = float(f(x_arr.copy()))
+        x_arr[idx] = orig
+        grad[idx] = (f_plus - f_minus) / (2.0 * h)
+    return grad
+
+
+def rel_error(analytic, numeric, eps=1e-8):
+    """Relative error between two arrays of the same shape in the max (L-infinity) norm.
+
+    Computes ``max(|a - n|) / max(max(|a|), max(|n|), eps)`` in float64 across all
+    elements, or ``0.0`` when the arrays have zero elements. Raises ``ValueError`` when
+    the shapes differ or ``eps <= 0``.
+    """
+    if eps <= 0:
+        raise ValueError(f"eps must be positive, got {eps}")
+    a = np.asarray(analytic, dtype=np.float64)
+    n = np.asarray(numeric, dtype=np.float64)
+    if a.shape != n.shape:
+        raise ValueError(f"shape mismatch: analytic {a.shape} vs numeric {n.shape}")
+    if a.size == 0:
+        return 0.0
+    max_diff = float(np.max(np.abs(a - n)))
+    scale = max(float(np.max(np.abs(a))), float(np.max(np.abs(n))), float(eps))
+    return max_diff / scale
+
+
+def check_grad(f, x, analytic_grad, h=1e-5, tol=1e-6, eps=1e-8):
+    """Compare ``analytic_grad`` against ``numeric_grad(f, x, h=h)``.
+
+    Returns ``(passed, error)`` where ``error`` is ``rel_error(analytic_grad, numeric,
+    eps=eps)`` and ``passed`` is ``bool(error <= tol)``. Raises ``ValueError`` on
+    invalid ``h``, ``eps``, or mismatched shapes.
+    """
+    numeric = numeric_grad(f, x, h=h)
+    error = rel_error(analytic_grad, numeric, eps=eps)
+    return bool(error <= tol), error
+
+
+# ---- affine-tanh-backward ----
+
+
+def affine_forward(x, W, b):
+    """Batched affine transformation ``out = x @ W + b``.
+
+    ``x`` has shape ``(B, D)``, ``W`` has shape ``(D, H)``, and ``b`` has shape ``(H,)``.
+    Returns ``(out, cache)`` where ``out`` is a float64 array of shape ``(B, H)`` and
+    ``cache`` is an opaque object for ``affine_backward``. Raises ``ValueError`` on
+    incompatible shapes.
+    """
+    x_arr = np.asarray(x, dtype=np.float64)
+    W_arr = np.asarray(W, dtype=np.float64)
+    b_arr = np.asarray(b, dtype=np.float64)
+    if x_arr.ndim != 2 or W_arr.ndim != 2 or b_arr.ndim != 1:
+        raise ValueError(
+            f"expected x (B, D), W (D, H), b (H,); got {x_arr.shape}, {W_arr.shape}, {b_arr.shape}"
+        )
+    if x_arr.shape[1] != W_arr.shape[0] or W_arr.shape[1] != b_arr.shape[0]:
+        raise ValueError(
+            f"incompatible shapes: x {x_arr.shape}, W {W_arr.shape}, b {b_arr.shape}"
+        )
+    out = x_arr @ W_arr + b_arr
+    return out, (x_arr, W_arr)
+
+
+def affine_backward(dout, cache):
+    """Backward pass for ``affine_forward``.
+
+    ``dout`` has shape ``(B, H)`` and ``cache`` is the value returned by
+    ``affine_forward``. Returns ``(dx, dW, db)`` as float64 arrays with the shapes of
+    ``x``, ``W``, and ``b``. Raises ``ValueError`` if ``dout`` has the wrong shape.
+    """
+    x_arr, W_arr = cache
+    dout_arr = np.asarray(dout, dtype=np.float64)
+    expected = (x_arr.shape[0], W_arr.shape[1])
+    if dout_arr.shape != expected:
+        raise ValueError(f"expected dout shape {expected}, got {dout_arr.shape}")
+    dx = dout_arr @ W_arr.T
+    dW = x_arr.T @ dout_arr
+    db = np.sum(dout_arr, axis=0)
+    return dx, dW, db
+
+
+def tanh_forward(x):
+    """Elementwise hyperbolic tangent ``out = tanh(x)``.
+
+    ``x`` is any float64-convertible array. Returns ``(out, cache)`` where ``out`` has
+    shape ``x.shape`` and dtype float64, and ``cache`` is passed to ``tanh_backward``.
+    """
+    x_arr = np.asarray(x, dtype=np.float64)
+    out = np.tanh(x_arr)
+    return out, out
+
+
+def tanh_backward(dout, cache):
+    """Backward pass for ``tanh_forward``.
+
+    ``dout`` has the same shape as the forward input and ``cache`` is the value returned
+    by ``tanh_forward``. Returns ``dx`` as a float64 array of shape ``dout.shape``.
+    Raises ``ValueError`` on shape mismatch.
+    """
+    out = cache
+    dout_arr = np.asarray(dout, dtype=np.float64)
+    if dout_arr.shape != out.shape:
+        raise ValueError(f"expected dout shape {out.shape}, got {dout_arr.shape}")
+    return dout_arr * (1.0 - out * out)
+
+
+def affine_tanh_forward(x, W, b):
+    """Batched affine layer followed by ``tanh``: ``h = tanh(x @ W + b)``.
+
+    ``x`` is ``(B, D)``, ``W`` is ``(D, H)``, and ``b`` is ``(H,)``. Returns
+    ``(h, cache)`` where ``h`` is float64 of shape ``(B, H)`` and ``cache`` is passed to
+    ``affine_tanh_backward``.
+    """
+    pre, aff_cache = affine_forward(x, W, b)
+    h, act_cache = tanh_forward(pre)
+    return h, (aff_cache, act_cache)
+
+
+def affine_tanh_backward(dh, cache):
+    """Backward pass for ``affine_tanh_forward``.
+
+    ``dh`` has shape ``(B, H)`` and ``cache`` is returned by ``affine_tanh_forward``.
+    Returns ``(dx, dW, db)`` as float64 arrays matching ``x``, ``W``, and ``b``.
+    """
+    aff_cache, act_cache = cache
+    dpre = tanh_backward(dh, act_cache)
+    return affine_backward(dpre, aff_cache)
+
+
+# ---- softmax-xent-backward ----
+
+
+def softmax(logits):
+    """Numerically stable softmax along the last axis.
+
+    ``logits`` has at least one dimension and a non-empty last axis. Returns a float64
+    array of shape ``logits.shape`` whose entries along ``axis=-1`` are non-negative and
+    sum to 1. Raises ``ValueError`` on 0-d or empty-last-axis input.
+    """
+    z = np.asarray(logits, dtype=np.float64)
+    if z.ndim < 1 or z.shape[-1] == 0:
+        raise ValueError(f"logits must have ndim >= 1 and non-empty last axis, got {z.shape}")
+    shifted = z - np.max(z, axis=-1, keepdims=True)
+    ex = np.exp(shifted)
+    return ex / np.sum(ex, axis=-1, keepdims=True)
+
+
+def log_softmax(logits):
+    """Numerically stable log-softmax along the last axis.
+
+    ``logits`` has at least one dimension and a non-empty last axis. Returns a float64
+    array of shape ``logits.shape`` equal to ``logits - logsumexp(logits, axis=-1)``.
+    Raises ``ValueError`` on 0-d or empty-last-axis input.
+    """
+    z = np.asarray(logits, dtype=np.float64)
+    if z.ndim < 1 or z.shape[-1] == 0:
+        raise ValueError(f"logits must have ndim >= 1 and non-empty last axis, got {z.shape}")
+    shifted = z - np.max(z, axis=-1, keepdims=True)
+    lse = np.log(np.sum(np.exp(shifted), axis=-1, keepdims=True))
+    return shifted - lse
+
+
+def softmax_cross_entropy_forward(logits, targets):
+    """Mean cross-entropy loss from unnormalized logits and integer class targets.
+
+    ``logits`` has shape ``(*leading, V)`` with ``logits.ndim >= 1`` and ``V >= 1``.
+    ``targets`` is an integer array of shape ``(*leading)`` with at least one element and
+    all entries in ``[0, V)``. Returns ``(loss, cache)`` where ``loss`` is a Python
+    ``float`` equal to the mean negative log-probability over all positions and ``cache``
+    is passed to ``softmax_cross_entropy_backward``. Raises ``ValueError`` on invalid
+    shapes, non-integer targets, empty targets, or out-of-range class indices.
+    """
+    z = np.asarray(logits, dtype=np.float64)
+    if z.ndim < 1 or z.shape[-1] == 0:
+        raise ValueError(f"logits must have ndim >= 1 and non-empty last axis, got {z.shape}")
+    t_raw = np.asarray(targets)
+    if not np.issubdtype(t_raw.dtype, np.integer):
+        raise ValueError(f"targets must have integer dtype, got {t_raw.dtype}")
+    t = t_raw.astype(np.int64, copy=False)
+    if t.shape != z.shape[:-1] or t.size == 0:
+        raise ValueError(
+            f"expected non-empty targets of shape {z.shape[:-1]}, got {t.shape}"
+        )
+    vocab = z.shape[-1]
+    if np.any((t < 0) | (t >= vocab)):
+        raise ValueError(f"target indices out of range [0, {vocab})")
+
+    flat_z = z.reshape(-1, vocab)
+    flat_t = t.reshape(-1)
+    n = flat_t.shape[0]
+    log_probs = log_softmax(flat_z)
+    loss = float(-np.mean(log_probs[np.arange(n), flat_t]))
+    probs = np.exp(log_probs)
+    return loss, (probs, flat_t, z.shape)
+
+
+def softmax_cross_entropy_backward(cache, dloss=1.0):
+    """Backward pass for ``softmax_cross_entropy_forward``.
+
+    ``cache`` is returned by ``softmax_cross_entropy_forward`` and ``dloss`` is the
+    upstream scalar gradient (default ``1.0``). Returns ``dlogits`` as a float64 array
+    with the original ``logits.shape``.
+    """
+    probs, flat_t, shape = cache
+    n = flat_t.shape[0]
+    dlogits = probs.copy()
+    dlogits[np.arange(n), flat_t] -= 1.0
+    dlogits *= float(dloss) / n
+    return dlogits.reshape(shape)
+
+
+# ---- rnn-step-backward ----
+
+
+def embedding_forward(tokens, E):
+    """Row lookup into embedding matrix ``E`` of shape ``(vocab, D)``.
+
+    ``tokens`` is an integer array of any shape ``(...)`` with entries in ``[0, vocab)``.
+    Returns ``(out, cache)`` where ``out`` is float64 of shape ``(*tokens.shape, D)`` and
+    ``cache`` is passed to ``embedding_backward``. Raises ``ValueError`` on invalid
+    shapes, non-integer tokens, or out-of-range token indices.
+    """
+    raise NotImplementedError
+
+
+def embedding_backward(dx, cache):
+    """Backward pass for ``embedding_forward``, accumulating repeated token indices.
+
+    ``dx`` has shape ``(*tokens.shape, D)`` and ``cache`` is returned by
+    ``embedding_forward``. Returns ``dE`` as a float64 array of shape ``(vocab, D)``.
+    Raises ``ValueError`` on shape mismatch.
+    """
+    raise NotImplementedError
+
+
+def rnn_step_forward(tokens_t, h_prev, E, W, U, b):
+    """One step of a tanh RNN with embedding lookup: ``h = tanh(E[tokens_t] @ W + h_prev @ U + b)``.
+
+    ``tokens_t`` is a 1-D integer array of shape ``(B,)``, ``h_prev`` is ``(B, H)``,
+    ``E`` is ``(vocab, D)``, ``W`` is ``(D, H)``, ``U`` is ``(H, H)``, and ``b`` is
+    ``(H,)``. Returns ``(h_next, cache)`` where ``h_next`` is float64 of shape ``(B, H)``
+    and ``cache`` is passed to ``rnn_step_backward``. Raises ``ValueError`` on
+    incompatible shapes or out-of-range tokens.
+    """
+    raise NotImplementedError
+
+
+def rnn_step_backward(dh_next, cache):
+    """Backward pass for ``rnn_step_forward``.
+
+    ``dh_next`` has shape ``(B, H)`` and ``cache`` is returned by ``rnn_step_forward``.
+    Returns ``(dh_prev, dE, dW, dU, db)`` as float64 arrays matching the shapes of
+    ``h_prev``, ``E``, ``W``, ``U``, and ``b``.
+    """
+    raise NotImplementedError

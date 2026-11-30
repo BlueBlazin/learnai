@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 248">
+  <title>Unrolled RNN forward pass and two-path gradient merge in BPTT</title>
+  <desc>Three unrolled RNN steps pass hidden states right and logits up. Backward merges dh_out from the output head with dh_next from step t+1 into each cell.</desc>
+  <!-- Top row: logits output heads -->
+  <text x="110" y="24" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">logits[t-1]</text>
+  <text x="270" y="24" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">logits[t]</text>
+  <text x="430" y="24" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">logits[t+1]</text>
+  <!-- Forward vertical arrows up to logits (left side of each column) -->
+  <path d="M92 98 V38" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="92,32 88.7,38.5 95.3,38.5"/>
+  <path d="M252 98 V38" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="252,32 248.7,38.5 255.3,38.5"/>
+  <path d="M412 98 V38" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="412,32 408.7,38.5 415.3,38.5"/>
+  <!-- Backward vertical arrows down from logits (right side of each column, dashed accent) -->
+  <path d="M128 34 V92" fill="none" stroke-width="1.5" stroke-dasharray="4 3" style="stroke: var(--figure-accent)"/>
+  <polygon points="128,98 124.7,91.5 131.3,91.5" style="fill: var(--figure-accent)"/>
+  <path d="M288 34 V149" fill="none" stroke-width="1.5" stroke-dasharray="4 3" style="stroke: var(--figure-accent)"/>
+  <polygon points="288,155 284.7,148.5 291.3,148.5" style="fill: var(--figure-accent)"/>
+  <text x="300" y="68" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-accent)">dh_out</text>
+  <path d="M448 34 V92" fill="none" stroke-width="1.5" stroke-dasharray="4 3" style="stroke: var(--figure-accent)"/>
+  <polygon points="448,98 444.7,91.5 451.3,91.5" style="fill: var(--figure-accent)"/>
+  <!-- Forward RNN step boxes -->
+  <path d="M22 115 H55" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="61,115 54.5,111.7 54.5,118.3"/>
+  <rect x="62" y="98" width="96" height="34" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="110" y="120" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">step t-1</text>
+  <path d="M158 115 H215" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="221,115 214.5,111.7 214.5,118.3"/>
+  <text x="189" y="106" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">h[t-1]</text>
+  <rect x="222" y="98" width="96" height="34" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="270" y="120" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">step t</text>
+  <path d="M318 115 H375" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="381,115 374.5,111.7 374.5,118.3"/>
+  <text x="349" y="106" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">h[t]</text>
+  <rect x="382" y="98" width="96" height="34" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="430" y="120" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">step t+1</text>
+  <path d="M478 115 H508" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="514,115 507.5,111.7 507.5,118.3"/>
+  <!-- Merge node at step t (backward) -->
+  <circle cx="288" cy="168" r="12" fill="none" stroke-width="1.5" style="stroke: var(--figure-accent)"/>
+  <text x="288" y="173" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">+</text>
+  <!-- dh_next coming left from step t+1 into + -->
+  <path d="M430 132 V168 H306" fill="none" stroke-width="1.5" stroke-dasharray="4 3" style="stroke: var(--figure-accent)"/>
+  <polygon points="300,168 306.5,164.7 306.5,171.3" style="fill: var(--figure-accent)"/>
+  <text x="366" y="160" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">dh_next</text>
+  <!-- dh_total from + up into step t -->
+  <path d="M276 168 H246 V138" fill="none" stroke-width="1.5" stroke-dasharray="4 3" style="stroke: var(--figure-accent)"/>
+  <polygon points="246,132 242.7,138.5 249.3,138.5" style="fill: var(--figure-accent)"/>
+  <text x="246" y="190" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">dh_total</text>
+  <!-- dh_prev flowing left from step t to step t-1 -->
+  <path d="M222 126 H164" fill="none" stroke-width="1.5" stroke-dasharray="4 3" style="stroke: var(--figure-accent)"/>
+  <polygon points="158,126 164.5,122.7 164.5,129.3" style="fill: var(--figure-accent)"/>
+  <!-- Shared weight accumulation banner at bottom -->
+  <rect x="62" y="206" width="416" height="28" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="270" y="225" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">shared params += grad_t across t = T-1 .. 0</text>
+</svg>

@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 248">
+  <title>Forward and backward dataflow for one RNN step</title>
+  <desc>Forward embeds tokens, combines x@W and h_prev@U with b, and applies tanh. Backward runs tanh_backward, splits to dh_prev, dW, dU, db, and scatter-adds dx into dE.</desc>
+  <!-- Forward row (top) -->
+  <text x="14" y="42" font-size="13" style="font-family: var(--figure-mono)">tokens</text>
+  <path d="M68 37 H91" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="97,37 90.5,33.7 90.5,40.3"/>
+  <rect x="98" y="20" width="76" height="34" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-embed)"/>
+  <text x="136" y="42" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">embed</text>
+  <path d="M174 37 H215" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="221,37 214.5,33.7 214.5,40.3"/>
+  <text x="195" y="28" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">x</text>
+  <rect x="222" y="20" width="124" height="34" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="284" y="42" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">x@W+h@U+b</text>
+  <path d="M346 37 H389" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="395,37 388.5,33.7 388.5,40.3"/>
+  <text x="370" y="28" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">pre</text>
+  <rect x="396" y="20" width="66" height="34" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="429" y="42" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">tanh</text>
+  <path d="M462 37 H481" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="487,37 480.5,33.7 480.5,40.3"/>
+  <text x="492" y="42" font-size="13" style="font-family: var(--figure-mono)">h_t</text>
+  <!-- h_prev input to linear box -->
+  <text x="200" y="96" font-size="13" text-anchor="end" style="font-family: var(--figure-mono); fill: var(--figure-muted)">h_prev</text>
+  <path d="M206 91 H244 V60" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="244,54 240.7,60.5 247.3,60.5"/>
+  <!-- Cache row (middle) -->
+  <path d="M136 54 V101" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="136,107 132.7,100.5 139.3,100.5"/>
+  <rect x="90" y="108" width="92" height="28" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="136" y="127" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">emb_cache</text>
+  <path d="M136 136 V165" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="136,171 132.7,164.5 139.3,164.5"/>
+  <path d="M298 54 V101" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="298,107 294.7,100.5 301.3,100.5"/>
+  <rect x="242" y="108" width="112" height="28" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="298" y="127" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">x, h_prev, W, U</text>
+  <path d="M298 136 V165" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="298,171 294.7,164.5 301.3,164.5"/>
+  <path d="M429 54 V101" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="429,107 425.7,100.5 432.3,100.5"/>
+  <rect x="386" y="108" width="86" height="28" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="429" y="127" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">act_cache</text>
+  <path d="M429 136 V165" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="429,171 425.7,164.5 432.3,164.5"/>
+  <!-- Backward row (bottom, right to left) -->
+  <text x="492" y="194" font-size="13" style="font-family: var(--figure-mono)">dh_t</text>
+  <path d="M487 189 H469" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="463,189 469.5,185.7 469.5,192.3"/>
+  <rect x="386" y="172" width="76" height="34" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="424" y="194" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">tanh_bwd</text>
+  <path d="M386 189 H353" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="347,189 353.5,185.7 353.5,192.3"/>
+  <text x="366" y="180" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">da</text>
+  <rect x="234" y="172" width="112" height="34" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="290" y="194" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">step_bwd</text>
+  <path d="M234 189 H187" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="181,189 187.5,185.7 187.5,192.3"/>
+  <text x="207" y="180" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">dx</text>
+  <rect x="92" y="172" width="88" height="34" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-embed)"/>
+  <text x="136" y="194" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">embed_bwd</text>
+  <path d="M92 189 H55" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="49,189 55.5,185.7 55.5,192.3"/>
+  <text x="14" y="194" font-size="13" style="font-family: var(--figure-mono)">dE</text>
+  <!-- Bottom outputs from step_bwd -->
+  <path d="M290 206 V221" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="290,227 286.7,220.5 293.3,220.5"/>
+  <text x="290" y="242" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">dh_prev, dW, dU, db</text>
+</svg>

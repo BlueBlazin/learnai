@@ -1,0 +1,20 @@
+id = "rnn-step-backward"
+title = "One RNN Step"
+track = "backprop-by-hand"
+order = 40
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["backprop", "embedding", "rnn", "scatter-add", "from-scratch"]
+prerequisites = ["softmax-xent-backward"]
+requires = "cpu"
+entry = [
+    "embedding_forward",
+    "embedding_backward",
+    "rnn_step_forward",
+    "rnn_step_backward",
+]
+time_limit_s = 10
+chain = "backprop"
+forbidden_source = ["torch", "jax", "mlx", "autograd", "tensorflow"]

@@ -1,0 +1,19 @@
+id = "bptt"
+title = "Backpropagation Through Time"
+track = "backprop-by-hand"
+order = 50
+difficulty = "medium"
+level = 3
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["backprop", "bptt", "rnn", "recurrence", "from-scratch"]
+prerequisites = ["rnn-step-backward"]
+requires = "cpu"
+entry = [
+    "rnn_forward",
+    "rnn_backward",
+    "rnn_loss_and_grads",
+]
+time_limit_s = 10
+chain = "backprop"
+forbidden_source = ["torch", "jax", "mlx", "autograd", "tensorflow"]

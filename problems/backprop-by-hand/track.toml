@@ -8,4 +8,7 @@ core = [
     "gradient-checker",
     "affine-tanh-backward",
     "softmax-xent-backward",
+    "rnn-step-backward",
+    "bptt",
+    "gradient-norms-and-clipping",
 ]
