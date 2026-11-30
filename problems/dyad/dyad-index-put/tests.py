@@ -3,84 +3,86 @@
 Every write is run on the same tensor in dyad and in PyTorch. What is compared depends
 on whether PyTorch defines the result:
 
-    x[index] = value, scatter_   The cells that the index names are computed by PyTorch from
-                                 a tensor that holds its own storage positions
-                                 (`arange(n).as_strided(...)[index]`, `.gather(dim, index)`).
-                                 A cell named once must hold its value. A cell named several
-                                 times must hold one of the values sent to it: PyTorch
-                                 documents the choice as undefined. Every other cell of the
-                                 storage must be unchanged. When no cell repeats, x is also
-                                 compared with PyTorch's x.
-    scatter_add_, index_add_     x is compared with PyTorch's x exactly, with values whose
-                                 sums are exact in any order.
+    a plain write       `x[index] = value` and `index_put_(indices, values)`. The cells
+                        that the index names are computed by PyTorch from a tensor that
+                        holds its own storage positions (`arange(n).as_strided(...)[index]`).
+                        A cell named once must hold its value. A cell named several times
+                        must hold one of the values sent to it: PyTorch documents the
+                        choice as undefined. Every other cell of the storage must be
+                        unchanged. When no cell repeats, x is also compared with PyTorch's x.
+    an accumulating     `index_put_(indices, values, accumulate=True)`. x is compared with
+    write               PyTorch's x exactly, with values whose sums are exact in any order.
 
-Both must raise for the same inputs, and a call that raises must leave the storage and
-`_version` as they were. The kernels `put` and `put_add` are called directly with `View`
-records over buffers of the python device; there `put` must keep the last value, which is
-dyad's device contract.
+Both must raise the same kind of error for the same inputs, and a call that raises must
+leave the storage and `_version` as they were. The kernels `put` and `put_add` are called
+directly with `View` records over buffers of the python device, and `_index_put` with
+both kernel names.
+
+PyTorch warns that writing through index tensors into a tensor made by `expand` is
+deprecated. It still writes, and so does the library; the warnings are silenced.
+
+One outcome is written here and not taken from PyTorch: an index tensor on another
+device than `x` raises RuntimeError, as in `x[index]` (PyTorch moves an index from the
+CPU). A value on another device raises in both.
 
 Inputs left out, because the library does not follow PyTorch on them (reported for a
-code fix): accumulating writes on bool tensors, a written tensor that shares storage
-with x, a value tensor with more axes than x[index], a src with another number of axes
-than index, a number as src of scatter_add_, an index of index_add_ that is not 1-D, an
-index without elements that would be refused if it had some, 0-d tensors, values that
-are not numbers or tensors, and an expanded x under `x[index] = value`.
+code fix): a one-element view of x written through a mask (PyTorch fills, the given
+overlap check raises), and a 0-d mask among the `indices` of `index_put_`.
 
 Which case is written for which mutant:
-    put_keeps_the_first, put_ignores_src_strides, put_ignores_position_strides  put_kernels
-    put_add_does_not_wrap                                                  put_kernels
-    put_add_overwrites, index_add_writes_once, scatter_add_overwrites      worked_example, repeated
-    setitem_writes_a_copy, setitem_value_not_broadcast                     worked_example, assignment
-    scatter_uses_all_of_src                                                worked_example, scatters
-    index_add_along_axis_zero                                              index_adds
-    setitem_casts_a_tensor, index_add_shape_not_checked                    errors
-    scatter_into_expanded_accepted, checks_after_writing                   errors
-    version_not_raised, scatter_returns_none                               versions_and_views
-    writes_on_the_host                                                     kernel_calls
+    put_ignores_src_strides, put_ignores_position_strides        put_kernels
+    put_add_does_not_wrap, put_add_counts_in_bool                put_kernels
+    put_add_overwrites, accumulate_ignored                       worked_example, repeated
+    setitem_writes_a_copy, setitem_value_not_broadcast           worked_example, assignment
+    leading_ones_kept                                            assignment
+    index_put_returns_none                                       worked_example, index_puts
+    index_put_drops_leading_ones, setitem_casts_a_tensor         errors
+    overlap_not_checked, shape_checked_after_writing             errors
+    version_not_raised                                           versions_and_views
+    writes_on_the_host                                           kernel_calls
 """
 
 import itertools
 import random
+import warnings
 
 import torch
 
 from learnai.judge import case, check
 from learnai.kit import dyadcheck as dc
 
+warnings.filterwarnings("ignore", message="Use of index_(put|fill)_ on expanded tensors")
+
 NAMES = ("float32", "float64", "int64", "bool")
-SUMS = ("float32", "float64", "int64")  # the dtypes of the accumulating writes
 
 WRITE = (
     "x[index] = value writes into the storage of x at the positions that x[index] reads; a "
-    "number is cast to the dtype of x, a tensor is expanded to the shape of x[index]; no "
-    "other cell changes"
+    "number is cast to the dtype of x, a tensor loses its leading axes of size 1 and is "
+    "expanded to the shape of x[index]; no other cell changes"
+)
+PUT = (
+    "index_put_(indices, values) writes values into the storage of x at the positions that "
+    "x[tuple(indices)] reads, expanded to that shape, and returns x; no other cell changes"
 )
 REPEAT = (
-    "where a plain write (x[index] = value, scatter_) names one cell several times, the "
-    "cell ends up with one of the values sent to it"
+    "where a plain write (x[index] = value, index_put_ without accumulate, the kernel put) "
+    "names one cell several times, the cell ends up with one of the values sent to it"
 )
 ADD = (
-    "an accumulating write (scatter_add_, index_add_, the kernel put_add) adds every value "
-    "to its cell: a cell that the index names several times takes all of them"
-)
-SCATTER = (
-    "scatter_(dim, index, src) writes src[i0, ..., ik] to the element of x that "
-    "gather(dim, index) reads at (i0, ..., ik); of a tensor src only the corner with the "
-    "shape of index is used, and a number is written to every position"
-)
-INDEX_ADD = (
-    "index_add_(dim, index, source) adds slice i of source along dim to slice index[i] of "
-    "x: the cells that x.index_select(dim, index) reads"
+    "an accumulating write (index_put_ with accumulate=True, the kernel put_add) adds every "
+    "value to its cell: a cell that the index names several times takes all of them; an "
+    "int64 sum wraps around, and in a bool tensor the sum is a logical or"
 )
 KERNEL = (
-    "the put kernel sets dst_buffer[positions[i]] = src[i] for every index i in row-major "
-    "order, walking positions and src each by its own offset and strides; a position is "
-    "used as it is, a repeated position keeps the value written last, and no other cell changes"
+    "the put kernel sets dst_buffer[positions[i]] = src[i] for every index i, walking "
+    "positions and src each by its own offset and strides; a position is used as it is, a "
+    "repeated position keeps one of its values, and no other cell changes"
 )
 KERNEL_ADD = (
     "the put_add kernel adds src[i] to dst_buffer[positions[i]] for every index i, walking "
     "positions and src each by its own offset and strides; a repeated position takes every "
-    "value, and an int64 sum outside the range of int64 wraps around"
+    "value, an int64 sum outside the range of int64 wraps around, and in a bool buffer the "
+    "sum is a logical or that leaves true or false in the cell"
 )
 BEFORE = (
     "a write checks everything before it writes: a call that raises leaves the storage and "
@@ -88,27 +90,31 @@ BEFORE = (
 )
 VERSION = (
     "a write that succeeds raises the storage's _version by 1, once per operation and also "
-    "when the index names no cell; scatter_, scatter_add_, and index_add_ return x itself"
+    "when the index names no cell; index_put_ returns x itself"
 )
 ERRORS = (
-    "x[index] = value raises IndexError where x[index] does, and RuntimeError for a tensor "
-    "value of another dtype or of a shape that does not expand to the shape of x[index]"
+    "x[index] = value raises the errors of x[index]; TypeError for a value that is neither "
+    "a number nor a tensor; RuntimeError for a number the dtype cannot hold, and for a "
+    "tensor value of another dtype, of a shape that does not expand to the shape of "
+    "x[index], or that shares cells with x"
 )
-SCATTER_ERRORS = (
-    "scatter_ and scatter_add_ raise IndexError for a dim out of range, and RuntimeError "
-    "when index and x differ in the number of axes, when index is larger than x off dim or "
-    "larger than src on any axis, when the dtype of index is not int64 or an element is "
-    "outside [0, size), when src has another dtype, and when x has a stretched axis"
+PUT_ERRORS = (
+    "index_put_ raises TypeError when indices is not a tuple or a list of tensors, when "
+    "values is not a tensor, and when accumulate is not a bool; RuntimeError for empty "
+    "indices and for values of another dtype, of a shape that does not broadcast to the "
+    "shape of x[tuple(indices)], or that share cells with x; and the errors of x[tuple(indices)]"
 )
-ADD_ERRORS = (
-    "index_add_ raises IndexError for a dim out of range, and RuntimeError when len(index) "
-    "is not source.shape[dim], when source has another dtype or another size off dim, when "
-    "the dtype of index is not int64 or an element is outside [0, size), and when x has a "
-    "stretched axis"
+OVERLAP = (
+    "a write through index tensors raises RuntimeError when _check_no_overlap refuses the "
+    "value or an int64 index tensor: a tensor that shares cells with x is not written into x"
 )
 COST = (
-    "each write is one put or put_add kernel call, with no single-element write and, "
+    "each write is one put or one put_add kernel call, with no single-element write and, "
     "without a mask in the index, no download"
+)
+DEVICE = (
+    "a write with a value or an index tensor on another device than x raises RuntimeError "
+    "and writes nothing"
 )
 
 
@@ -242,6 +248,8 @@ def check_cells(x, before, cells, values, what, rule):
     Returns whether some cell was named more than once.
     """
     sent = {}
+    while values.dim() > 0 and values.shape[0] == 1:
+        values = values[0]  # assignment drops the leading axes of size 1
     flat = values.expand(cells.shape).reshape(-1).tolist()
     for position, value in zip(cells.reshape(-1).tolist(), flat, strict=True):
         sent.setdefault(position, []).append(value)
@@ -300,9 +308,9 @@ def both(d_call, t_call, what, rule, error_rule):
         refused = error
     try:
         result = d_call()
-    except NotImplementedError:
-        raise
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:
+        if dc.is_stub(error):
+            raise
         raised = f"{type(error).__name__}: {error}"
         check.that(refused is not None, f"{what}: expected a result, got {raised}; {rule}")
         kind = dc.error_kind(refused)
@@ -359,51 +367,36 @@ def assign(dd, x, items, value, rule=WRITE, name="x", device=None):
     return True
 
 
-def scatter(dd, x, dim, index, src, rule=SCATTER, name="x", device=None):
-    """`x.scatter_(dim, index, src)` in both libraries. Returns False when both raise."""
-    d_src, t_src, src_text = build_value(dd, src, x[1], device)
-    what = f"`{name}.scatter_({dim}, index, {src_text})` with {name} = {text(x[1])} and index = {index_text(index[1])}"
+def index_put(dd, x, indices, values, accumulate=None, rule=None, name="x", device=None, as_list=False):
+    """`x.index_put_(indices, values[, accumulate])` in both libraries. Returns False when both raise."""
+    d_index, t_index, shown = build(dd, indices, device)
+    if as_list:
+        d_index, t_index = list(d_index), list(t_index)
+    d_value, t_value, value_text = build_value(dd, values, x[1], device)
+    extra = () if accumulate is None else (accumulate,)
+    flag = "" if accumulate is None else f", accumulate={accumulate!r}"
+    brackets = "[{}]" if as_list else "({},)"
+    what = f"`{name}.index_put_({brackets.format(shown)}, {value_text}{flag})` with {name} = {text(x[1])}"
+    adds = accumulate is True
+    rule = rule or (ADD if adds else PUT)
     before, version = storage(x[0]), x[0]._version
+    try:
+        cells = cells_of(x)[tuple(t_index)]
+    except Exception:  # noqa: BLE001
+        cells = None
     ran = both(
-        lambda: x[0].scatter_(dim, index[0], d_src), lambda: x[1].scatter_(dim, index[1], t_src), what,
-        rule, SCATTER_ERRORS,
+        lambda: x[0].index_put_(d_index, d_value, *extra), lambda: x[1].index_put_(t_index, t_value, *extra),
+        what, rule, PUT_ERRORS,
     )  # fmt: skip
     if ran is None:
         check_unchanged(x, before, version, what)
         return False
-    check.that(ran[0] is x[0], f"the result of {what}: expected x itself, got another object; {VERSION}")
-    cells = cells_of(x).gather(dim, index[1])
-    if isinstance(t_src, torch.Tensor):
-        values = t_src[tuple(slice(0, n) for n in index[1].shape)]
-    else:
-        values = torch.tensor(t_src).to(x[1].dtype)
-    finish_plain(dd, x, before, version, cells, values, what, rule)
-    return True
-
-
-def index_text(t):
-    if t.numel() <= 8 and t.is_contiguous():
-        return f"tensor({t.tolist()})" if t.dtype == torch.int64 else f"tensor({t.tolist()}, {name_of(t)})"
-    return text(t)
-
-
-def accumulate(dd, x, method, dim, index, src, rule=ADD, name="x", device=None):
-    """`x.scatter_add_(...)` or `x.index_add_(...)` in both libraries. Returns False when both raise."""
-    d_src, t_src, src_text = build_value(dd, src, x[1], device)
-    what = f"`{name}.{method}({dim}, index, {src_text})` with {name} = {text(x[1])} and index = {index_text(index[1])}"
-    before, version = storage(x[0]), x[0]._version
-    because = rule if rule is not ADD else f"{ADD}; {SCATTER if method == 'scatter_add_' else INDEX_ADD}"
-    ran = both(
-        lambda: getattr(x[0], method)(dim, index[0], d_src),
-        lambda: getattr(x[1], method)(dim, index[1], t_src), what,
-        because, SCATTER_ERRORS if method == "scatter_add_" else ADD_ERRORS,
-    )  # fmt: skip
-    if ran is None:
-        check_unchanged(x, before, version, what)
-        return False
-    check.that(ran[0] is x[0], f"the result of {what}: expected x itself, got another object; {VERSION}")
-    dc.check(x[0], x[1], what, dd=dd, exact=True, rule=because)
-    check_outside(x, before, what, because)
+    check.that(ran[0] is x[0], f"the result of {what}: expected x itself (`result is x`), got {type(ran[0]).__name__}; {VERSION}")
+    if not adds:
+        finish_plain(dd, x, before, version, cells, t_value, what, rule)
+        return True
+    dc.check(x[0], x[1], what, dd=dd, exact=True, rule=rule)
+    check_outside(x, before, what, rule)
     check.that(
         x[0]._version == version + 1,
         f"_version of x after {what}: expected {version + 1}, got {x[0]._version}; {VERSION}",
@@ -436,21 +429,44 @@ def check_kernel(dd, kernel, dtype, dst, shape, positions, src):
     )
     try:
         returned = getattr(device, kernel)(out, pos_view, src_view)
-    except NotImplementedError:
-        raise
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:
+        if dc.is_stub(error):
+            raise
         check.that(False, f"{what}: raised {type(error).__name__}: {error}; {rule}", state)
     check.that(returned is None, f"{what}: a kernel returns None, got {returned!r}; {rule}")
-    want = list(dst)
+    want, sent = list(dst), {}
     for index in itertools.product(*map(range, shape)):
         to = positions[0][positions[1] + sum(i * s for i, s in zip(index, positions[2], strict=True))]
         value = src[0][src[1] + sum(i * s for i, s in zip(index, src[2], strict=True))]
-        if kernel == "put":
-            want[to] = value
-        else:
+        sent.setdefault(to, []).append(value)
+        if dtype == "bool":
+            want[to] = want[to] or value
+        elif kernel == "put_add":
             want[to] = wrap(want[to] + value) if dtype == "int64" else want[to] + value
     got = device.download(out)
-    check.that(repr(got) == repr(want), f"dst_buffer after {what}: expected {want}, got {got}; {rule}", state)
+    if kernel == "put_add":
+        check.that(repr(got) == repr(want), f"dst_buffer after {what}: expected {want}, got {got}; {rule}", state)
+        if dtype == "bool":
+            raw = sorted({int(cell) for cell in out})
+            check.that(
+                set(raw) <= {0, 1},
+                f"the cells of a bool dst_buffer after {what}: expected each to hold true or false (1 or 0 in the "
+                f"array), got the numbers {raw}; {rule}", state,
+            )  # fmt: skip
+    else:
+        for cell, (was, now) in enumerate(zip(dst, got, strict=True)):
+            values = sent.get(cell)
+            if values is None:
+                check.that(same(now, was), f"dst_buffer[{cell}] after {what}: no position names it, expected it unchanged ({was!r}), got {now!r}; {rule}", state)
+            elif len(values) == 1 or all(same(v, values[0]) for v in values):
+                check.that(same(now, values[0]), f"dst_buffer[{cell}] after {what}: expected {values[0]!r}, got {now!r}; {rule}", state)
+            else:
+                shown = ", ".join(sorted({repr(v) for v in values}))
+                check.that(
+                    any(same(now, v) for v in values),
+                    f"dst_buffer[{cell}] after {what}: {len(values)} positions name it, expected one of the values "
+                    f"sent to it ({shown}), got {now!r}; {rule}", state,
+                )  # fmt: skip
     check.that(
         device.download(where) == list(positions[0]) and repr(device.download(data)) == repr(list(src[0])),
         f"positions and src after {what}: a kernel changes only dst_buffer; {rule}",
@@ -470,7 +486,7 @@ def put_kernels(ctx):
         ("int64", [2**40 + int(v) for v in values], [5] * 8),
         ("bool", [True, False, False, True, True, False, True, False, True, True, False, False], [False, True] * 4),
     ]:  # fmt: skip
-        for kernel in ("put", "put_add") if dtype != "bool" else ("put",):
+        for kernel in ("put", "put_add"):
             check_kernel(dd, kernel, dtype, blank, (6,), (where, 0, (1,)), (src, 0, (1,)))
             check_kernel(dd, kernel, dtype, blank, (2, 3), (where, 0, (3, 1)), (src, 0, (3, 1)))
             # One position under every index: the cell takes six values.
@@ -490,6 +506,8 @@ def put_kernels(ctx):
     big = 2**62
     check_kernel(dd, "put_add", "int64", [big, 1, -big], (4,), ([0, 0, 1, 2], 0, (1,)), ([big, big, 7, -big - 5], 0, (1,)))
     check_kernel(dd, "put_add", "int64", [2**63 - 1, -(2**63)], (2,), ([0, 1], 0, (1,)), ([1, -1], 0, (1,)))
+    # A bool sum is a logical or: three trues on one cell leave true, falses leave the cell as it was.
+    check_kernel(dd, "put_add", "bool", [False, False, True, False], (5,), ([0, 0, 0, 1, 2], 0, (1,)), ([True, True, True, False, False], 0, (1,)))
 
 
 def zeros23(dd, dtype="float32"):
@@ -501,21 +519,25 @@ def worked_example(ctx):
     dd = ctx.solution
     v = Val([[10.0, 20.0, 30.0], [1.0, 2.0, 3.0]])
     i = Ix([1, 1, 0])
+    rows = Ix([[0], [1]])
     assign(dd, zeros23(dd), (S, i), v)
-    accumulate(dd, zeros23(dd), "index_add_", 1, dc.pair(dd, [1, 1, 0], "int64"), v)
-    accumulate(dd, zeros23(dd), "scatter_add_", 1, dc.pair(dd, [[1, 1, 0], [2, 0, 2]], "int64"), v)
-    scatter(dd, zeros23(dd), 1, dc.pair(dd, [[2], [0]], "int64"), 7.0)
-    accumulate(dd, zeros23(dd), "scatter_add_", 0, dc.pair(dd, [[1, 0, 1]], "int64"), v)
+    index_put(dd, zeros23(dd), (rows, i), v)
+    index_put(dd, zeros23(dd), (rows, i), v, accumulate=True)
+    index_put(dd, zeros23(dd), (Ix([1, 1]),), v, accumulate=True)
+    index_put(dd, zeros23(dd), (Ix([1, 1]),), v)
     assign(dd, zeros23(dd), (1, [0, 2]), 4)
     assign(dd, zeros23(dd), (Ix([True, False], "bool"),), Val([1.0, 2.0, 3.0]))
-    accumulate(dd, zeros23(dd), "index_add_", 0, dc.pair(dd, [1, 1], "int64"), v)
+    index_put(dd, zeros23(dd), (Ix([0, 1]), Ix([2, 2])), Val(5.0), accumulate=False, as_list=True)
+    assign(dd, zeros23(dd), (Ix([1, 0]),), Val([[[7.0, 8.0, 9.0]]]))
+    ran = index_put(dd, zeros23(dd), (Ix([1, 0]),), Val([[[7.0, 8.0, 9.0]]]))
+    check.that(not ran, "the test is wrong: PyTorch's index_put_ drops leading axes of size 1")
     ran = assign(dd, zeros23(dd), (Ix([0, 0]),), Val([1, 2, 3], "int64"))
     check.that(not ran, "the test is wrong: PyTorch stores an int64 tensor in a float32 tensor")
     # The first sentences of the mental model, and the check.
     x = dc.pair(dd, [0.0, 0.0, 0.0])
     assign(dd, x, (Ix([0, 0, 2]),), Val([1.0, 2.0, 3.0]))
-    x = dc.pair(dd, [0.0, 0.0, 0.0])
-    accumulate(dd, x, "index_add_", 0, dc.pair(dd, [0, 0, 2], "int64"), Val([1.0, 2.0, 3.0]))
+    index_put(dd, dc.pair(dd, [0.0, 0.0, 0.0]), (Ix([0, 0, 2]),), Val([1.0, 2.0, 3.0]))
+    index_put(dd, dc.pair(dd, [0.0, 0.0, 0.0]), (Ix([0, 0, 2]),), Val([1.0, 2.0, 3.0]), accumulate=True)
     d, t = dc.pair(dd, [0.0, 0.0, 0.0])
     di, ti = dc.pair(dd, [0, 0, 2], "int64")
     d[di] += 1
@@ -524,6 +546,7 @@ def worked_example(ctx):
         d, t, "`x[i] += 1` with x = dd.zeros(3) and i = dd.tensor([0, 0, 2])", dd=dd, exact=True,
         rule="x[i] += 1 is x[i] = x[i] + 1: a plain write of a copy, so a repeated index counts once",
     )  # fmt: skip
+    index_put(dd, dc.pair(dd, [0.0, 0.0, 0.0]), (Ix([0, 0, 2]),), Val(1.0), accumulate=True)  # the count
     # A mask made from x itself, and two index tensors.
     d, t = zeros23(dd)
     d[d == 0] = 5.0
@@ -550,13 +573,16 @@ def assignment(ctx):
                 ((Ix([0, 1]), Ix([2, 0])), number), ((Ix([[1], [0]]), S, Ix([3, 0, 1])), number),
                 ((1, Ix([0, 2])), number), ((S, [0, 2], 1), number), ((Ellipsis, [3, 0]), number),
                 ((Ix([-1]), S, Ix([-4, -1])), number), ((mask,), number), ((S, Ix([True, False, True], "bool")), number),
-                ((Ix([1, 0]), None), number), (([],), number), ((Ix([1, 1, 0, 1]),), number),
+                ((Ix([1, 0]), None), number), (([],), number), ((Ix([1, 1, 0, 1]),), number), ((True,), number),
                 # tensors as values: the shape of x[index], and shapes that expand to it
                 ((Ix([1, 0]),), like(2, 3, 4)), ((Ix([1, 0]),), like(3, 4)), ((Ix([1, 0]),), like(4)),
                 ((Ix([1, 0]),), like(2, 1, 4)), ((Ix([1, 0]),), like(1)), ((Ix([1, 0]),), like()),
                 ((S, Ix([2, 0])), like(2, 2, 4)), ((S, Ix([2, 0])), like(2, 1)), ((Ix([0, 1]), S, Ix([2, 0])), like(2, 3)),
                 ((Ix([0, 1]), S, Ix([2, 0])), like(1, 3)), ((mask,), like(4, 4)), ((mask,), like(4)),
                 ((1, [0, 2], slice(1, None)), like(2, 3)), (([],), like(3, 4)), ((S, S, Ix([[3], [1]])), like(1, 2, 1)),
+                # leading axes of size 1 are dropped from a value before it is expanded
+                ((Ix([1, 0]),), like(1, 2, 3, 4)), ((Ix([1, 0]),), like(1, 1, 1, 4)), ((mask,), like(1, 1, 4)),
+                ((Ix([0, 1]), Ix([2, 0])), like(1, 1, 2, 4)), ((S, Ix([2, 0])), like(1, 1, 1, 1)),
                 # a repeated index: one of the values stays
                 ((Ix([1, 1, 0]),), like(3, 3, 4)), ((S, Ix([0, 0])), like(2, 2, 4)), ((Ix([0, 0, 0]), Ix([1, 1, 1])), like(3, 4)),
                 ((S, S, Ix([[2, 2], [2, 0]])), like(2, 3, 2, 2)),
@@ -577,121 +603,114 @@ def assignment(ctx):
     d[dd.tensor([False, True, True])] = dd.tensor([4.0, 3.0, 2.0, 1.0])
     t[torch.tensor([False, True, True])] = torch.tensor([4.0, 3.0, 2.0, 1.0])
     dc.check(d, t, "x after x[dd.tensor([2, 0])] = 1.25, x[[1]] = -3.5, and x[mask] = a row", dd=dd, exact=True, rule=WRITE)
+    # A tensor with a stretched axis is written like any other: both rows share the cells.
+    base = dc.pair(dd, [[1.0, 2.0, 3.0, 4.0]])
+    wide = (base[0].expand(3, 4), base[1].expand(3, 4))
+    assign(dd, wide, (Ix([0, 2]),), 6.5, name="b.expand(3, 4)")
+    assign(dd, wide, (S, Ix([1, 3])), Val([[0.5, 0.25]]), name="b.expand(3, 4)")
+    dc.check(base[0], base[1], "b after two writes through b.expand(3, 4)", dd=dd, exact=True, rule=WRITE)
+
+
+@case("index_put_: one index tensor per axis from the left, values that broadcast, with and without accumulate", public=True)
+def index_puts(ctx):
+    dd = ctx.solution
+    rng = random.Random(ctx.seed)
+    mask = Ix([[True, False, True], [False, True, True]], "bool")
+    for dtype in NAMES:
+        for layout in ("plain", "strided"):
+            x = make(dd, rng, (2, 3, 4), dtype, layout=layout)
+
+            def like(*shape, dtype=dtype):
+                return dc.random_pair(dd, rng, shape, dtype, draw=numbers)
+
+            for indices, values in [
+                ((Ix([1, 0]),), like(2, 3, 4)), ((Ix([1, 0]),), like(4)), ((Ix([1]),), like()), ((Ix(1),), like(3, 1)),
+                ((Ix([0, 1]), Ix([2, 0])), like(2, 4)), ((Ix([0, 1]), Ix([2, 0])), like(1)),
+                ((Ix([[0], [1]]), Ix([2, 0, 1])), like(2, 3, 4)), ((Ix([0, 1]), Ix([2, 0]), Ix([3, 3])), like(2)),
+                ((Ix([-1]), Ix([-3]), Ix([-4, -1])), like(2)), ((Ix([[1]]), Ix([[0, 2]]), Ix([[1], [3]])), like(2, 2)),
+                ((mask,), like(4, 4)), ((mask,), like(4)), ((Ix([True, False], "bool"), Ix([0, 2])), like(1, 4)),
+                ((Ix([], "int64"),), like(3, 4)), ((Ix([], "int64"),), like()),
+            ]:  # fmt: skip
+                for accumulate in (None, False, True):
+                    ran = index_put(dd, x, indices, values, accumulate)
+                    check.that(ran, f"the test is wrong: PyTorch refuses x.index_put_(({build(dd, indices)[2]},), values)")
+            index_put(dd, x, (Ix([0, 1]), Ix([2, 0])), like(2, 4), True, as_list=True)
+            index_put(dd, x, (Ix([1]),), like(3, 4), as_list=True)
+    # accumulate by keyword.
+    d, t = make(dd, rng, (3, 4), "float32")
+    got = d.index_put_((dd.tensor([2, 2, 0]),), dd.tensor([0.5, 1.0, 2.0, 4.0]), accumulate=True)
+    t.index_put_((torch.tensor([2, 2, 0]),), torch.tensor([0.5, 1.0, 2.0, 4.0]), accumulate=True)
+    dc.check(d, t, "x after x.index_put_((dd.tensor([2, 2, 0]),), a row, accumulate=True)", dd=dd, exact=True, rule=ADD)
+    check.that(got is d, f"the result of x.index_put_(indices, values, accumulate=True): expected x itself; {VERSION}")
+    # A tensor with a stretched axis: every row is the same cells, so each takes both values.
+    base = dc.pair(dd, [[1.0, 2.0, 3.0, 4.0]])
+    wide = (base[0].expand(3, 4), base[1].expand(3, 4))
+    index_put(dd, wide, (Ix([0, 2]),), Val([0.5, 0.25, 0.125, 1.0]), True, name="b.expand(3, 4)")
+    dc.check(base[0], base[1], "b after b.expand(3, 4).index_put_((dd.tensor([0, 2]),), a row, accumulate=True)", dd=dd, exact=True, rule=ADD)
+    # _index_put is the front end of both, with the name of the kernel.
+    for kernel in ("put", "put_add"):
+        d, t = make(dd, rng, (3, 4), "float32")
+        version = d._version
+        index = dc.pair(dd, [3, 0, 3], "int64")
+        value = dc.random_pair(dd, rng, (3, 3), "float32", draw=numbers)
+        what = f"_index_put(x, (slice(None), dd.tensor([3, 0, 3])), value, {kernel!r}) with x = {text(t)}"
+        try:
+            got = dd._index_put(d, (S, index[0]), value[0], kernel)
+        except Exception as error:
+            if dc.is_stub(error):
+                raise
+            check.that(False, f"{what}: raised {type(error).__name__}: {error}; {PUT}")
+        check.that(got is None, f"the result of {what}: expected None, got {type(got).__name__}; {PUT}")
+        check.that(d._version == version + 1, f"_version after {what}: expected {version + 1}, got {d._version}; {VERSION}")
+        if kernel == "put_add":
+            t.index_put_((torch.arange(3)[:, None], index[1]), value[1], accumulate=True)
+            dc.check(d, t, f"x after {what}", dd=dd, exact=True, rule=ADD)
+        else:
+            want = t.clone()
+            want[:, 0] = value[1][:, 1]
+            rows = d.tolist()
+            check.that(
+                [row[0] for row in rows] == want[:, 0].tolist() and [row[1:3] for row in rows] == want[:, 1:3].tolist()
+                and all(row[3] in (value[1][r, 0].item(), value[1][r, 2].item()) for r, row in enumerate(rows)),
+                f"x after {what}: column 0 takes column 1 of value, column 3 takes column 0 or column 2 of value, and "
+                f"columns 1 and 2 stay; got {rows}; {REPEAT}",
+            )  # fmt: skip
 
 
 @case("a repeated index: a plain write keeps one of the values, an accumulating write adds them all", public=True)
 def repeated(ctx):
     dd = ctx.solution
     rng = random.Random(ctx.seed)
-    for dtype in SUMS:
+    for dtype in NAMES:
         for layout in ("plain", "strided"):
-            for dim in (0, 1, -1):
-                x = make(dd, rng, (3, 4), dtype, layout=layout)
-                size = x[1].shape[dim]
-                # Every slice is named at least twice.
-                picks = dc.pair(dd, [k % size for k in range(2 * size + 1)], "int64")
-                shape = [3, 4]
-                shape[dim] = 2 * size + 1
-                source = dc.random_pair(dd, rng, shape, dtype, draw=numbers)
-                accumulate(dd, x, "index_add_", dim, picks, source)
-                index = dc.random_pair(dd, rng, shape, "int64", draw=below(size))
-                accumulate(dd, x, "scatter_add_", dim, index, source)
-                scatter(dd, x, dim, index, source, REPEAT)
-                items = (S,) * (dim % 2) + (Ix(picks[1].tolist()),)
-                assign(dd, x, items, source, REPEAT)
-    # One cell takes every value, through each of the accumulating writes.
-    x = dc.pair(dd, [[0.0, 0.0], [0.0, 0.0]])
-    six = Val([[0.25, 0.5, 1.0, 2.0, 4.0, 8.0]])
-    accumulate(dd, x, "scatter_add_", 1, dc.pair(dd, [[1, 1, 1, 1, 1, 1]], "int64"), six)
-    x = dc.pair(dd, [0.0, 0.0])
-    accumulate(dd, x, "index_add_", 0, dc.pair(dd, [1, 1, 1, 1, 1, 1], "int64"), Val([0.25, 0.5, 1.0, 2.0, 4.0, 8.0]))
-    # The gradient of an embedding lookup: the row of token 3 is read twice and takes both.
+            x = make(dd, rng, (3, 4), dtype, layout=layout)
+            # Every row is named at least twice.
+            picks = [k % 3 for k in range(7)]
+            source = dc.random_pair(dd, rng, (7, 4), dtype, draw=numbers)
+            index_put(dd, x, (Ix(picks),), source, True)
+            index_put(dd, x, (Ix(picks),), source, rule=REPEAT)
+            assign(dd, x, (Ix(picks),), source, REPEAT)
+            # Every cell of two columns is named twice, through two index tensors.
+            rows, columns = Ix([[0], [1], [2], [0], [1], [2]]), Ix([3, 1])
+            source = dc.random_pair(dd, rng, (6, 2), dtype, draw=numbers)
+            index_put(dd, x, (rows, columns), source, True)
+            index_put(dd, x, (rows, columns), source, False, rule=REPEAT)
+            assign(dd, x, (S, Ix([2, 2, 0, 2])), dc.random_pair(dd, rng, (3, 4), dtype, draw=numbers), REPEAT)
+    # One cell takes every value.
+    six = Val([0.25, 0.5, 1.0, 2.0, 4.0, 8.0])
+    index_put(dd, dc.pair(dd, [0.0, 0.0]), (Ix([1, 1, 1, 1, 1, 1]),), six, True)
+    index_put(dd, dc.pair(dd, [[0.0, 0.0], [0.0, 0.0]]), (Ix([1] * 6), Ix([0] * 6)), six, True)
+    # Counting: how often each number occurs.
+    index_put(dd, dc.pair(dd, [0, 0, 0, 0], "int64"), (Ix([3, 1, 3, 3, 0]),), Val(1, "int64"), True, name="counts")
+    # The gradient of a lookup: row 3 is read twice and takes both.
     grad = dc.pair(dd, [[0.0, 0.0]] * 4)
-    accumulate(dd, grad, "index_add_", 0, dc.pair(dd, [3, 1, 3], "int64"), Val([[1.0, 2.0], [10.0, 20.0], [100.0, 200.0]]), name="g")
-    # An int64 sum outside the range wraps around.
-    x = dc.pair(dd, [2**62, 1], "int64")
-    accumulate(dd, x, "index_add_", 0, dc.pair(dd, [0, 0, 1], "int64"), Val([2**62, 2**62, 7]))
-
-
-@case("scatter_ and scatter_add_ along every axis: an index smaller than x and than src, a number as src", public=True)
-def scatters(ctx):
-    dd = ctx.solution
-    rng = random.Random(ctx.seed)
-    for shape in [(5,), (3, 4), (1, 4), (3, 1), (2, 3, 4), (2, 1, 4)]:
-        for dtype in NAMES if len(shape) < 3 else ("float32", "int64"):
-            for dim in range(-len(shape), len(shape)):
-                x = make(dd, rng, shape, dtype)
-                size = shape[dim]
-                # No cell twice: along dim, a sample without repeats in every line.
-                index_shape = list(shape)
-                index_shape[dim] = min(size, 2)
-                lines = [rng.sample(range(size), index_shape[dim]) for _ in range(torch.zeros(shape).numel() // size)]
-                moved = torch.tensor(lines).reshape([n for k, n in enumerate(shape) if k != dim % len(shape)] + [-1])
-                t_index = moved.movedim(-1, dim % len(shape)).contiguous()
-                index = (dd.tensor(t_index.tolist()), t_index)
-                src_shape = [n + 1 for n in index_shape]
-                scatter(dd, x, dim, index, dc.strided_pair(dd, rng, src_shape, dtype, draw=numbers))
-                scatter(dd, x, dim, index, {"float32": 2.5, "float64": -0.75, "int64": 9, "bool": True}[dtype])
-                # An index smaller than x on the other axes, with repeats along dim.
-                small = [rng.randint(1, n) for n in shape]
-                small[dim] = 3
-                index = dc.strided_pair(dd, rng, small, "int64", draw=below(size))
-                src = dc.random_pair(dd, rng, [n + rng.randint(0, 2) for n in small], dtype, draw=numbers)
-                scatter(dd, x, dim, index, src)
-                if dtype != "bool":
-                    accumulate(dd, x, "scatter_add_", dim, index, src)
-    x = make(dd, rng, (3, 4), "float32")
-    # An index without elements writes nothing and still counts as a write.
-    for index_shape, dim in [((3, 0), 1), ((0, 4), 0), ((0, 0), 1)]:
-        index = dc.random_pair(dd, rng, index_shape, "int64")
-        scatter(dd, x, dim, index, dc.random_pair(dd, rng, (3, 4), "float32", draw=numbers))
-        scatter(dd, x, dim, index, 1.0)
-        accumulate(dd, x, "scatter_add_", dim, index, dc.random_pair(dd, rng, (3, 4), "float32", draw=numbers))
-    # A number is cast to the dtype of x.
-    y = make(dd, rng, (2, 3), "int64")
-    scatter(dd, y, 1, dc.pair(dd, [[2], [0]], "int64"), 2.75)
-    scatter(dd, y, 0, dc.pair(dd, [[1, 0, 1]], "int64"), True)
-    # _scatter is the front end of both.
-    for kernel, method in (("put", "scatter_"), ("put_add", "scatter_add_")):
-        d, t = make(dd, rng, (3, 4), "float32")
-        index = dc.pair(dd, [[3, 0], [1, 1]], "int64")
-        src = dc.random_pair(dd, rng, (2, 2), "float32", draw=numbers)
-        what = f"_scatter({kernel!r}, x, 1, index, src) with index = [[3, 0], [1, 1]]"
-        got = dd._scatter(kernel, d, 1, index[0], src[0])
-        check.that(got is d, f"the result of {what}: expected the tensor that was passed; {SCATTER}")
-        if method == "scatter_add_":
-            dc.check(d, t.scatter_add_(1, index[1], src[1]), f"x after {what}", dd=dd, exact=True, rule=ADD)
-        else:
-            cells = cells_of((d, t)).gather(1, index[1])
-            got = storage(d)
-            check.that(
-                got[cells[0, 0]] == src[1][0, 0].item() and got[cells[0, 1]] == src[1][0, 1].item()
-                and got[cells[1, 0]] in (src[1][1, 0].item(), src[1][1, 1].item()),
-                f"x after {what}: the values of src are not in the cells that the index names; {SCATTER}",
-            )  # fmt: skip
-
-
-@case("index_add_ along every axis, with repeated and missing slices and an index that is a view", public=True)
-def index_adds(ctx):
-    dd = ctx.solution
-    rng = random.Random(ctx.seed)
-    for shape in [(5,), (3, 4), (1, 4), (3, 1), (2, 3, 4), (2, 1, 4)]:
-        for dtype in SUMS if len(shape) < 3 else ("float32",):
-            for dim in range(-len(shape), len(shape)):
-                x = make(dd, rng, shape, dtype)
-                size = shape[dim]
-                for count in (1, 4, 0):
-                    source_shape = list(shape)
-                    source_shape[dim] = count
-                    source = dc.strided_pair(dd, rng, source_shape, dtype, draw=numbers) if count else dc.random_pair(dd, rng, source_shape, dtype)
-                    index = dc.random_pair(dd, rng, (count,), "int64", draw=below(size))
-                    accumulate(dd, x, "index_add_", dim, index, source)
-    x = make(dd, rng, (3, 4), "float32")
-    wide = dc.pair(dd, [3, 9, 0, 9, 3, 9], "int64")
-    accumulate(dd, x, "index_add_", 1, (wide[0][::2], wide[1][::2]), dc.random_pair(dd, rng, (3, 3), "float32", draw=numbers))
-    # A source made by expand: one row added to rows 2, 0, and 2.
-    row = dc.random_pair(dd, rng, (1, 4), "float32", draw=numbers)
-    accumulate(dd, x, "index_add_", 0, dc.pair(dd, [2, 0, 2], "int64"), (row[0].expand(3, 4), row[1].expand(3, 4)))
+    index_put(dd, grad, (Ix([3, 1, 3]),), Val([[1.0, 2.0], [10.0, 20.0], [100.0, 200.0]]), True, name="g")
+    # An int64 sum outside the range wraps around, and a bool sum is a logical or.
+    index_put(dd, dc.pair(dd, [2**62, 1], "int64"), (Ix([0, 0, 1]),), Val([2**62, 2**62, 7]), True)
+    flags = dc.pair(dd, [False, False, True, False], "bool")
+    index_put(dd, flags, (Ix([0, 0, 0, 1, 2]),), Val([True, True, True, False, False]), True, name="flags")
+    d, t = flags
+    dc.check(d.to(dd.int64).sum(), t.to(torch.int64).sum(), "flags.to(dd.int64).sum() after an accumulating write of three trues to one cell", dd=dd, exact=True, rule=ADD)
 
 
 @case("errors: nothing is written and _version stays when a write is refused", public=True)
@@ -706,56 +725,71 @@ def errors(ctx):
         ((Ix([0, 2]),), other), ((Ix([0, 2]),), Val([1.0, 2.0, 3.0, 4.0], "float64")), ((Ix([0, 2]),), Val(True, "bool")),
         ((Ix([0, 2]),), Val(5, "int64")), ((Ix([0, 2]),), Val([1.0, 2.0, 3.0])), ((Ix([0, 2]),), Val([[1.0], [2.0], [3.0]])),
         ((S, Ix([0, 2, 3])), Val([1.0, 2.0])), ((Ix([[True] * 4] * 3, "bool"),), Val([1.0] * 5)), (([],), Val([1.0, 2.0, 3.0])),
+        # more axes than x[index], and not all of the extra ones have size 1
+        ((Ix([0, 2]),), Val([[[1.0] * 4] * 2] * 2)), ((Ix([0, 2]),), Val([[[1.0] * 4], [[2.0] * 4]])),
+        # a value that is neither a number nor a tensor, and numbers the dtype cannot hold
+        ((Ix([0, 2]),), [1.0, 2.0, 3.0, 4.0]), ((Ix([0, 2]),), None), ((Ix([0, 2]),), "1"), ((Ix([0, 2]),), 1e40),
+        ((Ix([0, 2]),), 2**70),
     ]:  # fmt: skip
         ran = assign(dd, x, items, value)
         check.that(not ran, f"the test is wrong: PyTorch accepts x[{build(dd, items)[2]}] = value")
     ints = make(dd, rng, (3, 4), "int64")
     ran = assign(dd, ints, (Ix([1]),), Val([1.0, 2.0, 3.0, 4.0], "float32"), name="n")
     check.that(not ran, "the test is wrong: PyTorch stores a float32 tensor in an int64 tensor")
-
-    def ix(data, dtype="int64"):
-        return dc.pair(dd, data, dtype)
-
-    full = Val([[1.0, 2.0, 3.0, 4.0]] * 3)
-    for method in ("scatter_", "scatter_add_"):
-        for dim, index, src in [
-            (1, ix([[4]]), full), (1, ix([[-1]]), full), (0, ix([[0, 3, 0, 0]]), full), (1, ix([0, 1]), full),
-            (1, ix([[[0]]]), full), (1, ix([[0], [1], [2], [0]]), Val([[1.0]] * 4)), (0, ix([[0, 1, 2, 0, 1]]), Val([[1.0] * 5])),
-            (1, ix([[0.0]], "float32"), full), (1, ix([[True]], "bool"), full), (2, ix([[0]]), full), (-3, ix([[0]]), full),
-            (1, ix([[0, 1]]), Val([[1, 2]], "int64")), (1, ix([[0, 1]]), Val([[1.0, 2.0]], "float64")),
-            (1, ix([[0, 1], [2, 3]]), Val([[1.0, 2.0]])), (1, ix([[0, 1, 2]]), Val([[1.0, 2.0], [3.0, 4.0]])),
-        ]:  # fmt: skip
-            if method == "scatter_":
-                ran = scatter(dd, x, dim, index, src)
-            else:
-                ran = accumulate(dd, x, method, dim, index, src)
-            check.that(not ran, f"the test is wrong: PyTorch accepts x.{method}({dim}, {index[1].tolist()}, src)")
-    ran = scatter(dd, x, 1, ix([[0, 5]]), 1.0)
-    check.that(not ran, "the test is wrong: PyTorch accepts an index out of range with a number as src")
-    row = Val([[1.0, 2.0, 3.0, 4.0]])
-    for dim, index, source in [
-        (0, ix([3]), row), (0, ix([-1]), row), (0, ix([1, 1]), row), (0, ix([1]), Val([[1.0, 2.0, 3.0]])),
-        (0, ix([1]), Val([1.0, 2.0, 3.0, 4.0])), (0, ix([1]), Val([[[1.0, 2.0, 3.0, 4.0]]])), (1, ix([1]), row),
-        (0, ix([1]), Val([[1, 2, 3, 4]], "int64")), (0, ix([1]), Val([[1.0, 2.0, 3.0, 4.0]], "float64")),
-        (0, ix([1.0], "float32"), row), (0, ix([True], "bool"), row), (2, ix([1]), row), (-3, ix([1]), row),
+    for number in (float("nan"), float("inf"), 1e30):
+        check.that(not assign(dd, ints, (Ix([1]),), number, name="n"), f"the test is wrong: PyTorch stores {number} in an int64 tensor")
+    # index_put_: the arguments, then what x[tuple(indices)] = values refuses.
+    row = Val([1.0, 2.0, 3.0, 4.0])
+    for indices, values, accumulate in [
+        ((Ix([0, 2]),), 1.0, None), ((Ix([0, 2]),), [1.0, 2.0, 3.0, 4.0], None), ((Ix([0, 2]),), row, 1),
+        ((Ix([0, 2]),), row, 0), ((0, Ix([1])), row, None), ((S, Ix([1])), row, None), ((None, Ix([1])), row, None),
+        (([0, 2],), row, None), ((), row, None), ((), row, True),
+        ((Ix([3]),), row, None), ((Ix([3]),), row, True), ((Ix([0]), Ix([-5])), Val(1.0), True),
+        ((Ix([0]), Ix([0]), Ix([0])), Val(1.0), None), ((Ix([0.0], "float32"),), row, None), ((Ix([0, 1]), Ix([0, 1, 2])), Val(1.0), True),
+        ((Ix([True, False], "bool"),), row, None), ((Ix([0, 2]),), other, None), ((Ix([0, 2]),), other, True),
+        ((Ix([0, 2]),), Val([1.0, 2.0, 3.0]), None), ((Ix([0, 2]),), Val([1.0, 2.0, 3.0]), True),
+        # index_put_ keeps the leading axes of size 1 that assignment drops
+        ((Ix([0, 2]),), Val([[[1.0, 2.0, 3.0, 4.0]]]), None), ((Ix([0, 2]),), Val([[[1.0, 2.0, 3.0, 4.0]]]), True),
+        ((Ix([], "int64"),), Val([1.0, 2.0]), None),
     ]:  # fmt: skip
-        ran = accumulate(dd, x, "index_add_", dim, index, source)
-        check.that(not ran, f"the test is wrong: PyTorch accepts x.index_add_({dim}, {index[1].tolist()}, source)")
-    # A tensor with a stretched axis holds one cell under several elements: refused, not written.
-    base = dc.pair(dd, [[1.0, 2.0, 3.0, 4.0]])
-    wide = (base[0].expand(3, 4), base[1].expand(3, 4))
-    check.that(not scatter(dd, wide, 0, ix([[0, 1, 2, 0]]), row, name="b.expand(3, 4)"), "the test is wrong")
-    check.that(not scatter(dd, wide, 1, ix([[0]]), 9.0, name="b.expand(3, 4)"), "the test is wrong")
-    check.that(not accumulate(dd, wide, "scatter_add_", 0, ix([[0, 1, 2, 0]]), row, name="b.expand(3, 4)"), "the test is wrong")
-    check.that(not accumulate(dd, wide, "index_add_", 0, ix([1]), row, name="b.expand(3, 4)"), "the test is wrong")
-    # A write with a wrong element at the end of the index: no cell before it is written either.
-    y = make(dd, rng, (3, 4), "int64", layout="plain")
-    check.that(not assign(dd, y, (Ix([0, 1, 2, 3]),), 5, name="y"), "the test is wrong")
-    check.that(not scatter(dd, y, 0, ix([[0, 1, 2, 3]]), 5, name="y"), "the test is wrong")
-    check.that(not accumulate(dd, y, "index_add_", 0, ix([0, 1, 2, 3]), Val([[1, 1, 1, 1]] * 4), name="y"), "the test is wrong")
+        ran = index_put(dd, x, indices, values, accumulate)
+        check.that(not ran, f"the test is wrong: PyTorch accepts x.index_put_(({build(dd, indices)[2]},), values)")
+    for what, d_call, t_call in [
+        ("x.index_put_(dd.tensor([0, 2]), values) with a tensor as indices", lambda: x[0].index_put_(dd.tensor([0, 2]), dd.ones(4)), lambda: x[1].index_put_(torch.tensor([0, 2]), torch.ones(4))),
+        ("x.index_put_((i,), values, None)", lambda: x[0].index_put_((dd.tensor([0]),), dd.ones(4), None), lambda: x[1].index_put_((torch.tensor([0]),), torch.ones(4), None)),
+    ]:  # fmt: skip
+        before, version = storage(x[0]), x[0]._version
+        check.that(both(d_call, t_call, what, PUT, PUT_ERRORS) is None, f"the test is wrong: PyTorch accepts {what}")
+        check_unchanged(x, before, version, what)
+    # A value or an int64 index that shares cells with x: refused by the given overlap check.
+    y = make(dd, rng, (3, 4), "float32", layout="plain")
+    n = make(dd, rng, (6,), "int64", layout="plain")
+    n[0][:] = dd.tensor([0, 1, 2, 3, 4, 5])
+    n[1][:] = torch.tensor([0, 1, 2, 3, 4, 5])
+    for what, d_call, t_call in [
+        ("`y[i] = y[0]` with i = dd.tensor([1, 1]): the value is a row of y", lambda: y[0].__setitem__(dd.tensor([1, 1]), y[0][0]), lambda: y[1].__setitem__(torch.tensor([1, 1]), y[1][0])),
+        ("`y[i] = y` with i = dd.tensor([0, 1, 2])", lambda: y[0].__setitem__(dd.tensor([0, 1, 2]), y[0]), lambda: y[1].__setitem__(torch.tensor([0, 1, 2]), y[1])),
+        ("`y[i, j] = y[0, :2]`", lambda: y[0].__setitem__((dd.tensor([0, 1]), dd.tensor([0, 1])), y[0][0, :2]), lambda: y[1].__setitem__((torch.tensor([0, 1]), torch.tensor([0, 1])), y[1][0, :2])),
+        ("`y.index_put_((i,), y[2])`", lambda: y[0].index_put_((dd.tensor([0, 1]),), y[0][2]), lambda: y[1].index_put_((torch.tensor([0, 1]),), y[1][2])),
+        ("`y.index_put_((i,), y[2], accumulate=True)`", lambda: y[0].index_put_((dd.tensor([0, 1]),), y[0][2], accumulate=True), lambda: y[1].index_put_((torch.tensor([0, 1]),), y[1][2], accumulate=True)),
+        ("`n[n[:2]] = 9` for an int64 n: the index is a view of n", lambda: n[0].__setitem__(n[0][:2], 9), lambda: n[1].__setitem__(n[1][:2], 9)),
+        ("`n.index_put_((n,), values)` for an int64 n", lambda: n[0].index_put_((n[0],), dd.tensor(9)), lambda: n[1].index_put_((n[1],), torch.tensor(9))),
+    ]:  # fmt: skip
+        target = n if what.startswith("`n") else y
+        before, version = storage(target[0]), target[0]._version
+        check.that(both(d_call, t_call, what, OVERLAP, OVERLAP) is None, f"the test is wrong: PyTorch accepts {what}")
+        check_unchanged(target, before, version, what)
+    # A value over another storage with the same elements is written.
+    assign(dd, y, (Ix([1, 1]),), (y[0][0].clone(), y[1][0].clone()), name="y")
+    # A write with a wrong element at the end of the index, or a value checked late: no cell is written.
+    z = make(dd, rng, (3, 4), "int64", layout="plain")
+    check.that(not assign(dd, z, (Ix([0, 1, 2, 3]),), 5, name="z"), "the test is wrong")
+    check.that(not index_put(dd, z, (Ix([0, 1, 2, 3]),), Val(5, "int64"), True, name="z"), "the test is wrong")
+    check.that(not index_put(dd, z, (Ix([0, 1, 2]),), Val([1, 2, 3], "int64"), True, name="z"), "the test is wrong")
+    check.that(not assign(dd, z, (Ix([0, 1, 2]),), Val([1, 2, 3], "int64"), name="z"), "the test is wrong")
 
 
-@case("versions and views: one write is one version, a view sees it, and the methods return x itself")
+@case("versions and views: one write is one version, a view sees it, and index_put_ returns x itself")
 def versions_and_views(ctx):
     dd = ctx.solution
     rng = random.Random(ctx.seed)
@@ -769,39 +803,35 @@ def versions_and_views(ctx):
     # Writes through a view land in the base, and every tensor over the storage counts them.
     lower[dd.tensor([1]), dd.tensor([3])] = -1.0
     t_lower[torch.tensor([1]), torch.tensor([3])] = -1.0
-    lower.scatter_(1, dd.tensor([[0], [0]]), dd.tensor([[2.5], [3.5]]))
-    t_lower.scatter_(1, torch.tensor([[0], [0]]), torch.tensor([[2.5], [3.5]]))
-    column.index_add_(0, dd.tensor([2, 2]), dd.tensor([0.5, 0.25]))
-    t_column.index_add_(0, torch.tensor([2, 2]), torch.tensor([0.5, 0.25]))
-    lower.scatter_add_(0, dd.tensor([[1, 0, 1, 1]]), dd.tensor([[1.0, 2.0, 3.0, 4.0]]))
-    t_lower.scatter_add_(0, torch.tensor([[1, 0, 1, 1]]), torch.tensor([[1.0, 2.0, 3.0, 4.0]]))
-    dc.check(d, t, "x after four writes through its views x[1:] and x[:, 1]", dd=dd, exact=True, rule="a view writes into the storage it shares with x")
+    lower.index_put_((dd.tensor([0, 1]), dd.tensor([0, 0])), dd.tensor([2.5, 3.5]))
+    t_lower.index_put_((torch.tensor([0, 1]), torch.tensor([0, 0])), torch.tensor([2.5, 3.5]))
+    column.index_put_((dd.tensor([2, 2]),), dd.tensor([0.5, 0.25]), accumulate=True)
+    t_column.index_put_((torch.tensor([2, 2]),), torch.tensor([0.5, 0.25]), accumulate=True)
+    dc.check(d, t, "x after three writes through its views x[1:] and x[:, 1]", dd=dd, exact=True, rule="a view writes into the storage it shares with x")
     check.that(
-        d._version == column._version == lower._version == start + 5,
-        f"_version after five writes through x and two of its views: expected {start + 5} on each, got "
+        d._version == column._version == lower._version == start + 4,
+        f"_version after four writes through x and two of its views: expected {start + 4} on each, got "
         f"{d._version}, {column._version}, {lower._version}; {VERSION}",
     )
     # The return values, and writes that name no cell.
-    index = dd.tensor([[0, 1]])
     for label, result in [
-        ("x.scatter_(1, index, src)", d.scatter_(1, index, dd.tensor([[1.0, 2.0]]))),
-        ("x.scatter_add_(1, index, src)", d.scatter_add_(1, index, dd.tensor([[1.0, 2.0]]))),
-        ("x.index_add_(0, index, source)", d.index_add_(0, dd.tensor([1]), dd.ones(1, 4))),
+        ("x.index_put_((i,), values)", d.index_put_((dd.tensor([1]),), dd.ones(4))),
+        ("x.index_put_((i,), values, accumulate=True)", d.index_put_((dd.tensor([1]),), dd.ones(4), accumulate=True)),
     ]:
         check.that(result is d, f"the result of {label}: expected x itself (`result is x`), got another object; {VERSION}")
     version = d._version
     empty = dd.tensor([], dtype=dd.int64)
     d[empty] = 1.0
     d[d > 1e9] = 0.0
-    d.scatter_(1, dd.zeros(3, 0, dtype=dd.int64), 1.0)
-    d.index_add_(0, empty, dd.zeros(0, 4))
+    d.index_put_((empty,), dd.ones(4))
+    d.index_put_((empty,), dd.ones(4), accumulate=True)
     check.that(d._version == version + 4, f"_version after four writes that name no cell: expected {version + 4}, got {d._version}; {VERSION}")
     result = d.__setitem__((dd.tensor([0]),), 1.0)
     check.that(result is None, f"the result of x.__setitem__(index, value): expected None, got {type(result).__name__}; {WRITE}")
     # The written tensor is read, never changed.
     src = dd.tensor([[1.0, 2.0, 3.0, 4.0]])
     d[dd.tensor([0, 1])] = src
-    d.scatter_add_(0, dd.tensor([[2, 2, 2, 2]]), src)
+    d.index_put_((dd.tensor([2, 2]),), src, accumulate=True)
     check.that(src.tolist() == [[1.0, 2.0, 3.0, 4.0]] and src._version == 0, f"src after two writes of it: expected it unchanged with _version 0; {WRITE}")
 
 
@@ -816,28 +846,26 @@ def kernel_calls(ctx):
         return dd.tensor(data, dtype=dc.dyad_dtype(dd, dtype), device=device)
 
     mask = on([[True, False, True], [False, True, True]], "bool")
-    index = on(dc.nest([0, 2, 1, 1] * 6, (2, 3, 4)))
+    row = on([1.0, 2.0, 3.0, 4.0], "float32")
     runs = [
         ("x[:, i] = 1.5", "put", False, lambda: x[0].__setitem__((S, on([0, 2])), 1.5)),
-        ("x[:, i] = a row", "put", False, lambda: x[0].__setitem__((S, on([0, 2])), on([1.0, 2.0, 3.0, 4.0], "float32"))),
+        ("x[:, i] = a row", "put", False, lambda: x[0].__setitem__((S, on([0, 2])), row)),
         ("x[i, :, j] = 2", "put", False, lambda: x[0].__setitem__((on([1, 0]), S, on([[3], [0]])), 2)),
         ("x[mask] = 0.5", "put", True, lambda: x[0].__setitem__((mask,), 0.5)),
-        ("x.scatter_(1, index, src)", "put", False, lambda: x[0].scatter_(1, index, x[0].clone())),
-        ("x.scatter_(1, index, 3.0)", "put", False, lambda: x[0].scatter_(1, index, 3.0)),
-        ("x.scatter_add_(2, index, src)", "put_add", False, lambda: x[0].scatter_add_(2, on(dc.nest([0, 3] * 6, (2, 3, 2))), x[0].clone())),
-        ("x.index_add_(2, index, source)", "put_add", False, lambda: x[0].index_add_(2, on([0, 0, 3]), on(dc.nest([0.5] * 18, (2, 3, 3)), "float32"))),
+        ("x.index_put_((i, j), a row)", "put", False, lambda: x[0].index_put_((on([1, 0]), on([2, 2])), row)),
+        ("x.index_put_((i, j), a row, accumulate=True)", "put_add", False, lambda: x[0].index_put_((on([1, 1, 1]), on([2, 2, 0])), row, accumulate=True)),
+        ("x.index_put_((mask,), a row, accumulate=True)", "put_add", True, lambda: x[0].index_put_((mask,), row, accumulate=True)),
     ]  # fmt: skip
     for what, kernel, has_mask, run in runs:
         device.reset()
         try:
             run()
-        except NotImplementedError:
-            raise
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:
+            if dc.is_stub(error):
+                raise
             check.that(False, f"{what} on the counting device: expected a result, got {type(error).__name__}: {error}; {WRITE}")
         calls = dict(device.calls)
         other = "put_add" if kernel == "put" else "put"
-        # x.clone() in a run is one copy kernel call of its own; the write itself makes none of these.
         check.that(
             calls.get(kernel, 0) == 1 and calls.get(other, 0) == 0 and calls.get("write", 0) == 0,
             f"device calls during {what}: expected one {kernel} call, no {other} call, and no single-element write, got "
@@ -852,7 +880,7 @@ def kernel_calls(ctx):
         )
 
 
-@case("writes with index tensors on a device with opaque buffers")
+@case("writes with index tensors on a device with opaque buffers, and tensors on two devices")
 def devices(ctx):
     dd = ctx.solution
     device = dc.opaque_device(dd)
@@ -863,39 +891,32 @@ def devices(ctx):
         assign(dd, x, (S, Ix([2, 0]), Ix([1, 3])), number, device=device)
         assign(dd, x, (Ix([1, 0]),), dc.random_pair(dd, rng, (3, 4), dtype, device, draw=numbers), device=device)
         assign(dd, x, (Ix([[True, False, True], [False, True, True]], "bool"),), number, device=device)
-        index = dc.random_pair(dd, rng, (2, 2, 4), "int64", device, draw=below(3))
-        src = dc.random_pair(dd, rng, (2, 3, 4), dtype, device, draw=numbers)
-        scatter(dd, x, 1, index, src, device=device)
-        scatter(dd, x, 1, index, number, device=device)
-        if dtype != "bool":
-            accumulate(dd, x, "scatter_add_", 1, index, src, device=device)
-            picks = dc.pair(dd, [3, 0, 3], "int64", device)
-            accumulate(dd, x, "index_add_", 2, picks, dc.random_pair(dd, rng, (2, 3, 3), dtype, device, draw=numbers), device=device)
+        values = dc.random_pair(dd, rng, (3, 4), dtype, device, draw=numbers)
+        index_put(dd, x, (Ix([1, 1, 0]), Ix([2, 2, 2])), values, device=device)
+        index_put(dd, x, (Ix([1, 1, 0]), Ix([2, 2, 2])), values, True, device=device)
     # Tensors on two devices: refused, and nothing is written.
     d, _ = x = make(dd, rng, (3, 4), "float32", device)
     here = dd.tensor([0, 2], device=device)
     there = dd.tensor([0, 2])
     row = dd.tensor([[1.0, 2.0, 3.0, 4.0]])
-    grid = dd.tensor([[0, 1, 2, 0]], device=device)
     for what, run in [
         ("`x[index] = value` with value on another device", lambda: d.__setitem__((here,), row)),
         ("`x[index] = value` with index on another device", lambda: d.__setitem__((there,), 1.0)),
-        ("`x.scatter_(0, index, src)` with src on another device", lambda: d.scatter_(0, grid, row)),
-        ("`x.scatter_add_(0, index, src)` with index on another device", lambda: d.scatter_add_(0, dd.tensor([[0, 1, 2, 0]]), dd.tensor([[1.0, 2.0, 3.0, 4.0]], device=device))),
-        ("`x.index_add_(0, index, source)` with source on another device", lambda: d.index_add_(0, dd.tensor([1], device=device), row)),
-        ("`x.index_add_(0, index, source)` with index on another device", lambda: d.index_add_(0, dd.tensor([1]), dd.tensor([[1.0, 2.0, 3.0, 4.0]], device=device))),
+        ("`x.index_put_((index,), values)` with values on another device", lambda: d.index_put_((here,), row)),
+        ("`x.index_put_((index,), values, accumulate=True)` with values on another device", lambda: d.index_put_((here,), row, accumulate=True)),
+        ("`x.index_put_((index,), values)` with index on another device", lambda: d.index_put_((there,), dd.tensor(1.0, device=device))),
     ]:
         before, version = storage(d), d._version
         try:
             run()
-        except NotImplementedError:
-            raise
-        except RuntimeError:
+        except RuntimeError as error:
+            if dc.is_stub(error):
+                raise
             check_unchanged(x, before, version, what)
             continue
         except Exception as error:  # noqa: BLE001
-            check.that(False, f"{what}: expected RuntimeError, got {type(error).__name__}; an operation on tensors of two devices raises RuntimeError, as in PyTorch")
-        check.that(False, f"{what}: expected RuntimeError, got a result; an operation on tensors of two devices raises RuntimeError, as in PyTorch")
+            check.that(False, f"{what}: expected RuntimeError, got {type(error).__name__}; {DEVICE}")
+        check.that(False, f"{what}: expected RuntimeError, got a result; {DEVICE}")
 
 
 def random_index(rng, shape):
@@ -929,7 +950,20 @@ def random_index(rng, shape):
     return tuple(items)
 
 
-@case("random writes: indices, values that expand, scatters, and accumulating writes (seeded)")
+def random_indices(rng, shape):
+    """Index tensors for index_put_: int64 tensors that broadcast, for some of the leading axes."""
+    common = rng.choice([(), (3,), (2, 1), (1, 3), (2, 3), (4,)])
+    indices = []
+    for n in shape[: rng.randint(1, len(shape))]:
+        sub = common[rng.randint(0, len(common)) :]
+        count = 1
+        for size in sub:
+            count *= size
+        indices.append(Ix(dc.nest([rng.randrange(-n, n) for _ in range(count)], sub)))
+    return tuple(indices)
+
+
+@case("random writes: indices, values that expand, plain and accumulating (seeded)")
 def random_writes(ctx):
     dd = ctx.solution
     rng = random.Random(ctx.seed)
@@ -944,15 +978,10 @@ def random_writes(ctx):
         value = rng.choice([1, 2.5, True, -3]) if rng.random() < 0.4 else dc.random_pair(dd, rng, value_shape, dtype, draw=numbers)
         ran = assign(dd, x, items, value)
         check.that(ran, f"the test is wrong: PyTorch refuses x[{build(dd, items)[2]}] = value")
-        dim = rng.randrange(-len(shape), len(shape))
-        size = shape[dim]
-        index_shape = [rng.randint(1, n) for n in shape]
-        index_shape[dim] = rng.randint(1, 4)
-        index = dc.random_pair(dd, rng, index_shape, "int64", draw=below(size))
-        src = dc.strided_pair(dd, rng, index_shape, dtype, draw=numbers)
-        scatter(dd, x, dim, index, src)
-        if dtype != "bool":
-            accumulate(dd, x, "scatter_add_", dim, index, src)
-            source_shape = list(shape)
-            source_shape[dim] = 3
-            accumulate(dd, x, "index_add_", dim, dc.random_pair(dd, rng, (3,), "int64", draw=below(size)), dc.random_pair(dd, rng, source_shape, dtype, draw=numbers))
+        indices = random_indices(rng, shape)
+        target = tuple(cells_of(x)[build(dd, indices)[1]].shape)
+        value_shape = [1 if rng.random() < 0.25 else n for n in target[rng.randint(0, len(target)) :]]
+        values = dc.random_pair(dd, rng, value_shape, dtype, draw=numbers)
+        for accumulate in (None, True):
+            ran = index_put(dd, x, indices, values, accumulate)
+            check.that(ran, f"the test is wrong: PyTorch refuses x.index_put_(({build(dd, indices)[2]},), values)")

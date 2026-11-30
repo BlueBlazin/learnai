@@ -10,10 +10,10 @@ be a new contiguous tensor that owns a storage of exactly its elements, on the d
 PyTorch gathers from a tensor that holds its own storage positions:
 `arange(n).as_strided(shape, strides, offset).gather(dim, index)`.
 
-Inputs left out, because the library does not follow PyTorch on them (reported for a
-code fix): a 0-d `x`, a 0-d `index` for `gather`, an `index` without elements whose
-shape or dtype would be refused if it had elements (PyTorch returns an empty tensor
-without checking), and an `index` that is not a tensor.
+Errors are compared by kind with PyTorch's: for an element of `index` out of range
+`index_select` raises IndexError or RuntimeError by PyTorch's rule, and the tests expect
+the one PyTorch raises. An `index` on another device than `x` raises RuntimeError, which
+PyTorch does too (run on its MPS device).
 
 Which case is written for which mutant:
     gather_reads_along_the_last_axis, negative_dim_not_wrapped   worked_example, every_axis
@@ -25,6 +25,9 @@ Which case is written for which mutant:
     index_select_along_axis_zero                                 select_slices
     index_select_returns_a_view                                  new_tensors
     gathers_on_the_host                                          kernel_calls
+    empty_index_checked, zero_d_refused                          zero_d_and_empty
+    index_select_always_index_error, error_argument_ignored      errors
+    devices_not_compared                                         devices
 """
 
 import random
@@ -56,8 +59,29 @@ COPY = (
 )
 RANGE = (
     "gather and index_select do not wrap a negative index: an element of index outside "
-    "[0, size) raises RuntimeError (index_select may raise IndexError, as PyTorch does for "
-    "some layouts), also when the cell it would reach lies inside the storage"
+    "[0, size) raises, also when the cell it would reach lies inside the storage; gather "
+    "raises RuntimeError, and index_select raises IndexError, except RuntimeError when x has "
+    "two or more axes and dim is axis 1 or x has no elements"
+)
+ONE = (
+    "a 0-d x and a 0-d index each count as one axis of one element, and the result of "
+    "gather has the shape of index; index_select of a 0-d x takes an index of exactly one "
+    "0 and returns a 0-d tensor"
+)
+EMPTY = (
+    "gather with an index that has no elements returns a tensor of the shape of index "
+    "without checking the dtype, the number of axes, or the sizes of index; dim and the "
+    "device are still checked"
+)
+ERROR_CLASS = (
+    "_positions_along(t, dim, index, name, error) raises the class error for a dtype of "
+    "index that is not int64 and for an element outside [0, size), and RuntimeError for an "
+    "index with another number of axes than t or larger than t off dim"
+)
+TYPES = "gather and index_select raise TypeError for an index that is not a tensor"
+DEVICE = (
+    "gather and index_select raise RuntimeError for an index on another device than x, "
+    "whatever the number of axes of x, as PyTorch does"
 )
 ERRORS = (
     "gather raises RuntimeError when index and x differ in the number of axes, when index "
@@ -66,7 +90,8 @@ ERRORS = (
 )
 SELECT_ERRORS = (
     "index_select raises IndexError for a dim out of range and for an index with two or "
-    "more axes, and RuntimeError when the dtype of index is not int64"
+    "more axes, and RuntimeError when the dtype of index is not int64 and for a 0-d x with "
+    "an index of another length than 1"
 )
 COST = (
     "one take kernel call gathers the elements and nothing is downloaded; the host reads at "
@@ -118,7 +143,8 @@ def cells_of(x):
     return torch.arange(d._storage.size).as_strided(tuple(t.shape), tuple(t.stride()), t.storage_offset())
 
 
-def check_positions(dd, x, dim, index, what):
+def check_positions(dd, x, dim, index, what, rule=None):
+    rule = rule or POSITIONS
     want = cells_of(x).gather(dim, index[1])
     label = f"_positions_along(x, {dim}, index, 'index') for {what}"
     try:
@@ -126,8 +152,8 @@ def check_positions(dd, x, dim, index, what):
     except NotImplementedError:
         raise
     except Exception as error:  # noqa: BLE001
-        check.that(False, f"{label}: raised {type(error).__name__}: {error}; {POSITIONS}")
-    dc.check(got, want, label, dd=dd, exact=True, rule=POSITIONS)
+        check.that(False, f"{label}: raised {type(error).__name__}: {error}; {rule}")
+    dc.check(got, want, label, dd=dd, exact=True, rule=rule)
     home = x[0]._storage.device
     check.that(
         got._storage.device is home,
@@ -157,7 +183,7 @@ def gather(dd, x, dim, index, rule=GATHER, name="x", parts=True):
         dc.both(lambda: x[0].gather(dim, index[0]), lambda: x[1].gather(dim, index[1]), what, rule)
         return None
     if parts:
-        check_positions(dd, x, dim % x[1].dim(), index, what)
+        check_positions(dd, x, dim % max(x[1].dim(), 1), index, what, ONE if rule is ONE else None)
     got, want = dc.both(lambda: x[0].gather(dim, index[0]), lambda: x[1].gather(dim, index[1]), what, rule)
     dc.check(got, want, what, dd=dd, exact=True, rule=rule)
     check_new(dd, got, x, what)
@@ -192,16 +218,9 @@ def expect(dd, call, kinds, what, rule):
 
 
 def select_refuses(dd, x, dim, index, name="x"):
-    """An element of `index` out of range: PyTorch raises RuntimeError or IndexError, by the
-    layout of `x`, so either is accepted."""
-    what = f"{name}.index_select({dim}, index) with {name} = {text(x[1])} and index = {index_text(index[1])}"
-    try:
-        x[1].index_select(dim, index[1])
-    except (RuntimeError, IndexError):
-        pass
-    else:
-        check.that(False, f"the test is wrong: PyTorch accepts {what}")
-    expect(dd, lambda: x[0].index_select(dim, index[0]), (RuntimeError, IndexError), what, RANGE)
+    """An element of `index` out of range: the kind of error PyTorch raises for this `x` and `dim`."""
+    ran = select(dd, x, dim, index, RANGE, name)
+    check.that(ran is None, f"the test is wrong: PyTorch accepts {name}.index_select({dim}, {index[1].tolist()})")
 
 
 @case("the statement's examples: positions by arithmetic, one element per element of index", public=True)
@@ -218,6 +237,7 @@ def worked_example(ctx):
     select(dd, x, 1, ix(dd, [2, 0, 3]))
     select(dd, x, 0, ix(dd, 1))
     select(dd, x, 0, ix(dd, [2, 2]))
+    gather(dd, (x[0][0], x[1][0]), 0, ix(dd, 3), ONE, name="x[0]")
     # The check of the statement: the same three numbers, as a column for gather and as a list.
     column = ix(dd, [[2], [0], [3]])
     got, _ = gather(dd, x, 1, column)
@@ -338,8 +358,34 @@ def errors(ctx):
         index = ix(dd, data, dtype=dtype)[0]
         what = f"_positions_along(x, {dim}, dd.tensor({data}), 'source') with x of shape (3, 4)"
         expect(dd, lambda index=index, dim=dim: dd._positions_along(x[0], dim, index, "source"), (RuntimeError,), what, ERRORS)
-    for dim, data in [(1, [-1]), (1, [4]), (0, [0, 3]), (0, [2, -3]), (0, -1), (1, 4)]:
+    # The fifth argument is the class raised for a wrong dtype and for an element out of range.
+    for dim, data, dtype in [(1, [[4]], "int64"), (0, [[-1]], "int64"), (1, [[0.0]], "float32")]:
+        index = ix(dd, data, dtype=dtype)[0]
+        what = f"_positions_along(x, {dim}, dd.tensor({data}), 'source', IndexError) with x of shape (3, 4)"
+        expect(dd, lambda index=index, dim=dim: dd._positions_along(x[0], dim, index, "source", IndexError), (IndexError,), what, ERROR_CLASS)
+    what = "_positions_along(x, 1, dd.tensor([0, 1]), 'source', IndexError) with x of shape (3, 4)"
+    expect(dd, lambda: dd._positions_along(x[0], 1, dd.tensor([0, 1]), "source", IndexError), (RuntimeError,), what, ERROR_CLASS)
+    # index_select: IndexError, except on axis 1 of a tensor with two or more axes, and
+    # except when x has two or more axes and no elements.
+    for dim, data in [(1, [-1]), (1, [4]), (0, [0, 3]), (0, [2, -3]), (0, -1), (1, 4), (-1, [4]), (-2, [3])]:
         select_refuses(dd, x, dim, ix(dd, data))
+    line = make(dd, rng, (5,), "float32")
+    cube = make(dd, rng, (2, 3, 4), "int64")
+    for target, name, dim, data in [
+        (line, "v", 0, [5]), (line, "v", 0, [0, -1]), (line, "v", -1, 5), (cube, "c", 0, [2]), (cube, "c", 1, [3]),
+        (cube, "c", 2, [4]), (cube, "c", -1, [0, -1]), (cube, "c", -2, [-1]), ((x[0].mT, x[1].mT), "x.mT", 0, [4]),
+        ((x[0].mT, x[1].mT), "x.mT", 1, [3]), (blank(dd, (0, 4)), "e", 0, [0]), (blank(dd, (0, 4)), "e", 1, [4]),
+        (blank(dd, (2, 0, 4)), "e", 2, [4]), (blank(dd, (2, 0, 4)), "e", 0, [2]), (blank(dd, (0,)), "e", 0, [0]),
+    ]:  # fmt: skip
+        select_refuses(dd, target, dim, ix(dd, data), name=name)
+    # An index that is not a tensor.
+    for shown, call in [
+        ("x.gather(0, [[0]])", lambda v, m: v.gather(0, [[0]])), ("x.gather(1, None)", lambda v, m: v.gather(1, None)),
+        ("x.gather(0, 1)", lambda v, m: v.gather(0, 1)), ("x.index_select(0, [0])", lambda v, m: v.index_select(0, [0])),
+        ("x.index_select(1, 2)", lambda v, m: v.index_select(1, 2)),
+    ]:  # fmt: skip
+        ran = dc.both(lambda call=call: call(x[0], dd), lambda call=call: call(x[1], torch), f"{shown} with x of shape (3, 4)", TYPES)
+        check.that(ran is None, f"the test is wrong: PyTorch accepts {shown}")
     for dim, data, dtype in [
         (1, [[0, 1]], "int64"), (0, [[0], [1]], "int64"), (1, [[[2]]], "int64"), (1, [0.0], "float32"),
         (0, [1.0, 2.0], "float64"), (1, [True, False], "bool"), (2, [0], "int64"), (-3, [0], "int64"),
@@ -348,6 +394,59 @@ def errors(ctx):
         check.that(ran is None, f"the test is wrong: PyTorch accepts x.index_select({dim}, {data})")
     for dim, data in [(1, [3]), (1, [0, -1]), (0, [2]), (0, [-2])]:
         select_refuses(dd, inner, dim, ix(dd, data), name="y[1:3, 1:4]")
+
+
+def blank(dd, shape, dtype="float32"):
+    """A tensor of `shape` with a 0 in it, in both libraries."""
+    return dc.random_pair(dd, random.Random(0), shape, dtype)
+
+
+@case("0-d tensors count as one element, and an index with no elements is not checked", public=True)
+def zero_d_and_empty(ctx):
+    dd = ctx.solution
+    rng = random.Random(ctx.seed)
+    s = dc.pair(dd, 5.5)
+    v = make(dd, rng, (4,), "int64")
+    x = make(dd, rng, (3, 4), "float32")
+    # gather: a 0-d x is one element, a 0-d index gives a 0-d result.
+    for target, name, dim, data in [
+        (s, "s", 0, 0), (s, "s", -1, 0), (s, "s", 0, [0]), (s, "s", 0, [0, 0, 0]), (v, "v", 0, 3), (v, "v", -1, 0),
+    ]:
+        ran = gather(dd, target, dim, ix(dd, data), ONE, name=name)
+        check.that(ran is not None, f"the test is wrong: PyTorch refuses {name}.gather({dim}, {data})")
+    for target, name, dim, data in [(s, "s", 0, 1), (s, "s", 0, [-1]), (s, "s", 1, 0), (v, "v", 0, 4), (x, "x", 0, 0), (s, "s", 0, [[0]])]:
+        ran = gather(dd, target, dim, ix(dd, data), ONE, name=name)
+        check.that(ran is None, f"the test is wrong: PyTorch accepts {name}.gather({dim}, {data})")
+    # index_select of a 0-d x: an index of exactly one 0.
+    for data in (0, [0]):
+        ran = select(dd, s, 0, ix(dd, data), ONE, name="s")
+        check.that(ran is not None, f"the test is wrong: PyTorch refuses s.index_select(0, {data})")
+    ran = select(dd, s, -1, ix(dd, [0]), ONE, name="s")
+    check.that(ran is not None, "the test is wrong: PyTorch refuses s.index_select(-1, [0])")
+    for dim, data in [(0, [0, 0]), (0, [1]), (0, [-1]), (1, [0]), (0, [[0]])]:
+        ran = select(dd, s, dim, ix(dd, data), SELECT_ERRORS, name="s")
+        check.that(ran is None, f"the test is wrong: PyTorch accepts s.index_select({dim}, {data})")
+    ran = select(dd, s, 0, dc.random_pair(dd, rng, (0,), "int64"), SELECT_ERRORS, name="s")
+    check.that(ran is None, "the test is wrong: PyTorch accepts an index of no elements for a 0-d tensor")
+    # gather with an index of no elements: nothing about the index is checked.
+    for index_shape, dtype, dim in [((0,), "int64", 0), ((0,), "float32", 1), ((0, 9), "int64", 0), ((2, 0, 5), "bool", 1), ((7, 0), "int64", -1)]:
+        ran = gather(dd, x, dim, dc.random_pair(dd, rng, index_shape, dtype), EMPTY, parts=False)
+        check.that(ran is not None, f"the test is wrong: PyTorch refuses an index of shape {index_shape}")
+    ran = gather(dd, s, 0, dc.random_pair(dd, rng, (0, 2), "float32"), EMPTY, name="s", parts=False)
+    check.that(ran is not None, "the test is wrong: PyTorch refuses an empty index for a 0-d tensor")
+    for dim in (2, -3):
+        ran = gather(dd, x, dim, dc.random_pair(dd, rng, (0,), "int64"), EMPTY, parts=False)
+        check.that(ran is None, f"the test is wrong: PyTorch accepts dim {dim} for a tensor with two axes")
+    # index_select still checks an index of no elements.
+    ran = select(dd, x, 0, dc.random_pair(dd, rng, (0,), "float32"), SELECT_ERRORS)
+    check.that(ran is None, "the test is wrong: PyTorch accepts a float index of no elements in index_select")
+    ran = select(dd, x, 0, dc.random_pair(dd, rng, (0, 2), "int64"), SELECT_ERRORS)
+    check.that(ran is None, "the test is wrong: PyTorch accepts an index of shape (0, 2) in index_select")
+    # x without elements.
+    none = blank(dd, (0, 4))
+    gather(dd, none, 1, dc.random_pair(dd, rng, (0, 6), "int64"), parts=False)
+    select(dd, none, 1, ix(dd, [3, 3]), name="e")
+    select(dd, blank(dd, (2, 0, 4)), 2, ix(dd, [3, 0, 3]), name="e")
 
 
 @case("new tensors: index_select of every slice in order, one element, and a result that is written to")
@@ -437,13 +536,21 @@ def devices(ctx):
             index_shape[dim] = 4
             gather(dd, x, dim, dc.strided_pair(dd, rng, index_shape, "int64", device, draw=below(size)))
             select(dd, x, dim, dc.random_pair(dd, rng, (3,), "int64", device, draw=below(size)))
+    # An index on another device, in both directions. With one axis no arithmetic mixes the
+    # two tensors, so the method has to compare the devices itself.
     x = make(dd, rng, (3, 4), "float32", device)
-    elsewhere = dd.tensor([[0], [1], [2]])
-    expect(
-        dd, lambda: x[0].gather(1, elsewhere), (RuntimeError,),
-        "x.gather(1, index) with x on one device and index on another",
-        "an operation on tensors of two devices raises RuntimeError, as in PyTorch",
-    )  # fmt: skip
+    line = make(dd, rng, (5,), "float32", device)
+    home = make(dd, rng, (5,), "float32")
+    for what, call in [
+        ("x.gather(1, index) with x of shape (3, 4) on the device `opaque` and index on `python`", lambda: x[0].gather(1, dd.tensor([[0], [1], [2]]))),
+        ("v.gather(0, index) with v of shape (5,) on the device `opaque` and index on `python`", lambda: line[0].gather(0, dd.tensor([4, 0, 0]))),
+        ("v.gather(0, index) with v of shape (5,) on the device `python` and index on `opaque`", lambda: home[0].gather(0, dd.tensor([4, 0, 0], device=device))),
+        ("v.gather(0, index) with an index of no elements on another device", lambda: line[0].gather(0, dd.tensor([], dtype=dd.int64))),
+        ("x.index_select(0, index) with x of shape (3, 4) on the device `opaque` and index on `python`", lambda: x[0].index_select(0, dd.tensor([2, 0]))),
+        ("v.index_select(0, index) with v of shape (5,) on the device `opaque` and index on `python`", lambda: line[0].index_select(0, dd.tensor([4, 0]))),
+        ("v.index_select(0, index) with v of shape (5,) on the device `python` and index on `opaque`", lambda: home[0].index_select(0, dd.tensor([4, 0], device=device))),
+    ]:  # fmt: skip
+        expect(dd, call, (RuntimeError,), what, DEVICE)
 
 
 @case("random tensors, axes, and index shapes (seeded)")

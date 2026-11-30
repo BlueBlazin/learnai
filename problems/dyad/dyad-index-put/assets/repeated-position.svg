@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 176">
   <title>Two values sent to one cell: put keeps one and put_add adds both</title>
-  <desc>Values 1, 2, 3 go to positions 0, 0, 2 of a buffer of three zeros. After put the buffer holds 2, 0, 3, and after put_add 3, 0, 3.</desc>
+  <desc>Values 1, 2, 3 go to positions 0, 0, 2 of three zeros. After put, cell 0 holds 1 or 2, and after put_add it holds 3.</desc>
   <!-- Left: src over positions over the buffer, one arrow per value. Right: the buffer after each kernel. Cells are 34 by 26. -->
   <text x="20" y="31.5" font-size="13" style="font-family: var(--figure-mono)">src</text>
   <g stroke="currentColor" stroke-width="1.5" fill="none">
@@ -43,16 +43,16 @@
     <text x="163" y="162">1</text>
     <text x="197" y="162">2</text>
   </g>
-  <text x="348" y="31.5" font-size="13" text-anchor="end" style="font-family: var(--figure-mono)">put</text>
+  <text x="322" y="31.5" font-size="13" text-anchor="end" style="font-family: var(--figure-mono)">put</text>
   <g stroke="currentColor" stroke-width="1.5" fill="none">
     <rect x="394" y="14" width="34" height="26"/>
     <rect x="428" y="14" width="34" height="26"/>
   </g>
   <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
-    <rect x="360" y="14" width="34" height="26"/>
+    <rect x="334" y="14" width="60" height="26"/>
   </g>
   <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
-    <text x="377" y="31.5">2</text>
+    <text x="364" y="31.5">1 or 2</text>
     <text x="411" y="31.5">0</text>
     <text x="445" y="31.5">3</text>
   </g>

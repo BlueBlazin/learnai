@@ -3,5 +3,7 @@
 class PythonDevice:
     def put_add(self, dst_buffer, positions, src):
         index, data = positions.buffer, src.buffer
+        is_bool = dst_buffer.typecode == bool.typecode
         for pp, ps in zip(strided_positions(positions), strided_positions(src)):
-            dst_buffer[index[pp]] = dst_buffer[index[pp]] + data[ps]
+            value = dst_buffer[index[pp]] + data[ps]
+            dst_buffer[index[pp]] = value > 0 if is_bool else value

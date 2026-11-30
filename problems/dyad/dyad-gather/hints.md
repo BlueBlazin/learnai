@@ -6,8 +6,8 @@ Compare with the positions of the previous lesson. There the index tensors had t
 
 ---
 
-Refuse before you compute. Three questions, in this order: does `index` have as many axes as `t`, is it no larger than `t` on every axis but `dim`, and are its elements in range. The third is `_checked_index` with the exception class this lesson needs and without wrapping. If the second is skipped, a coordinate on another axis runs past the end of `t`, and the position it gives can still lie inside the storage.
+Refuse before you compute. Three questions, in this order: does `index` have as many axes as `t`, is it no larger than `t` on every axis but `dim`, and are its elements in range. The third is `_checked_index` with the exception class the caller passed and without wrapping. Decide before the three what a 0-d tensor is to them: one axis of one element. If the second is skipped, a coordinate on another axis runs past the end of `t`, and the position it gives can still lie inside the storage.
 
 ---
 
-For `index_select` you already have an operation that picks whole slices of one axis with an index tensor: indexing with a tensor and `:` on the axes before it. Two things differ, the handling of a negative index and the exception types. Settle both on the index before you hand it over.
+For `index_select` you already have an operation that picks whole slices of one axis with an index tensor: indexing with a tensor and `:` on the axes before it. Two things differ, the handling of a negative index and the exception types. Settle both on the index before you hand it over. Which exception an element out of range gets depends on `self` and `dim` alone, so it can be decided before the index is read.

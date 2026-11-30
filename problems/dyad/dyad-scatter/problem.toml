@@ -1,0 +1,14 @@
+id = "dyad-scatter"
+title = "`scatter_` and `index_add_`"
+track = "dyad"
+order = 280
+difficulty = "easy"
+level = 1
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["TODO(author)"]
+prerequisites = ["dyad-index-put"]
+requires = "cpu"
+entry = ["Tensor"]
+time_limit_s = 10
+chain = "dyad"

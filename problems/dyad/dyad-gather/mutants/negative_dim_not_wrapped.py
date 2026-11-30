@@ -2,9 +2,11 @@
 # ruff: noqa: F821
 class Tensor:
     def gather(self, dim, index):
+        _check_tensor(index, "gather(): argument 'index'")
         device = _common_device(self, index)
         _normalize_dim(dim, self.ndim)
-        positions = _positions_along(self, dim, index, "index")
         out = zeros(index.shape, dtype=self.dtype, device=device)
-        device.take(out._operand(), self._storage.buffer, positions._operand())
+        if index.numel() > 0:
+            positions = _positions_along(self, dim, index, "index")
+            device.take(out._operand(), self._storage.buffer, positions._operand())
         return out

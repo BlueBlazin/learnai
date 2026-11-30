@@ -6,10 +6,10 @@ difficulty = "medium"
 level = 3
 frameworks = ["python"]
 judges = ["numeric", "property", "cost"]
-tags = ["indexing", "scatter", "index-put", "accumulate", "kernels", "from-scratch"]
+tags = ["indexing", "index-put", "accumulate", "kernels", "from-scratch"]
 prerequisites = ["dyad-gather"]
 requires = "cpu"
-entry = ["PythonDevice", "Tensor", "_scatter"]
+entry = ["PythonDevice", "Tensor", "_index_put"]
 time_limit_s = 10
 chain = "dyad"
 # The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
