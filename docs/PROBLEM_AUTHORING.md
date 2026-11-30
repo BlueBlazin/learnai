@@ -5408,6 +5408,12 @@ that each is one line, and in the statement of the marked lesson which lines to
 replace. Overlay mutants of the early lesson that replace such a function carry the
 stub lines, as its reference does.
 
+A case of the early lesson that checks such a path must also pass when the path is
+finished, because every earlier lesson is rerun unchanged against the files of later
+lessons: it accepts a `NotImplementedError` with no message, or the real system's
+result. A case that only expects the error fails as a regression row from the marked
+lesson on.
+
 ### What is generated
 
 - **`reference/python.py`**: the library with the definitions of later lessons removed,

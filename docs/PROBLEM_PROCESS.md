@@ -615,7 +615,7 @@ batch had passed validation:
 
 A chain module is produced in a different order from the rest of the catalog, because
 its lessons are cut from one library. What was done for `dyad` (2026-11-29 to
-2026-12-01); the format is in [`PROBLEM_AUTHORING.md` section 21](PROBLEM_AUTHORING.md#21-chain-lessons)
+2026-11-30); the format is in [`PROBLEM_AUTHORING.md` section 21](PROBLEM_AUTHORING.md#21-chain-lessons)
 and the specs in [`CURRICULUM.md` section 11](CURRICULUM.md#11-from-scratch-2026-11-30).
 
 | # | step | who | output |
@@ -672,7 +672,7 @@ The complete reference library already exists and is tested against PyTorch: `li
 2. docs/research/from-scratch-learning-science.md: the section "Design rules for this course" (20 rules). CURRICULUM 11.2 says which ones are mandatory and how.
 3. docs/PROBLEM_AUTHORING.md: sections 1 to 4, 8 to 12, the checklist in 16, and section 21 (chain lessons) in full.
 4. `libraries/dyad/dyad.py`: the parts your lessons own (the banners name the lesson) and everything before them; `libraries/dyad/chain.toml`; the test classes of your lessons in `libraries/dyad/test_dyad.py` (cases to lift); `python/src/learnai/kit/dyadcheck.py` (the comparison helpers your tests must use).
-5. For house style: the three finished lessons of this module in full, which are your exemplars (problems/dyad/dyad-storage-and-strides, dyad-index-views, dyad-permute-squeeze, and problems/dyad/primer.md); then problems/foundations/stable-softmax/ and problems/tensors/reshape-and-memory-order/ (a statement with `## Mental model`, `[!CHECK]`, and `[!WORKED]` blocks and an interactive figure), problems/tensors/primer.md (a module primer), and one pure-Python problem, problems/tokenization/utf8-boundaries/.
+5. For house style: the finished lessons of this module, which are your exemplars for format, rigor, and length: read the first three and the three just before your batch in full (the `core` list of problems/dyad/track.toml gives the order), and problems/dyad/primer.md; then problems/foundations/stable-softmax/ and problems/tensors/reshape-and-memory-order/ (a statement with `## Mental model`, `[!CHECK]`, and `[!WORKED]` blocks and an interactive figure), problems/tensors/primer.md (a module primer), and one pure-Python problem, problems/tokenization/utf8-boundaries/.
 6. docs/research/from-scratch-technical.md section A for the PyTorch mechanisms and the names of the source files and functions (tagged [SRC] when read in source).
 
 ## What each lesson needs
@@ -729,7 +729,7 @@ Abbreviate `uv run --project python --extra jax --extra mlx --extra models --ext
 - `X learnai chain build dyad` after any change to the library's docstrings; `X learnai chain build --check` before you report.
 - `X learnai submit <id> --reference`, `X learnai submit <id> --mutant=<name>`, `X learnai run <id> --starter`, `X learnai submit <id> --solution <file>`. ALWAYS pass one of `--solution`, `--reference`, `--starter`, `--mutant=`: with none, the command reads the owner's `workspace/`, which you must never read, write, or run.
 - `X learnai validate <id> -v`: validate every lesson three times. Done means the reference is accepted (regression included), the starter rejected, every mutant rejected, no warning.
-- `X pytest libraries/dyad -q` must stay green (597+ tests).
+- `X pytest libraries/dyad -q` must stay green (note the count before you start; no test may be lost), and so must `X python libraries/dyad/check_prefix.py`.
 - `X ruff check problems/dyad/<id>`, one path per lesson.
 - `X learnai chain seed <id> --base <file>` shows what a learner who solved the previous lesson starts from. Try it with the previous lesson's reference as the base and read the result.
 
@@ -780,3 +780,37 @@ Abbreviate `uv run --project python --extra jax --extra mlx --extra models --ext
 ## Report (under 700 words, findings first)
 Findings ranked most serious first. For each: the lesson, what is wrong, the evidence (the input, the code, or the sentence), and the smallest fix. Use these kinds: WRONG (a false statement or a wrong expected value), HOLE (a wrong solution accepted; include the code), UNFAIR (a correct solution rejected), SILENT (tested but not stated), UNCLEAR (you had to guess), TEACHING (breaks a rule of the course or teaches poorly), STYLE. Then: how long each lesson took you and how many submits; whether you would keep the difficulty labels; the three things you would change first; what you did not check.
 ```
+
+### 9.3 Open points for `dyad` orders 230 to 270 (2026-11-30)
+
+The batch that moves `dyad-gather`, `dyad-index-put`, `dyad-scatter`, and
+`dyad-join-split` onto the 30-lesson cut was stopped part way. What it still owes, from
+the library engineer's pass and the cold review of orders 200 to 250:
+
+- `dyad-index-put` centers on `Tensor.index_put_(indices, values, accumulate=False)`.
+  When an index repeats, a plain write keeps one of the values and which one is not
+  specified (the `put` contract of `CURRICULUM.md` 11.4), so no case may require
+  last-wins, of the kernel or of a method; an accumulating write adds them all.
+- `dyad-scatter` owns `_scatter`, `scatter_`, `scatter_add_`, and `index_add_`. A case
+  must reject an `index_add_` that broadcasts a `source` of size 1 off `dim` (PyTorch
+  raises). The editorial's quoted line from `ScatterGatherChecks.h` must match the
+  source (`index.numel() == 0`).
+- `dyad-gather`: a case with an index on another device (`dc.opaque_device`); the rule
+  for which error `index_select` raises out of range (`RuntimeError` on axis 1 of two or
+  more axes or for an empty tensor, else `IndexError`).
+- `dyad-join-split`: a case that rejects off-`dim` sizes compared by their product only;
+  the label rescored (the reviewer scored medium 3).
+- Every mutant overlay of these four lessons rebuilt on the current reference;
+  `dyad-scatter` added to `core` in `problems/dyad/track.toml`.
+- `dyad-devices`: `rand` and `randn` are given there; the `to` docstring is to be reread;
+  an index tensor on another device raises in `dyad` where PyTorch moves a CPU index:
+  decide there whether to match.
+- `dyad-forward-pass` owns `Tensor.logsumexp`, `rnn_language_model_logits`, and
+  `rnn_language_model_loss`. Float32 logits differ from PyTorch's by up to 1.6e-5, so
+  they are judged relative to the largest logit.
+- Known leftovers in finished lessons: five statements a little over 1,500 words
+  (`dyad-index-views`, `dyad-elementwise`, `dyad-inplace`, `dyad-reductions`,
+  `dyad-matmul`); differences from PyTorch still open (`x[mask] = ` a one-element view
+  of `x`; `fill_(tensor(nan))` on int64; a Python int outside int64 beside a tensor;
+  `x[..., 0, ..., 1]`; data ragged in both depth and length); the editorial of
+  `dyad-index-masks` was not checked against PyTorch's source.

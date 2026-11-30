@@ -1662,8 +1662,11 @@ tensors reads two elements per index tensor for its bounds check.
 
 ### 11.5 Track `dyad` Dyad: A Tensor Library (order 310)
 
-Chain `dyad`, `fw` python, milestone M8. Groups: memory (10 to 50), shape (60, 70),
-computing (80 to 140), devices (150), milestone (160).
+Chain `dyad`, `fw` python, milestone M8. The table and paragraphs that follow are the
+first cut of 16 lessons; the chain has 30 lessons since the re-cut recorded at the end
+of this section, and that table is the current one. Groups in the current cut, by
+order: memory (10 to 100), shape (110, 120), computing (130 to 250), devices (260),
+milestone (270).
 
 | order | id | title | diff | judges | prereq |
 |---|---|---|---|---|---|
@@ -2032,9 +2035,25 @@ with the provided `dyad`. Lessons 60 to 100 have `requires = "webgpu"`.
 2. The complete reference `dyad` with the `python` device, checked against PyTorch by a
    differential battery. Its interface is then the contract of 11.4.
 3. Platform items 1 to 5 and 9 of 11.3.
-4. `dyad` lessons 10 to 50, then a stop for the owner's review, as agreed on 2026-11-29.
+4. `dyad` lessons 10 to 50 (first cut), then a stop for the owner's review. Done.
 5. The rest of `dyad`; `backprop-by-hand`; the reference `nabla`, then its two modules;
    `dyad-backends` with platform item 6; items 7, 8, 10, and 11 along the way.
+
+**State on 2026-11-30.** Branch `build-from-scratch`, local only. Steps 1 to 4 are done,
+and so are platform items 1 to 5, 7 to 9, and the banners of item 11. `dyad` was re-cut
+to the size budget of 11.2 and has 30 lessons. Orders 10 to 225 (24 lessons) are
+written, reviewed cold, and fixed. Of the rest: `dyad-gather` and `dyad-index-put`
+validate but their author was stopped before reporting, so they are unchecked;
+`dyad-scatter` is a scaffold that does not validate; `dyad-join-split` lacks the fixes
+from its review; `dyad-devices` and `dyad-forward-pass` are not written. The full gate
+(every problem, the Rust and front-end suites) has not been rerun since the pilot. No
+other module is started. Platform items 6 and 10 and the skills of item 11 are open.
+
+Next, in order: finish orders 230 to 250 (the pending points are in
+`PROBLEM_PROCESS.md` section 9.3); write 260 and 270; one more cold review and its
+fixes; the full gate and a look at the lessons in the app on a throwaway content root;
+then step 5's other modules, each cut to the size budget when its reference library
+exists.
 
 The spec paragraphs of 11.6 to 11.9 are the tables above until the reference libraries
 exist; each module's paragraphs are written before its first batch.
@@ -2049,6 +2068,18 @@ exist; each module's paragraphs are written before its first batch.
   after the spike; lesson 50 of `dyad` takes the sliding-window material that was
   proposed as optional, and the proposed lesson on negative strides is dropped because
   PyTorch has none.
+- 2026-11-30, owner, on opening the first lesson: it was too long and held too much.
+  The size budget of 11.2 and the re-cut of `dyad` from 16 lessons to 30 follow from
+  that. The owner also asked that the course appear under Curriculum as its own area,
+  not under the first module's title.
+- 2026-11-30, owner: build everything without further review stops; then, the same day,
+  stop after `dyad`; then, superseding that, continue with the whole course.
+- 2026-11-30, manager: the library matches PyTorch where a lesson had only disclosed a
+  difference (about 50 cases across four reviews); a difference is stated only where
+  matching is not feasible, and the library then raises.
+- 2026-11-30, owner: the banners. The area's landscape is the desert; one scene shows
+  Richard Feynman as a teacher met on the way, and the other four show no people. The
+  owner chose each image (see `tools/scene-art/README.md`).
 - Not decided by evidence (learning-science notes, last section): whether building beats
   guided study of a reference, and whether to derive before coding. The course derives
   first and checks numerically at once.

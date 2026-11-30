@@ -214,11 +214,11 @@ module = "dyad"                  # the name the library is imported under
 
 [[lesson]]
 id = "dyad-index-views"          # a problem id
-order = 20                       # grows from lesson to lesson; the order of the chain
+order = 40                       # grows from lesson to lesson; the order of the chain
 title = "Indexing Makes Views"   # must equal the problem's title
-pieces = ["Tensor.__index__", "Tensor.__setitem__"]         # what the learner writes
-extends = ["Tensor.__getitem__", "Tensor._make_view"]       # earlier definitions it changes
-given = []                       # what the starter hands over complete
+pieces = ["Tensor._make_view", "Tensor.__getitem__"]        # what the learner writes
+extends = []                     # earlier definitions it changes
+given = ["_has_tensor_index", "_index_tuple"]   # what the starter hands over complete
 ```
 
 A name is a module-level function, class, or assignment (`zeros`), or a member of a
