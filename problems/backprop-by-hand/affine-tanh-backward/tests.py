@@ -137,12 +137,13 @@ def non_square_affine(ctx):
         dout = rng.normal(size=(B, H))
 
         out, cache = bp.affine_forward(x, W, b)
-        dx, dW, db = bp.affine_backward(dout, cache)
+        dx_raw, dW_raw, db_raw = bp.affine_backward(dout, cache)
 
         _check_f64(out, (B, H), f"affine_forward ({B},{D},{H})")
-        _check_f64(dx, (B, D), f"affine_backward dx ({B},{D},{H})")
-        _check_f64(dW, (D, H), f"affine_backward dW ({B},{D},{H})")
-        _check_f64(db, (H,), f"affine_backward db ({B},{D},{H})")
+        _check_f64(dx_raw, (B, D), f"affine_backward dx ({B},{D},{H})")
+        _check_f64(dW_raw, (D, H), f"affine_backward dW ({B},{D},{H})")
+        _check_f64(db_raw, (H,), f"affine_backward db ({B},{D},{H})")
+        dx, dW, db = dx_raw.copy(), dW_raw.copy(), db_raw.copy()
 
         # Calling backward twice with the same cache must return identical results
         dx2, dW2, db2 = bp.affine_backward(dout, cache)
@@ -208,9 +209,20 @@ def tanh_ranks_and_saturation(ctx):
         x = rng.normal(scale=0.9, size=shape)
         dout = rng.normal(size=shape)
         out, cache = bp.tanh_forward(x)
-        dx = bp.tanh_backward(dout, cache)
+        dx_raw = bp.tanh_backward(dout, cache)
         _check_f64(out, shape, f"tanh_forward {shape}")
-        _check_f64(dx, shape, f"tanh_backward {shape}")
+        _check_f64(dx_raw, shape, f"tanh_backward {shape}")
+        dx = np.array(dx_raw, dtype=np.float64, copy=True)
+
+        # Calling tanh_backward twice with the same cache must not mutate cached state
+        dx_repeat = bp.tanh_backward(dout, cache)
+        check.allclose(
+            dx_repeat,
+            dx,
+            rtol=RTOL,
+            atol=ATOL,
+            label=f"tanh_backward repeat call {shape} (must not mutate cache)",
+        )
 
         _check_numeric(
             lambda z, dout=dout: float(np.sum(bp.tanh_forward(z)[0] * dout)),
@@ -228,7 +240,15 @@ def tanh_ranks_and_saturation(ctx):
     x_sat = np.array([-10.0, -5.0, 0.0, 5.0, 10.0], dtype=np.float64)
     dout_sat = np.array([1.5, -0.7, 2.0, 0.3, -1.2], dtype=np.float64)
     out_sat, cache_sat = bp.tanh_forward(x_sat)
-    dx_sat = bp.tanh_backward(dout_sat, cache_sat)
+    dx_sat = np.array(bp.tanh_backward(dout_sat, cache_sat), dtype=np.float64, copy=True)
+    dx_sat_repeat = bp.tanh_backward(dout_sat, cache_sat)
+    check.allclose(
+        dx_sat_repeat,
+        dx_sat,
+        rtol=RTOL,
+        atol=ATOL,
+        label="tanh_backward saturated repeat call",
+    )
     xt = _torch_f64(x_sat, True)
     (torch.tanh(xt) * _torch_f64(dout_sat)).sum().backward()
     check.allclose(
@@ -322,6 +342,64 @@ def shape_mismatch_errors(ctx):
         label="tanh_backward broadcastable (1, 3) when out is (2, 3)",
     )
 
+    # Invalid shapes for affine_tanh_forward (including broadcastable b of shape (1,))
+    check.raises(
+        ValueError,
+        bp.affine_tanh_forward,
+        np.ones((3,)),
+        np.ones((3, 4)),
+        np.ones((4,)),
+        label="affine_tanh_forward 1-d x",
+    )
+    check.raises(
+        ValueError,
+        bp.affine_tanh_forward,
+        np.ones((2, 2, 3)),
+        np.ones((3, 4)),
+        np.ones((4,)),
+        label="affine_tanh_forward 3-d x",
+    )
+    check.raises(
+        ValueError,
+        bp.affine_tanh_forward,
+        np.ones((2, 3)),
+        np.ones((2, 3, 4)),
+        np.ones((4,)),
+        label="affine_tanh_forward 3-d W",
+    )
+    check.raises(
+        ValueError,
+        bp.affine_tanh_forward,
+        np.ones((2, 3)),
+        np.ones((3, 4)),
+        np.ones((1, 4)),
+        label="affine_tanh_forward 2-d b",
+    )
+    check.raises(
+        ValueError,
+        bp.affine_tanh_forward,
+        np.ones((2, 3)),
+        np.ones((4, 5)),
+        np.ones((5,)),
+        label="affine_tanh_forward x.shape[1] != W.shape[0]",
+    )
+    check.raises(
+        ValueError,
+        bp.affine_tanh_forward,
+        np.ones((2, 3)),
+        np.ones((3, 5)),
+        np.ones((4,)),
+        label="affine_tanh_forward W.shape[1] != b.shape[0]",
+    )
+    check.raises(
+        ValueError,
+        bp.affine_tanh_forward,
+        np.ones((2, 3)),
+        np.ones((3, 5)),
+        np.ones((1,)),
+        label="affine_tanh_forward broadcastable b shape (1,) when H=5",
+    )
+
     _, at_cache = bp.affine_tanh_forward(np.ones((2, 3)), np.ones((3, 5)), np.ones((5,)))
     check.raises(
         ValueError,
@@ -330,6 +408,61 @@ def shape_mismatch_errors(ctx):
         at_cache,
         label="affine_tanh_backward wrong dh shape",
     )
+    check.raises(
+        ValueError,
+        bp.affine_tanh_backward,
+        np.ones((1, 5)),
+        at_cache,
+        label="affine_tanh_backward broadcastable (1, 5) when B=2",
+    )
+
+
+@case("float32 and Python list inputs promote to float64 outputs")
+def dtype_promotion_and_lists(ctx):
+    bp = ctx.solution
+    x_list = [[1.0, -1.0, 0.5], [0.0, 2.0, -0.5]]
+    W_list = [[0.5, -0.5, 1.0, 0.0], [1.0, 0.0, -0.5, 0.5], [-1.0, 2.0, 0.0, -1.0]]
+    b_list = [0.25, -0.5, 0.0, 0.5]
+    dh_list = [[1.0, -0.5, 0.0, 2.0], [0.5, 2.0, -1.0, 0.0]]
+
+    x64 = np.array(x_list, dtype=np.float64)
+    W64 = np.array(W_list, dtype=np.float64)
+    b64 = np.array(b_list, dtype=np.float64)
+    dh64 = np.array(dh_list, dtype=np.float64)
+
+    for tag, x_in, W_in, b_in, dh_in in [
+        ("Python lists", x_list, W_list, b_list, dh_list),
+        (
+            "float32 arrays",
+            x64.astype(np.float32),
+            W64.astype(np.float32),
+            b64.astype(np.float32),
+            dh64.astype(np.float32),
+        ),
+    ]:
+        pre, aff_cache = bp.affine_forward(x_in, W_in, b_in)
+        _check_f64(pre, (2, 4), f"affine_forward ({tag})")
+        dx_a, dW_a, db_a = bp.affine_backward(dh_in, aff_cache)
+        _check_f64(dx_a, (2, 3), f"affine_backward dx ({tag})")
+        _check_f64(dW_a, (3, 4), f"affine_backward dW ({tag})")
+        _check_f64(db_a, (4,), f"affine_backward db ({tag})")
+        check.allclose(pre, x64 @ W64 + b64, rtol=RTOL, atol=ATOL, label=f"affine out ({tag})")
+
+        t_out, t_cache = bp.tanh_forward(x_in)
+        _check_f64(t_out, (2, 3), f"tanh_forward ({tag})")
+        t_dx = bp.tanh_backward(x_in, t_cache)
+        _check_f64(t_dx, (2, 3), f"tanh_backward ({tag})")
+        check.allclose(t_out, np.tanh(x64), rtol=RTOL, atol=ATOL, label=f"tanh out ({tag})")
+
+        h, at_cache = bp.affine_tanh_forward(x_in, W_in, b_in)
+        _check_f64(h, (2, 4), f"affine_tanh_forward ({tag})")
+        dx, dW, db = bp.affine_tanh_backward(dh_in, at_cache)
+        _check_f64(dx, (2, 3), f"affine_tanh_backward dx ({tag})")
+        _check_f64(dW, (3, 4), f"affine_tanh_backward dW ({tag})")
+        _check_f64(db, (4,), f"affine_tanh_backward db ({tag})")
+        check.allclose(
+            h, np.tanh(x64 @ W64 + b64), rtol=RTOL, atol=ATOL, label=f"affine_tanh out ({tag})"
+        )
 
 
 @case("affine_tanh composition on non-square shapes and cache reuse")
@@ -343,7 +476,8 @@ def affine_tanh_composition(ctx):
         dh = rng.normal(size=(B, H))
 
         h, cache = bp.affine_tanh_forward(x, W, b)
-        dx, dW, db = bp.affine_tanh_backward(dh, cache)
+        dx_raw, dW_raw, db_raw = bp.affine_tanh_backward(dh, cache)
+        dx, dW, db = dx_raw.copy(), dW_raw.copy(), db_raw.copy()
         # Repeat backward call with scaled dh to confirm cache was not mutated
         dx2, dW2, db2 = bp.affine_tanh_backward(2.0 * dh, cache)
         check.allclose(dx2, 2.0 * dx, rtol=RTOL, atol=ATOL, label="affine_tanh repeat call dx")

@@ -42,7 +42,7 @@ All floating-point arrays in `backprop` use `numpy.float64` (and token or target
 
 - **No autograd.** Importing `torch`, `jax`, `mlx`, `autograd`, or `tensorflow` is forbidden in your file. Writing every backward formula by hand forces you to track every transpose, sum over batch axes, scatter-add over repeated indices, and gradient path through time.
 - **Central differences as your oracle.** Lesson 1 builds `numeric_grad(f, x, h)` using central differences, $(f(x + h e_i) - f(x - h e_i)) / (2h)$. Its truncation error is $O(h^2)$, compared to $O(h)$ for a one-sided difference.
-- **Why float64.** In float32, rounding cancellation limits finite-difference relative error to around $10^{-4}$ even at the best step size, which is too coarse to catch subtle bugs. In float64 at $h = 10^{-5}$, central differences reach relative errors below $10^{-10}$, giving a crisp self-contained check for every layer you write afterward.
+- **Why float64.** In float32, rounding cancellation limits finite-difference relative error to around $10^{-5}$ to $10^{-4}$ on a network, even at the best step size, which is too coarse to catch subtle bugs. In float64 at $h = 10^{-5}$, central differences reach relative errors below $10^{-10}$, giving a crisp self-contained check for every layer you write afterward.
 
 ## 3. The lessons
 

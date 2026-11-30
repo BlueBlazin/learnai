@@ -1,13 +1,13 @@
-To perturb an array of arbitrary rank (including 0-d scalars and 3-d tensors) without writing nested loops per rank, iterate over every multi-index with `np.ndindex(x_arr.shape)`. For a 0-d array, `np.ndindex(())` yields the single index `()`, and `x_arr[()]` reads and writes the scalar.
+Subtracting the Taylor expansions at $+h$ and $-h$ cancels the even-order terms, dropping truncation error from $O(h)$ to $O(h^2)$. Because the two evaluation points sit $2h$ apart, remember to divide the difference by $2h$ rather than $h$, and validate that $h > 0$ up front.
 
 ---
 
-Make a float64 copy of `x` (`np.array(x, dtype=np.float64, copy=True)`) so you never mutate the caller's array and so integer inputs accept floating-point perturbations `orig + h`. Save `orig = x_arr[idx]` before nudging up by `h` and down by `h`, then restore `x_arr[idx] = orig` before moving to the next index.
+Make a fresh float64 copy of `x` before perturbing so you never mutate the caller's input and so integer, float32, scalar, or Python list inputs all hold floating-point nudges cleanly. Walk every multi-index of the array's shape—including the single empty-tuple index of a 0-d scalar—and restore each entry's exact original value after evaluating both $+h$ and $-h$.
 
 ---
 
-In `rel_error`, validate `eps <= 0` and shape equality first, then handle `a.size == 0` by returning `0.0` before calling `np.max` (since `np.max` raises on empty arrays). Compute `max_diff = float(np.max(np.abs(a - n)))` and `scale = max(float(np.max(np.abs(a))), float(np.max(np.abs(n))), float(eps))`, then return `max_diff / scale`.
+In `rel_error`, validate `eps > 0` and matching shapes first, then return `0.0` immediately for zero-element arrays (since taking a maximum over an empty array fails). Divide the largest absolute difference across all elements by the maximum of both arrays' largest absolute magnitudes and `eps`; including both arrays keeps the denominator symmetric when one array is all zeros, and letting IEEE arithmetic propagate `NaN` ensures a single corrupted entry is never ignored.
 
 ---
 
-`check_grad` simply composes the first two functions: call `numeric_grad(f, x, h=h)` and `rel_error(analytic_grad, numeric, eps=eps)`, then return `(bool(error <= tol), error)`. Notice that in IEEE floating point, `NaN <= tol` evaluates to `False`, so any `NaN` in `analytic_grad` automatically fails the check.
+`check_grad` composes the first two functions directly: estimate the numerical gradient with `h`, compute the relative error with `eps`, and test whether the error is less than or equal to `tol`. In IEEE floating point, any `NaN` comparison evaluates to `False`, so `NaN` gradients fail the check automatically.

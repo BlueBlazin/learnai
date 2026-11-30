@@ -1,13 +1,13 @@
-In `softmax` and `log_softmax`, subtract `np.max(z, axis=-1, keepdims=True)` first. Keep `keepdims=True` on both `np.max` and `np.sum` so the shifted array broadcasts cleanly for any rank (1-D, 2-D, or 3-D). In `log_softmax`, compute `shifted - np.log(np.sum(np.exp(shifted), axis=-1, keepdims=True))` instead of `np.log(softmax(z))`.
+Before exponentiating in `softmax` and `log_softmax`, subtract each row's maximum along the last axis. Every shifted entry is then non-positive (so exponentials never overflow) and at least one entry is zero (so the sum of exponentials is at least `1` and never underflows). Keep the reduced dimension intact so broadcasting works identically across 1-D, 2-D, and 3-D tensors.
 
 ---
 
-To support arbitrary leading dimensions `(*leading, V)` in `softmax_cross_entropy_forward`, validate `targets.shape == z.shape[:-1]` and `targets.size > 0`, then flatten `flat_z = z.reshape(-1, vocab)` and `flat_t = t.reshape(-1)`. Now `n = flat_t.shape[0]` is always the exact number of positions, even for 1-D `(V,)` or 3-D `(B, T, V)` logits.
+Keep `log_softmax` in log space rather than taking the logarithm of already-computed probabilities. On a wide logit gap such as `[0.0, -1000.0]`, the probability of the smaller logit underflows to `0.0` in float64 and turns its logarithm into `-inf`, whereas subtracting the log-sum-exp directly from the shifted logits stays exact.
 
 ---
 
-On the flattened `(n, vocab)` arrays, `log_probs = log_softmax(flat_z)` lets you compute the loss directly with `float(-np.mean(log_probs[np.arange(n), flat_t]))` and recover probabilities with `probs = np.exp(log_probs)` without a second pass over the logits.
+To handle arbitrary leading dimensions `(*leading, V)` in `softmax_cross_entropy_forward`, validate that `targets` has an integer dtype (excluding booleans and floats), matches the leading shape of `logits`, is non-empty, and lies in `[0, V)`. Flattening all leading axes into a single position axis of length `N` turns 1-D, 2-D, and 3-D inputs into the same 2-D table of `N` rows by `V` classes.
 
 ---
 
-In `softmax_cross_entropy_backward`, copy `probs` (`dlogits = probs.copy()`) before subtracting `1.0` at `[np.arange(n), flat_t]` and scaling by `float(dloss) / n`, then reshape back to the saved `logits.shape`. Copying prevents mutating the cached `probs` if backward is called more than once.
+Differentiating the mean cross-entropy loss collapses the softmax Jacobian to $(p - \operatorname{onehot}(y)) \cdot \text{dloss} / N$—scaled by the upstream `dloss` and divided by the total position count `N`, not by the vocabulary size `V`. Compute the gradient on a fresh copy rather than modifying cached probabilities in place so repeated backward calls on the same cache stay exact.

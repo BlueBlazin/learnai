@@ -125,8 +125,9 @@ def shapes_1d_2d_3d_and_dloss(ctx):
         targets = rng.integers(0, vocab, size=shape[:-1], dtype=np.int64)
 
         loss, cache = bp.softmax_cross_entropy_forward(logits, targets)
-        dlogits = bp.softmax_cross_entropy_backward(cache)
-        _check_f64(dlogits, shape, f"dlogits shape {shape}")
+        dlogits_raw = bp.softmax_cross_entropy_backward(cache)
+        _check_f64(dlogits_raw, shape, f"dlogits shape {shape}")
+        dlogits = dlogits_raw.copy()
 
         # Row sum of (p - onehot) * dloss / N must be 0
         row_sums = np.sum(dlogits, axis=-1)
@@ -138,7 +139,7 @@ def shapes_1d_2d_3d_and_dloss(ctx):
             label=f"dlogits row sums shape {shape}",
         )
 
-        # Scaled upstream dloss
+        # Scaled, zero, and negative upstream dloss
         dlogits_scaled = bp.softmax_cross_entropy_backward(cache, dloss=2.5)
         check.allclose(
             dlogits_scaled,
@@ -146,6 +147,24 @@ def shapes_1d_2d_3d_and_dloss(ctx):
             rtol=RTOL,
             atol=ATOL,
             label=f"dlogits scaled by dloss=2.5 shape {shape}",
+        )
+        dlogits_zero = bp.softmax_cross_entropy_backward(cache, dloss=0.0)
+        _check_f64(dlogits_zero, shape, f"dlogits dloss=0.0 shape {shape}")
+        check.allclose(
+            dlogits_zero,
+            np.zeros(shape, dtype=np.float64),
+            rtol=RTOL,
+            atol=ATOL,
+            label=f"dlogits with dloss=0.0 shape {shape}",
+        )
+        dlogits_neg = bp.softmax_cross_entropy_backward(cache, dloss=-2.5)
+        _check_f64(dlogits_neg, shape, f"dlogits dloss=-2.5 shape {shape}")
+        check.allclose(
+            dlogits_neg,
+            -2.5 * dlogits,
+            rtol=RTOL,
+            atol=ATOL,
+            label=f"dlogits with dloss=-2.5 shape {shape}",
         )
 
         # Central differences
@@ -169,14 +188,19 @@ def shapes_1d_2d_3d_and_dloss(ctx):
         )
 
 
-@case("extreme logits at +-1000 and wide gaps stay finite with no warnings", public=True)
+@case("extreme logits up to +-10000 and wide gaps stay finite with no warnings", public=True)
 def extreme_logits_stability(ctx):
     bp = ctx.solution
     logits = np.array(
-        [[1000.0, 999.0, -1000.0], [-1000.0, -999.5, -1000.5], [0.0, -1000.0, -500.0]],
+        [
+            [10000.0, 9999.0, -10000.0],
+            [-10000.0, -9999.5, -10000.5],
+            [1000.0, 999.0, -1000.0],
+            [0.0, -1000.0, -500.0],
+        ],
         dtype=np.float64,
     )
-    targets = np.array([2, 0, 1], dtype=np.int64)
+    targets = np.array([2, 0, 2, 1], dtype=np.int64)
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -215,7 +239,9 @@ def cache_reusability(ctx):
     targets = np.array([1, 4, 0], dtype=np.int64)
 
     _, cache = bp.softmax_cross_entropy_forward(logits, targets)
-    g1 = bp.softmax_cross_entropy_backward(cache, dloss=1.0)
+    g1_raw = bp.softmax_cross_entropy_backward(cache, dloss=1.0)
+    _check_f64(g1_raw, logits.shape, "first backward call")
+    g1 = g1_raw.copy()
     g2 = bp.softmax_cross_entropy_backward(cache, dloss=1.0)
     g3 = bp.softmax_cross_entropy_backward(cache, dloss=3.0)
 
@@ -300,6 +326,57 @@ def validation_errors(ctx):
         np.array([[0], [1]]),
         label="xent mismatched target shape",
     )
+
+
+@case("float32/list logits promote to float64 and int32/uint8 targets are accepted")
+def dtypes_and_arraylike_inputs(ctx):
+    bp = ctx.solution
+    logits_list = [[1.0, 2.0, 3.0], [0.0, 0.0, 0.0]]
+    logits_f64 = np.array(logits_list, dtype=np.float64)
+    logits_f32 = logits_f64.astype(np.float32)
+    targets_i64 = np.array([2, 0], dtype=np.int64)
+
+    zt = _torch_f64(logits_f64, True)
+    tt = torch.tensor(targets_i64, dtype=torch.long)
+    p_ref = torch.softmax(zt, dim=-1).detach().numpy()
+    lp_ref = torch.log_softmax(zt, dim=-1).detach().numpy()
+    loss_t = F.cross_entropy(zt, tt, reduction="mean")
+    loss_t.backward()
+    loss_ref = loss_t.item()
+    dlogits_ref = zt.grad.numpy()
+
+    for tag, z_in in [("float32 logits", logits_f32), ("Python list logits", logits_list)]:
+        p = bp.softmax(z_in)
+        lp = bp.log_softmax(z_in)
+        _check_f64(p, (2, 3), f"softmax ({tag})")
+        _check_f64(lp, (2, 3), f"log_softmax ({tag})")
+        check.allclose(p, p_ref, rtol=RTOL, atol=ATOL, label=f"softmax ({tag})")
+        check.allclose(lp, lp_ref, rtol=RTOL, atol=ATOL, label=f"log_softmax ({tag})")
+
+        loss, cache = bp.softmax_cross_entropy_forward(z_in, targets_i64)
+        check.that(isinstance(loss, float), f"loss ({tag}): expected Python float, got {loss!r}")
+        dlogits = bp.softmax_cross_entropy_backward(cache)
+        _check_f64(dlogits, (2, 3), f"dlogits ({tag})")
+        check.allclose(
+            np.array(loss), np.array(loss_ref), rtol=RTOL, atol=ATOL, label=f"loss ({tag})"
+        )
+        check.allclose(dlogits, dlogits_ref, rtol=RTOL, atol=ATOL, label=f"dlogits ({tag})")
+
+    for dtype in (np.int32, np.uint8):
+        targets_int = np.array([2, 0], dtype=dtype)
+        loss, cache = bp.softmax_cross_entropy_forward(logits_f64, targets_int)
+        dlogits = bp.softmax_cross_entropy_backward(cache)
+        _check_f64(dlogits, (2, 3), f"dlogits ({dtype.__name__} targets)")
+        check.allclose(
+            np.array(loss),
+            np.array(loss_ref),
+            rtol=RTOL,
+            atol=ATOL,
+            label=f"loss ({dtype.__name__} targets)",
+        )
+        check.allclose(
+            dlogits, dlogits_ref, rtol=RTOL, atol=ATOL, label=f"dlogits ({dtype.__name__} targets)"
+        )
 
 
 @case("shift invariance and probability identities across 1-D, 2-D, and 3-D shapes")

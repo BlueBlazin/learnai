@@ -17,7 +17,7 @@ $$
 \operatorname{log\_softmax}(z)_k = s_k - \log \sum_{j=0}^{V-1} e^{s_j} .
 $$
 
-Keeping `log_softmax` in log space avoids a second failure mode. On $z = [0.0, -1000.0]$, $e^{-1000}$ underflows to `0.0` in float64, so `np.log(softmax(z))` returns `[0.0, -inf]` even though the exact log-probability `-1000.0` is an ordinary finite float64 number. The log-space formula gives `[-0.0, -1000.0]` cleanly.
+Keeping `log_softmax` in log space avoids a second failure mode. On $z = [0.0, -1000.0]$, $e^{-1000}$ underflows to `0.0` in float64, so `np.log(softmax(z))` returns `[0.0, -inf]` even though the exact log-probability `-1000.0` is an ordinary finite float64 number. The log-space formula gives `[0.0, -1000.0]` cleanly.
 
 For a single position with logits $z \in \mathbb{R}^V$ and integer target class $y \in \{0, \dots, V - 1\}$, the negative log-likelihood loss is:
 
@@ -80,16 +80,16 @@ logits = np.array([[1.0, 2.0, 3.0], [0.0, 0.0, 0.0]])
 targets = np.array([2, 0])
 ```
 
-- `softmax(logits)` returns `[[0.090031, 0.244728, 0.665241], [0.333333, 0.333333, 0.333333]]`.
-- `log_softmax(logits)` returns `[[-2.407606, -1.407606, -0.407606], [-1.098612, -1.098612, -1.098612]]`.
-- `loss` averages `-(-0.407606)` and `-(-1.098612)` to `0.753109`.
-- On row 1 (`target = 0`, `p = [1/3, 1/3, 1/3]`), subtracting `1` at class 0 and dividing by `N = 2` gives `[-0.333333, 0.166667, 0.166667]`. Work out row 0 (`target = 2`) yourself and confirm that `dlogits[0, 2] = -0.167380` and that each row sums to `0`.
+Compute `softmax(logits)` and `log_softmax(logits)` along the last axis, then verify your forward and backward outputs with `dloss = 1.0`:
+
+- `loss` is `0.753109` (the mean of the two target negative log-probabilities).
+- In `dlogits`, entry `dlogits[0, 2]` is `-0.167380`, and every row sums to `0.0`.
 
 ## Constraints
 
 - All floating-point computations run in `numpy.float64`; targets are converted to `int64`.
 - Outputs and gradients are checked against `torch.nn.functional.cross_entropy` and `torch.autograd` in float64 (`rtol = 1e-10`, `atol = 1e-10`) and against central finite differences (`tol = 1e-7`).
-- Extreme logit tests (magnitudes up to `1000.0`) run with NumPy warnings treated as errors, so no overflow or divide-by-zero warning may occur.
+- Extreme logit tests (magnitudes up to `10000.0`, i.e., $10^4$) run with NumPy warnings treated as errors, so no overflow or divide-by-zero warning may occur.
 - Do not import or reference any autodiff library (`torch`, `jax`, `mlx`, `autograd`, `tensorflow`).
 
 ## Why this matters
