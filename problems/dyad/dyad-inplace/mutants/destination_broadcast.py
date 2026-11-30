@@ -15,12 +15,14 @@ def _inplace_op(op, t, other):
     if isinstance(other, Tensor):
         device = _common_device(t, other)
         _check_no_partial_overlap(t, other)
-        other = other.to(t.dtype)
     else:
         device = t._storage.device
         other = tensor(other, dtype=t.dtype, device=device)
     _check_no_internal_overlap(t)
-    dst, other = broadcast_tensors(t, other)
-    device.binary(op, dst._operand(), dst._operand(), other._operand())
+    if dtype is t.dtype:
+        dst, other = broadcast_tensors(t, other.to(dtype))
+        device.binary(op, dst._operand(), dst._operand(), other._operand())
+    else:
+        device.copy(t._operand(), _binary_op(op, t, other)._operand())
     t._storage._version += 1
     return t

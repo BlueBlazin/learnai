@@ -10,7 +10,7 @@ From the earlier lessons, this one uses:
 - `item()`, which reads the one element of a tensor;
 - your `__setitem__`, which builds its view with `self[index]`.
 
-The two stubs of this lesson are at the end of your `Tensor` class, under the comment line `# ---- dyad-index-newaxis ----`.
+Search the file for the comment line `# ---- dyad-index-newaxis ----`: the stubs sit under it in one place, and the line to replace in `__getitem__` ends in `# dyad-index-newaxis`.
 
 ## Mental model
 

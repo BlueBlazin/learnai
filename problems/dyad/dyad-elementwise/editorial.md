@@ -11,16 +11,26 @@ def unary(self, op, dst, src):
     f = UNARY_FUNCTIONS[op]
     out, data = dst.buffer, src.buffer
     for po, ps in zip(strided_positions(dst), strided_positions(src)):
-        out[po] = f(data[ps])
+        value = f(data[ps])
+        try:
+            out[po] = value
+        except OverflowError:
+            out[po] = _wrap_int64(value)
 
 def binary(self, op, dst, a, b):
     f = BINARY_FUNCTIONS[op]
     out, x, y = dst.buffer, a.buffer, b.buffer
     for po, pa, pb in zip(strided_positions(dst), strided_positions(a), strided_positions(b)):
-        out[po] = f(x[pa], y[pb])
+        value = f(x[pa], y[pb])
+        try:
+            out[po] = value
+        except OverflowError:
+            out[po] = _wrap_int64(value)
 ```
 
 Each iteration reads before it writes, so `dst` may be the view `a`: the in-place operations of a later lesson rely on that. Storing into the buffer is the cast. A float result goes into a float32 cell rounded, and a comparison's `True` will go into a bool cell as 1.
+
+Python integers do not overflow, and an `array.array` of int64 refuses one that does not fit. C arithmetic keeps the low 64 bits, which is what PyTorch's kernels store, so the kernel does that step by hand when the buffer refuses. The `try` costs nothing on the path where the value fits.
 
 ```python
 def _unary_op(op, t, floating=False):
@@ -35,9 +45,9 @@ def _binary_op(op, a, b):
     if not all(isinstance(x, (Tensor, int, float)) for x in (a, b)):
         return NotImplemented
     dtype = out_dtype = result_type(a, b)
-    if op in _LOGICAL:
+    if op in _COMPARISONS:
         raise NotImplementedError  # dyad-comparisons
-    elif op in _COMPARISONS:
+    if op in _LOGICAL:
         raise NotImplementedError  # dyad-comparisons
     elif op == "div" and not dtype.is_floating_point:
         dtype = out_dtype = float32
@@ -87,6 +97,7 @@ def __pow__(self, exponent):
 - **Negative integer powers** (`negative_int_power_allowed`). `i ** -1` has no integer answer for most elements. PyTorch refuses the Python exponent and so does `dyad`.
 - **No `NotImplemented`** (`other_types_crash`). `x + None` raises `TypeError` either way. Returning `NotImplemented` is what lets Python try the other operand's method, and the next lesson needs it for `x == None`, which must be `False` and not an error.
 - **float64 for `exp` of integers** (`floating_gives_float64`). The default float is float32.
+- **Overflow left to the buffer** (`int64_overflow_raises`). Without the wrap, `dd.tensor([2**62]) * 4` raises `OverflowError` in the middle of the walk, with part of the result written. PyTorch returns `[0]`.
 - **The hand-off answered early** (`comparison_path_answered`). Without the two lines, `_binary_op("lt", x, y)` returns a float tensor of zeros and ones, and the missing lesson goes unnoticed.
 - **The default device** (`result_on_default_device`). Allocating the result or the scalar's tensor without `device=` works until a tensor lives on another device.
 
@@ -99,6 +110,6 @@ One kernel call of $O(n)$ for a result of $n$ elements, and $n$ new cells. An op
 Put `_binary_op` and your `binary` kernel beside PyTorch's `TensorIteratorBase::build` in `aten/src/ATen/TensorIterator.cpp`.
 
 - **The same.** `build` runs these steps in order: `compute_shape` (the broadcast shape), `compute_types` (the common dtype by promotion), `compute_strides` (one set of strides per operand, 0 on the stretched axes), and `allocate_or_resize_outputs`. A binary operator asks for this with `BINARY_OP_CONFIG`, which sets `promote_inputs_to_common_dtype(true)`. The kernel is then a loop over one run of elements that receives a data pointer and a stride per operand. Those are your steps 1 to 5.
-- **Different.** PyTorch's strides are in bytes, and between the strides and the allocation it rearranges the loop. `reorder_dimensions` sorts the axes so that the smallest strides are innermost, and `coalesce_dimensions` merges adjacent axes that are contiguous for every operand, so two contiguous tensors of any shape run as one flat loop. That reordering is also why PyTorch's result keeps the layout of a permuted operand, where `dyad` always writes row-major. Your odometer visits the same cells in an order that can be slower for memory and is simpler to state.
+- **Different.** PyTorch's strides are in bytes, and it rearranges the loop around the allocation. Before it, `reorder_dimensions` sorts the axes by stride, so that the axis with the smallest strides moves fastest. After it, `coalesce_dimensions` merges adjacent axes that are contiguous for every operand, so two contiguous tensors of any shape run as one flat loop. That reordering is also why PyTorch's result keeps the layout of a permuted operand, where `dyad` always writes row-major. Your odometer visits the same cells in an order that can be slower for memory and is simpler to state.
 
 One more difference is visible from Python: `Tensor.__rdiv__` in `torch/_tensor.py` is `self.reciprocal() * other`, so `1.5 / x` can differ from a true division in the last bit. `dyad` divides.

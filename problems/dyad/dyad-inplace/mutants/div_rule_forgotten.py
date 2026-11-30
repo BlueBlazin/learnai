@@ -15,11 +15,14 @@ def _inplace_op(op, t, other):
         if broadcast_shapes(t.shape, other.shape) != t.shape:
             raise RuntimeError(f"output with shape {list(t.shape)} doesn't match the broadcast shape")
         _check_no_partial_overlap(t, other)
-        other = other.to(t.dtype)
     else:
         device = t._storage.device
         other = tensor(other, dtype=t.dtype, device=device)
     _check_no_internal_overlap(t)
-    device.binary(op, t._operand(), t._operand(), other.expand(t.shape)._operand())
+    if dtype is t.dtype:
+        other = other.to(dtype).expand(t.shape)
+        device.binary(op, t._operand(), t._operand(), other._operand())
+    else:
+        device.copy(t._operand(), _binary_op(op, t, other)._operand())
     t._storage._version += 1
     return t

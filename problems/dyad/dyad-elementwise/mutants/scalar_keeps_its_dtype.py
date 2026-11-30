@@ -5,9 +5,9 @@ def _binary_op(op, a, b):
     if not all(isinstance(x, (Tensor, int, float)) for x in (a, b)):
         return NotImplemented
     dtype = out_dtype = result_type(a, b)
-    if op in _LOGICAL:  # noqa: SIM114
+    if op in _COMPARISONS:
         raise NotImplementedError  # dyad-comparisons
-    elif op in _COMPARISONS:
+    if op in _LOGICAL:
         raise NotImplementedError  # dyad-comparisons
     elif op == "div" and not dtype.is_floating_point:
         dtype = out_dtype = float32

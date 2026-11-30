@@ -8,6 +8,8 @@ Four stubs are at the end of `Tensor`, and two helper stubs, `_infer_size` and `
 - `_contiguous_strides(shape)`, the row-major strides of a shape, in which a size of 0 counts as 1.
 - `_unpack(args)`, `_normalize_dim(dim, ndim)`, and the constructor `Tensor(storage, shape)`.
 
+Search the file for the comment line `# ---- dyad-view-reshape ----`: the stubs sit under it in two places.
+
 ## Mental model
 
 A view under a new shape keeps the offset and needs strides for which the new shape, read in row-major order, visits the same cells in the same order as the old record. No cell moves, so such strides do not always exist.

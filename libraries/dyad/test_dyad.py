@@ -1643,6 +1643,37 @@ class TestL15Elementwise:
         result_ok(both(lambda: i ** i.view(-1, 1), lambda: ti ** ti.view(-1, 1)))
         result_ok(both(lambda: 2**i, lambda: 2**ti))
 
+    def test_int64_overflow_wraps(self, device):
+        """An int64 result out of range wraps around modulo 2**64, as PyTorch's does."""
+        big = [2**62, -(2**62), 3, -(2**63), 2**63 - 1]
+        a, ta = dd.tensor(big, device=device), torch.tensor(big)
+        e, te = dd.tensor([64, 41, 63, 2, 3], device=device), torch.tensor([64, 41, 63, 2, 3])
+        for op in (
+            lambda x, y: x + x,
+            lambda x, y: x * 4,
+            lambda x, y: x * x,
+            lambda x, y: x - x.view(-1, 1),
+            lambda x, y: x + 1,
+            lambda x, y: 1 - x,
+            lambda x, y: -x,
+            lambda x, y: x.abs(),
+            lambda x, y: x**3,
+            lambda x, y: (x * 0 + 3) ** y,
+            lambda x, y: 2**y,
+            lambda x, y: (x * 0 - 3) ** y,
+        ):
+            d, t = op(a, e), op(ta, te)
+            check(d, t, exact=True)
+        assert (a + a).tolist()[0] == -(2**63)
+        assert dd._wrap_int64(2**63) == -(2**63) and dd._wrap_int64(-(2**63) - 1) == 2**63 - 1
+        assert dd._wrap_int64(5) == 5 and dd._wrap_int64(3 * 2**64 - 7) == -7
+
+    def test_bool_plus_python_bool_stays_bool(self, device):
+        b, tb = dd.tensor([True, False], device=device), torch.tensor([True, False])
+        for op in (lambda x: x + True, lambda x: True + x, lambda x: x + x, lambda x: x + False):
+            check(op(b), op(tb))
+            check(op(b).long(), op(tb).long())
+
     def test_other_operand_types(self, device):
         a, ta = pair(random.Random(96), (4,), device=device)
         assert both(lambda: a + [1.0, 2.0, 3.0, 4.0], lambda: ta + [1.0, 2.0, 3.0, 4.0]) is None
@@ -1721,6 +1752,36 @@ class TestL16Comparisons:
             result_ok(both(lambda: op(a, b), lambda: op(ta, tb)))
         f, tf = pair(rng, (3, 5), device=device)
         assert both(lambda: f & f, lambda: tf & tf) is None
+        # A Python bool on either side of a bool tensor, as in PyTorch.
+        for flag in (True, False):
+            for op in (
+                lambda x, y: x & y,
+                lambda x, y: y & x,
+                lambda x, y: x | y,
+                lambda x, y: y | x,
+                lambda x, y: x ^ y,
+                lambda x, y: y ^ x,
+            ):
+                result_ok(both(lambda: op(a, flag), lambda: op(ta, flag)))
+                result_ok(both(lambda: op(b, flag), lambda: op(tb, flag)))
+        # dyad has no bitwise operators on integers: an int operand raises (PyTorch computes).
+        for other in (1, 2.0, f, None):
+            for op in (lambda x, y: x & y, lambda x, y: x | y, lambda x, y: x ^ y):
+                with pytest.raises((RuntimeError, TypeError)):
+                    op(a, other)
+        with pytest.raises(RuntimeError):
+            _ = 1 & a
+        with pytest.raises(RuntimeError):
+            _ = ~f
+
+    def test_logical_methods_take_a_tensor(self, device):
+        a, ta = pair(random.Random(96), (4,), device=device)
+        for name in ("logical_and", "logical_or", "logical_xor"):
+            for other in (2, 2.5, True, None, [1.0, 0.0, 1.0, 0.0]):
+                with pytest.raises(TypeError):
+                    getattr(ta, name)(other)
+                with pytest.raises(TypeError):
+                    getattr(a, name)(other)
 
     def test_other_operand_types(self, device):
         a, ta = pair(random.Random(96), (4,), device=device)
@@ -1783,6 +1844,12 @@ class TestL17Masks:
         result_ok((d.masked_fill(row, 9), t.masked_fill(trow, 9)))
         result_ok((d.masked_fill(wide, 9), t.masked_fill(twide, 9)))
         assert both(lambda: d.masked_fill(d, 1.0), lambda: t.masked_fill(t, 1.0)) is None
+        # A value tensor must be 0-d: one element with an axis is refused too.
+        for data in (5.0, [5.0], [[5.0]], [5.0, 6.0, 7.0]):
+            value, tvalue = dd.tensor(data, device=device), torch.tensor(data)
+            result = both(lambda: d.masked_fill(row, value), lambda: t.masked_fill(trow, tvalue))
+            assert (result is None) == (tvalue.dim() > 0)
+            result_ok(result)
         result_ok((dd.zeros(3, device=device).nonzero(), torch.zeros(3).nonzero()))
 
 
@@ -1859,9 +1926,19 @@ class TestL18Overlap:
                 assert dd._is_non_overlapping_and_dense(d) is dense, (d.shape, d.stride())
                 seen.add(dense)
         assert seen == {True, False}
-        # A tensor with no elements: only the axes of two or more elements are looked at.
-        assert dd._is_non_overlapping_and_dense(dd.Tensor(d._storage, (0, 3), (5, 1))) is True
-        assert dd._is_non_overlapping_and_dense(dd.Tensor(d._storage, (0, 3), (5, 2))) is False
+
+    def test_a_tensor_with_no_elements_is_dense(self, device):
+        """PyTorch calls every tensor with no elements contiguous, and so dense."""
+        storage = dd.zeros(20, device=device)._storage
+        for shape, strides in [((0, 3), (5, 1)), ((0, 3), (5, 2)), ((0, 3), (0, 0)), ((3, 0), (0, 5)), ((0,), (0,))]:
+            d = dd.Tensor(storage, shape, strides)
+            t = torch.zeros(20).as_strided(shape, strides)
+            assert torch._debug_has_internal_overlap(t) == 0  # 0 is "no overlap"
+            assert dd._is_non_overlapping_and_dense(d) is True
+            assert dd._check_no_internal_overlap(d) is None
+            other = dd.Tensor(storage, (2, 3), (3, 1))
+            assert dd._check_no_partial_overlap(d, other) is None
+            assert dd._check_no_partial_overlap(other, d) is None
 
     def test_internal_overlap_is_what_pytorch_refuses(self, device):
         rng = random.Random(171)
@@ -2044,6 +2121,164 @@ class TestL19Inplace:
             both(lambda: call(x), lambda: call(tx))
             check(x, tx)
 
+    def test_assignment_expands_the_value(self, device):
+        """`x[index] = value` drops leading size-1 axes of the value and expands it before
+        `copy_`, so the overlap check sees the expanded tensor; a 0-d value fills."""
+
+        def dfull(value, *shape):
+            return dd.full(shape, value, device=device)
+
+        def tfull(value, *shape):
+            return torch.full(shape, value)
+
+
+        def store(x, index, value):
+            x[index] = value
+            return x
+
+        every = slice(None)
+        calls = [
+            lambda m, x, v: store(x, every, x[0]),
+            lambda m, x, v: store(v, every, v[2]),
+            lambda m, x, v: store(x, slice(0, 1), x[0]),
+            lambda m, x, v: store(x, slice(1, None), x[0]),
+            lambda m, x, v: store(x, (every, slice(1, None)), x[:, :1]),
+            lambda m, x, v: store(x, 0, x[:1]),
+            lambda m, x, v: store(x, 0, m(1.0, 1, 4)),
+            lambda m, x, v: store(x, 0, m(1.0, 1, 1, 4)),
+            lambda m, x, v: store(x, (0, 0), m(1.0, 1, 1)),
+            lambda m, x, v: store(x, (0, 0), m(1.0, 1)),
+            lambda m, x, v: store(x, (every, slice(0, 1)), m(1.0, 1, 3, 1)),
+            lambda m, x, v: store(x, every, m(1.0, 1)),
+            lambda m, x, v: store(x, every, x[1, 2]),
+            lambda m, x, v: store(x, every, x),
+            lambda m, x, v: store(x[0].expand(2, 4), 0, v[2]),
+            # Refused: the shapes are equal, so nothing is expanded and copy_ checks as usual.
+            lambda m, x, v: store(x, slice(1, None), x[:-1]),
+            lambda m, x, v: store(v, slice(1, None), v[:-1]),
+            lambda m, x, v: store(x[0].expand(2, 4), every, m(1.0, 4)),
+            lambda m, x, v: store(x[0].expand(2, 4), every, m(1.0, 2, 4)),
+            # Refused: a 0-d tensor fills, and fill_ with a tensor checks internal overlap.
+            lambda m, x, v: store(x[0].expand(2, 4), every, v[2]),
+            lambda m, x, v: x[0].expand(2, 4).fill_(v[2]),
+            # Refused: the value does not expand to the view.
+            lambda m, x, v: store(x, 0, m(1.0, 2, 4)),
+            lambda m, x, v: store(x, 0, m(1.0, 3)),
+        ]
+        for number, call in enumerate(calls):
+            x, v = dd.arange(12.0, device=device).view(3, 4), dd.arange(6.0, device=device)
+            tx, tv = torch.arange(12.0).view(3, 4), torch.arange(6.0)
+            result = both(lambda: call(dfull, x, v), lambda: call(tfull, tx, tv))
+            assert (result is None) == (number >= 15), number
+            check(x, tx, exact=True)
+            check(v, tv, exact=True)
+            assert (x._version, v._version) == (tx._version, tv._version), number
+
+    def test_copy_checks_the_source_before_it_is_broadcast(self, device):
+        def dfull(value, *shape):
+            return dd.full(shape, value, device=device)
+
+        def tfull(value, *shape):
+            return torch.full(shape, value)
+
+        for call in (
+            lambda m, x, v: v.copy_(v[2]),
+            lambda m, x, v: v.add_(v[2]),
+            lambda m, x, v: x.copy_(x[0]),
+            lambda m, x, v: x[0:1].copy_(x[0]),
+            lambda m, x, v: x[0].copy_(x[0:1]),
+            lambda m, x, v: x[0].copy_(m(1.0, 1, 4)),
+            lambda m, x, v: x[0].expand(2, 4).copy_(3),
+        ):
+            x, v = dd.arange(12.0, device=device).view(3, 4), dd.arange(6.0, device=device)
+            tx, tv = torch.arange(12.0).view(3, 4), torch.arange(6.0)
+            assert both(lambda: call(dfull, x, v), lambda: call(tfull, tx, tv)) is None
+            check(x, tx, exact=True)
+            assert (x._version, v._version) == (0, 0)
+
+    def test_copy_takes_a_number(self, device):
+        rng = random.Random(109)
+        for dtype in DTYPES:
+            for value in (3, 2.5, True, 0, -1.5):
+                root, troot = pair(rng, (5, 7), dtype, device)
+                d, t = root[::2, 1::3], troot[::2, 1::3]
+                inplace_ok(both(lambda: d.copy_(value), lambda: t.copy_(value)), d, t, root, troot)
+        d, t = pair(rng, (3,), device=device)
+        for value in (None, [1.0, 2.0, 3.0], "a"):
+            with pytest.raises(TypeError):
+                t.copy_(value)
+            with pytest.raises(TypeError):
+                d.copy_(value)
+        assert d._version == 0
+
+    def test_float32_with_a_float64_operand_is_computed_in_float64(self, device):
+        """PyTorch computes in the result type and casts the result: the values are equal
+        to the last bit, which casting the operand first does not give."""
+        rng = random.Random(114)
+        differs = 0
+        for name in ("add_", "sub_", "mul_", "div_"):
+            op = INPLACE[name]
+            for _ in range(20):
+                flat = [rng.uniform(-3, 3) for _ in range(12)]
+                other = [rng.uniform(0.1, 3) for _ in range(12)]
+                d, t = dd.tensor(flat, device=device), torch.tensor(flat)
+                b, tb = (
+                    dd.tensor(other, dtype=dd.float64, device=device),
+                    torch.tensor(other, dtype=torch.float64),
+                )
+                cast_first = BINARY[name[:-1]](d, b.float()).tolist()
+                assert op(d, b) is d and d.dtype is dd.float32
+                check(d, op(t, tb), exact=True)
+                differs += cast_first != d.tolist()
+                assert d._version == 1
+        assert differs > 5
+
+    def test_fill_refuses_a_float_that_int64_cannot_hold(self, device):
+        d, t = dd.tensor([1, 2], device=device), torch.tensor([1, 2])
+        for value in (float("nan"), float("inf"), -float("inf"), 1e30, -1e30, 2.0**63):
+            with pytest.raises(RuntimeError):
+                t.fill_(value)
+            with pytest.raises(RuntimeError):
+                d.fill_(value)
+        with pytest.raises(OverflowError):
+            t.fill_(2**70)
+        with pytest.raises(OverflowError):
+            d.fill_(2**70)
+        assert d.tolist() == [1, 2] and d._version == 0
+        check(d.fill_(-(2.0**63)), t.fill_(-(2.0**63)))
+        b, tb = dd.tensor([True, False], device=device), torch.tensor([True, False])
+        check(b.fill_(float("nan")), tb.fill_(float("nan")))
+        f, tf = dd.tensor([1.0, 2.0], device=device), torch.tensor([1.0, 2.0])
+        check(f.fill_(float("inf")), tf.fill_(float("inf")))
+
+    def test_tensors_with_no_elements_take_any_write(self, device):
+        """A tensor with no elements has no overlap, whatever its strides are."""
+
+        def dfull(value, *shape):
+            return dd.full(shape, value, device=device)
+
+        def tfull(value, *shape):
+            return torch.full(shape, value)
+
+        for call in (
+            lambda m, x: x.add_(1),
+            lambda m, x: x.mul_(m(0.0, 3)),
+            lambda m, x: x.copy_(m(0.0, 0, 3)),
+            lambda m, x: x.fill_(2),
+            lambda m, x: x.__setitem__(slice(None), m(0.0, 3)),
+        ):
+            d, t = dd.zeros(1, 1, device=device).expand(0, 3), torch.zeros(1, 1).expand(0, 3)
+            both(lambda: call(dfull, d), lambda: call(tfull, t))
+            assert d._version == t._version == 1
+        d, t = dd.zeros(1, 1, device=device).expand(3, 0), torch.zeros(1, 1).expand(3, 0)
+        check(d.add_(1), t.add_(1))
+
+    def test_int64_overflow_wraps_in_place(self, device):
+        d, t = dd.tensor([2**62, 5], device=device), torch.tensor([2**62, 5])
+        check(d.add_(d.clone()), t.add_(t.clone()), exact=True)
+        check(d.mul_(8), t.mul_(8), exact=True)
+        check(d.sub_(2**62), t.sub_(2**62), exact=True)
+
     def test_setitem_with_slices(self, device):
         rng = random.Random(107)
         for _ in range(200):
@@ -2154,6 +2389,71 @@ class TestL20Reductions:
             for dim in [(0, 0), 3, (0, -3), -4]:
                 assert both(lambda: op(d, dim), lambda: op(t, dim)) is None
 
+    def test_amax_of_no_elements(self, device):
+        d, t = dd.zeros(0, 3, device=device), torch.zeros(0, 3)
+        for name in ("amax", "amin"):
+            for args in [((),), ([],), (None,), ()]:
+                with pytest.raises(RuntimeError):
+                    getattr(t, name)(*args)
+                with pytest.raises(RuntimeError):
+                    getattr(d, name)(*args)
+            for dim in (0, (0,), [0], (0, 1), -2):
+                with pytest.raises(IndexError):
+                    getattr(t, name)(dim)
+                with pytest.raises(IndexError):
+                    getattr(d, name)(dim)
+            for dim in (1, (1,), [-1]):
+                reduced_ok((getattr(d, name)(dim), getattr(t, name)(dim)))
+
+    def test_keepdim_needs_a_dim_in_sum_prod_mean(self, device):
+        d, t = pair(random.Random(115), (2, 3), device=device)
+        for name in ("sum", "prod", "mean"):
+            with pytest.raises(TypeError):
+                getattr(t, name)(keepdim=True)
+            with pytest.raises(TypeError):
+                getattr(d, name)(keepdim=True)
+            reduced_ok((getattr(d, name)(), getattr(t, name)()))
+        for name in ("sum", "mean", "amax", "amin", "all", "any"):
+            for args, kwargs in [((None,), {}), ((None, True), {}), ((), {"dim": None, "keepdim": True})]:
+                result = getattr(d, name)(*args, **kwargs), getattr(t, name)(*args, **kwargs)
+                reduced_ok(result)
+        for name in ("amax", "amin", "all", "any"):
+            reduced_ok((getattr(d, name)(keepdim=True), getattr(t, name)(keepdim=True)))
+        for args, kwargs in [((None,), {}), ((None, True), {}), ((), {"dim": None}), (((),), {}), (([0],), {})]:
+            assert both(lambda: d.prod(*args, **kwargs), lambda: t.prod(*args, **kwargs)) is None
+            with pytest.raises(TypeError):
+                d.prod(*args, **kwargs)
+
+    def test_dim_is_an_integer(self, device):
+        d, t = pair(random.Random(116), (2, 3), device=device)
+        one, tone = dd.tensor(1, device=device), torch.tensor(1)
+        zero, tzero = dd.tensor(0, device=device), torch.tensor(0)
+        for name in ("sum", "prod", "mean", "amax", "amin", "all", "any"):
+            for dim in (1.0, True, False, "a"):
+                with pytest.raises(TypeError):
+                    getattr(t, name)(dim)
+                with pytest.raises(TypeError):
+                    getattr(d, name)(dim)
+            reduced_ok((getattr(d, name)(one), getattr(t, name)(tone)))
+            if name != "prod":
+                for dim in ((True,), (1.0,)):
+                    with pytest.raises(TypeError):
+                        getattr(t, name)(dim)
+                    with pytest.raises(TypeError):
+                        getattr(d, name)(dim)
+                reduced_ok((getattr(d, name)((zero, 1)), getattr(t, name)((tzero, 1))))
+
+    def test_int64_sums_and_products_wrap(self, device):
+        data = [[2**62, 2**62, 2**62], [2**62, 4, 3]]
+        d, t = dd.tensor(data, device=device), torch.tensor(data)
+        for args in [(), (0,), (1,)]:
+            check(d.sum(*args), t.sum(*args), exact=True)
+            check(d.prod(*args), t.prod(*args), exact=True)
+        big = [2**24 + 1, 3, -(2**53) - 1]
+        d, t = dd.tensor(big, device=device), torch.tensor(big)
+        check(d.amax(), t.amax(), exact=True)
+        check(d.amin(), t.amin(), exact=True)
+
     def test_float32_sum_accumulates_in_float32(self, device):
         d = dd.tensor([16777216.0, 1.0, 1.0, 1.0], device=device)
         assert d.sum().item() == 16777216.0 and d.double().sum().item() == 16777219.0
@@ -2241,6 +2541,11 @@ MATMUL_BAD += [((5, 2, 3), (4, 3, 2)), ((5, 2, 3), (4,)), ((), (3,)), ((3,), ())
 
 class TestL22Matmul:
     lesson = "dyad-matmul"
+
+    def test_int64_overflow_wraps(self, device):
+        data = [[2**62, 3], [5, -(2**62)]]
+        d, t = dd.tensor(data, device=device), torch.tensor(data)
+        check(d @ d, t @ t, exact=True)
 
     @pytest.mark.parametrize("shapes", MATMUL_SHAPES)
     def test_cases(self, shapes, device):
@@ -2648,6 +2953,12 @@ class TestL25IndexPut:
                 both(lambda: getattr(d, method)(1, i, s), lambda: getattr(t, method)(1, ti, ts))
                 is None
             )
+
+    def test_put_add_wraps_int64(self, device):
+        d, t = dd.tensor([2**62, 1], device=device), torch.tensor([2**62, 1])
+        index, tindex = dd.tensor([0, 0, 1], device=device), torch.tensor([0, 0, 1])
+        source, tsource = dd.tensor([2**62, 2**62, 7], device=device), torch.tensor([2**62, 2**62, 7])
+        check(d.index_add_(0, index, source), t.index_add_(0, tindex, tsource), exact=True)
 
     def test_scatter_add_accumulates(self, device):
         d, t = dd.zeros(2, 3, device=device), torch.zeros(2, 3)

@@ -2,11 +2,13 @@ After this lesson your library can tell whether a tensor is laid out in row-majo
 
 ## What is already in your file
 
-The stubs stand under comment lines that name `dyad-contiguity`: `copy` in `PythonDevice`, after your `fill`, and three methods at the end of `Tensor`. They use:
+The stubs use:
 
 - `strided_positions(view)`, your walk of a view in row-major order;
 - the docstring of the kernel `copy(dst, src)` in `Device`, and `_PYTHON_TYPE`, the cast by typecode that `write` and `fill` apply;
 - `Tensor._operand()`, the `View` of a tensor, and `zeros`, which allocates a contiguous tensor.
+
+Search the file for the comment line `# ---- dyad-contiguity ----`: the stubs sit under it in two places.
 
 ## Mental model
 

@@ -9,7 +9,7 @@ From the earlier lessons, this one uses:
 - `device.write(buffer, position, value)`, which casts the value to the buffer's dtype and stores it;
 - the `_version` of a `Storage`, which has been 0 since the first lesson.
 
-The two stubs of this lesson are at the end of your `Tensor` class, under the comment line `# ---- dyad-write-element ----`.
+Search the file for the comment line `# ---- dyad-write-element ----`: the stubs sit under it in one place.
 
 ## Mental model
 

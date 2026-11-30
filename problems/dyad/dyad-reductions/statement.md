@@ -6,7 +6,9 @@ After this lesson your library reduces: `sum`, `prod`, `mean`, `amax`, `amin`, `
 - `unsqueeze`, `expand`, `full(shape, value, dtype=..., device=...)`, `clone`, `to`, `/`, and `!=`.
 - `_normalize_dim(dim, ndim)`, which wraps a negative axis, raises `IndexError` for one out of range, and for `ndim` 0 accepts 0 and -1.
 
-`amin` is given: it is `_reduce("minimum", self, dim, keepdim)`, the mirror of the `amax` you write.
+`amin` is given: it is `_reduce("minimum", self, dim, keepdim)`, the mirror of the `amax` you write. `_NO_DIM` is given too: the default of `dim` in `sum`, `prod`, and `mean`, which stands for a call without `dim`.
+
+Search the file for the comment line `# ---- dyad-reductions ----`: the stubs sit under it in three places.
 
 ## Mental model
 
@@ -41,19 +43,19 @@ def _reduction_dims(dim, ndim): ...
 def _reduce(op, t, dim, keepdim, initial=None): ...
 
 class Tensor:
-    def sum(self, dim=None, keepdim=False): ...
-    def prod(self, dim=None, keepdim=False): ...
-    def mean(self, dim=None, keepdim=False): ...
+    def sum(self, dim=_NO_DIM, keepdim=False): ...
+    def prod(self, dim=_NO_DIM, keepdim=False): ...
+    def mean(self, dim=_NO_DIM, keepdim=False): ...
     def amax(self, dim=(), keepdim=False): ...
     def all(self, dim=None, keepdim=False): ...
     def any(self, dim=None, keepdim=False): ...
 ```
 
-**The kernel `reduce(op, dst, src)`** sets element `i` of `dst` to `f(dst[i], src[i])` for every index `i`, with `f = BINARY_FUNCTIONS[op]`. The two views have one shape and each is walked by its own offset and strides. Where `dst` has a stride of 0 several indices are one cell, so the cell is read again at every step. Only the cells that `dst` covers change, and the kernel returns `None`.
+**The kernel `reduce(op, dst, src)`** sets element `i` of `dst` to `f(dst[i], src[i])` for every index `i`, with `f = BINARY_FUNCTIONS[op]`. The two views have one shape and each is walked by its own offset and strides. Where `dst` has a stride of 0 several indices are one cell, so the cell is read again at every step. Only the cells that `dst` covers change, and the kernel returns `None`. An int64 result that int64 cannot hold wraps around, as in `binary`: the kernel stores `_wrap_int64` of it.
 
-**`_reduction_dims(dim, ndim)`** returns the reduced axes as a sorted tuple of ints in `[0, ndim)`. `dim` is an int, a tuple or a list of ints, or `None`. `None` and an empty tuple or list mean every axis. An entry out of range raises `IndexError`, and an axis named twice, as in `(0, -2)` for two axes, raises `RuntimeError`. For `ndim` 0 the entries 0 and -1 are in range and the result is `()`.
+**`_reduction_dims(dim, ndim)`** returns the reduced axes as a sorted tuple of ints in `[0, ndim)`. `dim` is an int, a tuple or a list of ints, `None`, or `_NO_DIM`. `None`, `_NO_DIM`, and an empty tuple or list mean every axis. An entry out of range raises `IndexError`, and an axis named twice, as in `(0, -2)` for two axes, raises `RuntimeError`. For `ndim` 0 the entries 0 and -1 are in range and the result is `()`.
 
-**`_reduce(op, t, dim, keepdim, initial=None)`** returns the reduction of `t` over `dim` as a new contiguous tensor that owns its storage, with the dtype and device of `t`. Keep the name and the signature: the given `amin` calls it. Its shape is the shape of `t` without the reduced axes, or with each of them at size 1 when `keepdim` is true. One call of the `reduce` kernel does the folding, and no element is read on the host. With `initial=None` the result is the fold of the elements alone, and a reduced axis of size 0 raises: `RuntimeError` when `dim` is `None` or `()`, and `IndexError` otherwise.
+**`_reduce(op, t, dim, keepdim, initial=None)`** returns the reduction of `t` over `dim` as a new contiguous tensor that owns its storage, with the dtype and device of `t`. Keep the name and the signature: the given `amin` calls it. Its shape is the shape of `t` without the reduced axes, or with each of them at size 1 when `keepdim` is true. One call of the `reduce` kernel does the folding, and no element is read on the host. With `initial=None` the result is the fold of the elements alone, and a reduced axis of size 0 raises `IndexError`.
 
 The six methods:
 
@@ -68,8 +70,6 @@ The six methods:
 
 - `sum` and `prod` cast a bool or int64 tensor to int64 first. `all` and `any` cast to bool first, so every nonzero element, a nan included, counts as true.
 - `mean` is the sum divided by the number of elements folded into each result element: the product of the reduced sizes.
-- `prod` takes one axis, an int, or no `dim` for every axis. A tuple or a list raises `TypeError`.
-- `all` and `any` with an empty tuple or list reduce nothing, unlike the others: the result is `self != 0`.
 - A nan among the elements folded by `amax` or `amin` is the result.
 
 ## Example
@@ -102,13 +102,12 @@ x.sum(dim=0)
 
 - Results are compared with PyTorch 2.15 on shape, dtype, and values, on strided and expanded tensors of every dtype. The kernel is also called directly, with destinations that have offsets, strides of 0, and start values that are not 0.
 - Float test values are multiples of 0.125, so a float32 sum is exact in any order, and `sum`, `amax`, `amin`, `all`, and `any` are compared exactly. PyTorch adds in blocks, not in the order of a simple loop, and on other values the two would differ in the last bits. `mean` and `prod` are compared within $2 \cdot 10^{-6}$ (float32) and $10^{-12}$ (float64), relative.
-- Integer sums and products stay inside int64.
 - On a device that counts calls, each reduction is one `reduce` call and reads no element. The tests also run on a device with opaque buffers.
-- `dim` is an int or a tuple or list of ints. `sum`, `prod`, and `mean` are not called with `keepdim=True` and no `dim`, and `prod` is not called with `dim=None`: PyTorch's argument parser refuses both.
+- The tests leave out inputs that PyTorch's reductions each treat in their own way: `prod` gets an int or no `dim`; `sum`, `prod`, and `mean` get `keepdim` only with a `dim`; `all` and `any` get no empty tuple or list; `amax` and `amin` of a tensor with no elements get an int or a tuple that names axes.
 - No NumPy and no PyTorch in your file.
 
 ## Why this matters
 
 PyTorch builds a reduction this way. It allocates the result, views it with the input's shape and a stride of 0 on each reduced axis, and hands both to the iterator that runs every elementwise operation. Nothing in the loop is special to reductions.
 
-The pairing with broadcasting goes further than the layout. When autograd differentiates through an `expand`, the gradient of the one stored cell is the sum over all the indices that showed it, and the gradient of a `sum` is an `expand`. The `nabla` module uses both directions.
+When autograd differentiates through an `expand`, the gradient of the one stored cell is the sum over all the indices that showed it, and the gradient of a `sum` is an `expand`. The `nabla` module uses both directions.

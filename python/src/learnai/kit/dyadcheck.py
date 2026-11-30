@@ -107,25 +107,47 @@ def pair(dd: Any, data: Any, dtype: Any = "float32", device: Any = None) -> tupl
 
 
 def random_pair(
-    dd: Any, rng: random.Random, shape: Sequence[int], dtype: Any = "float32", device: Any = None
+    dd: Any,
+    rng: random.Random,
+    shape: Sequence[int],
+    dtype: Any = "float32",
+    device: Any = None,
+    draw: Callable[[random.Random, int, Any], list[Any]] | None = None,
 ) -> tuple[Any, Any]:
-    """A contiguous tensor of ``shape`` with random elements, in ``dd`` and in torch."""
-    return pair(dd, nest(values(rng, math.prod(shape), dtype), shape), dtype, device)
+    """A contiguous tensor of ``shape`` with random elements, in ``dd`` and in torch.
+
+    ``draw(rng, n, dtype)`` returns the ``n`` elements; the default is ``values``. A
+    lesson whose results depend on the values (sums that must be exact, say) passes
+    its own. A shape with a 0 in it gives a tensor of that shape with no elements:
+    nested lists cannot say ``(0, 3)``, so the record is laid over an empty storage.
+    """
+    shape = tuple(shape)
+    if 0 in shape:
+        t = torch.zeros(shape, dtype=torch_dtype(dtype))
+        return raw_pair(dd, [], shape, tuple(t.stride()), 0, dtype, device)[0], t
+    flat = (draw or values)(rng, math.prod(shape), dtype)
+    return pair(dd, nest(flat, shape), dtype, device)
 
 
 def strided_pair(
-    dd: Any, rng: random.Random, shape: Sequence[int], dtype: Any = "float32", device: Any = None
+    dd: Any,
+    rng: random.Random,
+    shape: Sequence[int],
+    dtype: Any = "float32",
+    device: Any = None,
+    draw: Callable[[random.Random, int, Any], list[Any]] | None = None,
 ) -> tuple[Any, Any]:
     """Like ``random_pair``, but both are permuted, stepped views with a nonzero offset.
 
     Needs slicing and ``permute`` in the library (lesson ``dyad-permute-squeeze`` on).
+    ``draw`` is that of ``random_pair``.
     """
     if not shape:
-        return random_pair(dd, rng, shape, dtype, device)
+        return random_pair(dd, rng, shape, dtype, device, draw)
     order = list(range(len(shape)))
     rng.shuffle(order)
     big = [2 * shape[axis] + 1 for axis in order]
-    d, t = random_pair(dd, rng, big, dtype, device)
+    d, t = random_pair(dd, rng, big, dtype, device, draw)
     steps = (slice(1, None, 2),) * len(shape)
     back = [order.index(axis) for axis in range(len(shape))]
     return d[steps].permute(*back), t[steps].permute(*back)

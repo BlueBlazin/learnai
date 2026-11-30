@@ -8,6 +8,8 @@ The stub of `expand` is at the end of `Tensor` and the three functions are at th
 - `_unpack(args)` (given), which accepts sizes as separate arguments or as one tuple or list and raises `TypeError` when there are none.
 - The record of a tensor: `shape`, `_strides`, `_offset`.
 
+Search the file for the comment line `# ---- dyad-expand-broadcast ----`: the stubs sit under it in two places.
+
 ## Mental model
 
 Broadcasting lets tensors of different shapes be the operands of one operation. It has two parts: a rule on shapes, and one value of a stride.

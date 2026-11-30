@@ -11,6 +11,8 @@ The two stubs of this lesson are at the end of your `Tensor` class, under the co
 
 One given helper is new. `_has_tensor_index(index)` tells whether an index tuple holds a list, a tuple, or an index tensor. That kind of indexing copies elements and belongs to a later lesson.
 
+Search the file for the comment line `# ---- dyad-index-views ----`: the stubs sit under it in one place.
+
 ## Mental model
 
 The record of a tensor says which cells of the storage it covers: start at the offset, and for each axis take `shape[d]` steps of `strides[d]` cells. A **view** is another record over the same storage. Basic indexing never needs anything else, because what an index selects is again a regular grid of cells:

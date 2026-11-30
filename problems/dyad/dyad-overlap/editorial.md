@@ -12,6 +12,8 @@ The invariant behind the dense test: after the axes with the smallest strides ha
 
 ```python
 def _is_non_overlapping_and_dense(t):
+    if 0 in t.shape:
+        return True
     expected = 1
     for stride, size in sorted((s, n) for n, s in zip(t.shape, t._strides) if n >= 2):
         if stride != expected:
@@ -20,15 +22,15 @@ def _is_non_overlapping_and_dense(t):
     return True
 ```
 
-Sorting the `(stride, size)` pairs puts the fastest axis first. A 0-d tensor and a tensor whose axes all have size 1 leave nothing to test and are dense. Two axes with the same stride cannot both pass, because the second one would need the first stride times a size of 2 or more.
+Sorting the `(stride, size)` pairs puts the fastest axis first. A 0-d tensor and a tensor whose axes all have size 1 leave nothing to test and are dense. A tensor with no elements has no cell to share, and PyTorch answers `True` for it before any stride is read. Two axes with the same stride cannot both pass, because the second one would need the first stride times a size of 2 or more.
 
 ```python
 def _check_no_internal_overlap(t):
-    if any(stride == 0 and size > 1 for size, stride in zip(t.shape, t._strides)):
+    if 0 not in t.shape and any(s == 0 and n > 1 for n, s in zip(t.shape, t._strides)):
         raise RuntimeError(...)
 ```
 
-A dense tensor has no stride 0 on an axis of two or more, so the "no" answer and the "too hard" answer need not be told apart here: both return.
+A dense tensor with elements has no stride 0 on an axis of two or more, so the "no" answer and the "too hard" answer need not be told apart there: both return. An empty tensor is the exception. `dd.zeros(1, 1).expand(0, 3)` has strides `(0, 0)` and an axis of size 3, and it is dense, so the test for elements comes first.
 
 ```python
 def _check_no_partial_overlap(dst, src):
@@ -58,6 +60,8 @@ The test `dst is src` mirrors PyTorch and changes no answer: one tensor passed t
 - **Counting cells of the storage** (`internal_by_storage_size`). "More elements than the storage has cells" catches `dd.tensor([1.0, 2.0, 3.0]).expand(2, 3)` and misses the same expansion of a row of a larger tensor.
 - **Equal blocks always pass** (`partial_equal_blocks_pass`). `x` and `x.mT` cover the same twelve cells. Element `(0, 1)` of `x` is cell 1, and of `x.mT` cell 4.
 - **Equal blocks compared by shape** (`partial_equal_blocks_by_shape`). For a square tensor and its transpose the shapes agree and the strides do not.
+- **Equal blocks compared by shape and strides** (`partial_equal_blocks_need_equal_shapes`). `v.view(6, 1)` and its `.mT` have the shapes `(6, 1)` and `(1, 6)` and the same strides `(1, 1)`. PyTorch compares the strides and nothing else.
+- **An empty tensor tested by its strides** (`empty_tested_by_strides`). A record with a 0 in its shape and odd strides is still dense, and a stride of 0 next to an axis of size 3 shares nothing when there is no element.
 - **Only an input behind the output refused** (`partial_only_input_behind`). A loop that runs forward only harms an input that starts before the output. PyTorch promises no order for its loops and refuses both directions.
 - **Touching blocks refused** (`partial_touching_blocks`). The ranges are half-open.
 - **No dense test before the ranges** (`partial_without_dense_test`). For `v[::2]` the range from the offset over `numel()` cells is not what the view covers.
@@ -75,4 +79,4 @@ Put your three functions beside `aten/src/ATen/MemoryOverlap.cpp` and `_compute_
 - **The same dense test.** PyTorch sorts a permutation of the axes by stride, with the comment "leaving 0 and 1 sized dims at the end of the array", and walks it with a variable named `require_stride`.
 - **A cached flag.** PyTorch does not run the test when the check is made. `TensorImpl` computes the flag whenever sizes and strides are set and stores it next to the contiguity flag, as `is_contiguous_ || compute_non_overlapping_and_dense()`. That "or" is why an empty tensor is dense in PyTorch whatever its strides: an empty tensor is contiguous.
 - **Bytes, not elements.** The ranges in `get_overlap_status` are byte addresses: the data pointer, and that plus `numel() * itemsize()`. A comment there says that comparing storages and not raw pointers "reduces precision".
-- **Where it is called.** `TensorIteratorBase::compute_mem_overlaps` in `aten/src/ATen/TensorIterator.cpp` asserts no internal overlap for each output, and no partial overlap for each pair of an output and an input that is not the same tensor object. It is the first step of building the iterator, before shapes are broadcast, and an operation can switch it off. The next lesson meets one that does.
+- **Where it is called.** `TensorIteratorBase::compute_mem_overlaps` in `aten/src/ATen/TensorIterator.cpp` asserts no internal overlap for each output, and no partial overlap for each pair of an output and an input that is not the same tensor object. `TensorIteratorBase::build` calls it third, after `populate_operands` and `mark_outputs` and before `compute_shape` broadcasts the shapes, and an operation can switch it off. The next lesson meets one that does.

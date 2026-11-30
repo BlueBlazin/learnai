@@ -11,6 +11,8 @@ The four stubs are module functions under the comment line `# ---- dyad-factorie
 
 One definition arrives complete with this lesson: **`Tensor._operand()`** returns the `View` of a tensor, which is its storage's buffer and its own offset, shape, and strides. It is how the front end hands a tensor to a kernel.
 
+Search the file for the comment line `# ---- dyad-factories ----`: the stubs sit under it in one place.
+
 ## Mental model
 
 A factory does three things: it turns its arguments into a shape and a dtype, allocates a storage of exactly that many cells, and sets the cells. The third step belongs to the device. The front end builds the tensor, calls `_operand()` on it, and passes the record to a kernel. It never indexes a buffer, so the same factory works on a device whose buffers are not Python objects.

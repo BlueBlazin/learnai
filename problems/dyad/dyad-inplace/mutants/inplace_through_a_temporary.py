@@ -1,4 +1,4 @@
-# BUG: the result is computed out of place into a new tensor and then copied into the tensor: the values are right, but a result is allocated and two kernels run where one binary call into the tensor's own cells is asked for.
+# BUG: the result is always computed out of place into a new tensor and then copied into the tensor: the values are right, but a result is allocated and two kernels run where one binary call into the tensor's own cells is asked for.
 # ruff: noqa: F821
 def _inplace_op(op, t, other):
     dtype = result_type(t, other)
@@ -17,13 +17,13 @@ def _inplace_op(op, t, other):
         if broadcast_shapes(t.shape, other.shape) != t.shape:
             raise RuntimeError(f"output with shape {list(t.shape)} doesn't match the broadcast shape")
         _check_no_partial_overlap(t, other)
-        other = other.to(t.dtype)
     else:
         device = t._storage.device
         other = tensor(other, dtype=t.dtype, device=device)
     _check_no_internal_overlap(t)
-    result = zeros(t.shape, dtype=t.dtype, device=device)
-    device.binary(op, result._operand(), t._operand(), other.expand(t.shape)._operand())
+    result = zeros(t.shape, dtype=dtype, device=device)
+    left, right = t.to(dtype), other.to(dtype).expand(t.shape)
+    device.binary(op, result._operand(), left._operand(), right._operand())
     device.copy(t._operand(), result._operand())
     t._storage._version += 1
     return t

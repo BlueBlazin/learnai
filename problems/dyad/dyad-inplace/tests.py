@@ -6,16 +6,14 @@ before the write, are compared with PyTorch's on dtype, shape, values, and `_ver
 the record of the tensor written to must be what it was. A refused operation must leave
 the cells and `_version` alone.
 
-Tolerances. In-place `+`, `-`, `*`, `/` are compared exactly, with one exception: a
-float32 destination with a float64 tensor operand is compared within `dc.tolerance`,
-because PyTorch computes in float64 and casts the result, and dyad casts the operand
-first (the statement says so). `fill_`, `copy_`, and assignment store values and are
-exact.
+Tolerances. Everything is compared exactly: in-place `+`, `-`, `*`, `/` (a float32
+destination with a float64 tensor operand included, which both libraries compute in
+float64 and cast once), and `fill_`, `copy_`, and assignment, which store values.
 
-Values stored fit the dtype of the destination. `copy_` gets a tensor. No in-place
-write goes to a tensor that has no elements and a stride of 0 (the statement says why).
-A value with more axes than the view it is assigned to must raise RuntimeError in dyad,
-where PyTorch drops leading axes of size 1: that one check is not made against PyTorch.
+Values stored fit the dtype of the destination, and `copy_` gets a tensor. Where an
+assignment is let through although its value shares cells with the view, it is compared
+only when the result does not depend on the order of the loop (`x[:] = x[0]`: row 0 is
+only ever overwritten with itself).
 
 Which case is written for which mutant:
     cast_not_checked, div_rule_forgotten, bool_sub_allowed   worked_example / arithmetic
@@ -27,6 +25,11 @@ Which case is written for which mutant:
     setitem_counts_twice                                     worked_example, assignment
     expanded_write_allowed, fill_refuses_expanded            worked_example, overlaps
     partial_overlap_not_checked, copy_checks_missing         worked_example, overlaps
+    copy_checks_the_expanded_source                          worked_example, overlaps
+    assignment_is_plain_copy                                 worked_example, assignment
+    assignment_keeps_leading_ones                            assignment
+    fill_with_a_tensor_unchecked                             overlaps
+    wider_operand_cast_first                                 arithmetic, kernel_calls
     inplace_through_a_temporary                              kernel_calls
 """
 
@@ -45,6 +48,11 @@ PATH = (
     "an in-place operation casts the other operand to the dtype of the tensor, broadcasts "
     "it to the tensor's shape, and writes the result into the tensor's own cells with one "
     "binary kernel call whose destination is also its left operand"
+)
+WIDER = (
+    "when the result type is wider than the tensor (float64 for a float32 tensor and a "
+    "float64 tensor operand) the result is computed out of place in the result type, by "
+    "_binary_op(op, t, other), and one copy casts it into the tensor"
 )
 CAST = (
     "the result type of an in-place operation (float32 for div of non-floats) must not "
@@ -78,21 +86,24 @@ COPY = (
     "dtype, from any dtype to any dtype, with no rule about result types"
 )
 ASSIGN = (
-    "x[index] = value makes the view x[index] and then copies a tensor value into it "
-    "(copy_) or fills it with a number (fill_)"
+    "x[index] = value makes the view x[index] and then writes a tensor value into it "
+    "with _copy_to, or fills it with a number (fill_)"
 )
-MORE_AXES = (
-    "a value with more axes than the view x[index] raises RuntimeError in dyad (PyTorch "
-    "drops leading axes of size 1)"
+COPY_TO = (
+    "_copy_to(dst, src): equal shapes are dst.copy_(src); otherwise a 0-d src fills, "
+    "dst.fill_(src); otherwise the leading axes of size 1 are dropped from src, the rest "
+    "is expanded to the shape of dst, and dst.copy_ gets that view, so the overlap check "
+    "sees the stretched view"
 )
 INTERNAL = (
-    "add_, sub_, mul_, div_, copy_, and assignment of a tensor refuse a destination with "
-    "stride 0 on an axis of 2 or more (_check_no_internal_overlap); fill_, zero_, and "
-    "assignment of a number do not check"
+    "add_, sub_, mul_, div_, copy_, fill_ with a tensor, and assignment of a tensor refuse "
+    "a destination with stride 0 on an axis of 2 or more (_check_no_internal_overlap); "
+    "fill_ with a number, zero_, and assignment of a number do not check"
 )
 PARTIAL = (
     "an operand that partly overlaps the destination is refused by "
-    "_check_no_partial_overlap(destination, operand) before anything is written"
+    "_check_no_partial_overlap(destination, operand) before anything is written; copy_ "
+    "checks its source as it was passed, before it is broadcast"
 )
 LATER = (
     "an index that holds a list or a tensor raises NotImplementedError in __setitem__, "
@@ -100,8 +111,9 @@ LATER = (
 )
 COST = (
     "an in-place operation allocates no result: x.add_(y) is one binary kernel call, plus "
-    "one copy when a tensor y is cast; fill_ is one fill; copy_ and x[index] = tensor are "
-    "one copy"
+    "one copy when a tensor y is cast (a float64 y into a float32 x is the exception: two "
+    "copies and one binary); fill_ with a number is one fill; copy_ and x[index] = tensor "
+    "are one copy"
 )
 
 OPS = {
@@ -232,6 +244,10 @@ def worked_example(ctx):
     inplace(dd, f"col.fill_(0) {names}", lambda k: col[k].fill_(0), col, root, FILL, views=[x])
     ran = inplace(dd, f"x[1:].add_(x[:-1]) {names}", lambda k: x[k][1:].add_(x[k][:-1]), x, root, PARTIAL, views=[col], returns_self=False)
     check.that(not ran, "the test is wrong: PyTorch allows x[1:].add_(x[:-1])")
+    ran = inplace(dd, f"x.copy_(x[0]) {names}", lambda k: x[k].copy_(x[k][0]), x, root, PARTIAL, views=[col])
+    check.that(not ran, "the test is wrong: PyTorch allows x.copy_(x[0])")
+    ran = inplace(dd, f"`x[:] = x[0]` {names}", lambda k: store(x[k], slice(None), x[k][0]), x, root, COPY_TO, views=[col], returns_self=False)
+    check.that(ran, "the test is wrong: PyTorch refuses x[:] = x[0]")
     e = (x[0][0].expand(2, 4), x[1][0].expand(2, 4))
     ran = inplace(dd, f"x[0].expand(2, 4).mul_(2) {names}", lambda k: e[k].mul_(2), e, root, INTERNAL, views=[x])
     check.that(not ran, "the test is wrong: PyTorch allows mul_ on an expanded tensor")
@@ -258,8 +274,9 @@ def arithmetic(ctx):
                 x, root = view_pair(dd, rng, left)
                 y = dc.strided_pair(dd, rng, shape, right)
                 what = f"x.{name}(y) with x = {text(x[1])} and y = {text(y[1])}"
-                exact = not (left == "float32" and right == "float64")
-                inplace(dd, what, lambda k, x=x, y=y, op=op: op(x[k], y[k]), x, root, rule, exact=exact)
+                if left == "float32" and right == "float64" and shape:
+                    rule = WIDER
+                inplace(dd, what, lambda k, x=x, y=y, op=op: op(x[k], y[k]), x, root, rule)
                 if left == "bool":
                     dc.check(root[0].long(), root[1].long(), f"x.long() after {what}", exact=True, rule=BOOL)
         for left in NAMES:
@@ -408,12 +425,29 @@ def assignment(ctx):
         what = f"`x[{show(index)}] = value` with x of shape (3, 4) and value of shape {shape}"
         ran = inplace(dd, what, lambda k, i=index, v=value: store(x[k], i, v[k]), x, x, ASSIGN, returns_self=False)
         check.that(not ran, f"the test is wrong about {what}")
-    for index, shape in [(0, (1, 4)), ((0, 1), (1,)), ((full, 1), (1, 1, 3))]:
+    # Leading axes of size 1 are dropped from the value, and what is left is expanded to the view.
+    for index, shape, wanted in [
+        (0, (1, 4), True), ((0, 1), (1,), True), ((0, 1), (1, 1), True), ((full, 1), (1, 1, 3), True),
+        (0, (1, 1, 4), True), (0, (1, 1), True), (full, (1, 4), True), (full, (1, 3, 1), True),
+        (full, (1,), True), (slice(0, 1), (4,), True), ((full, slice(0, 1)), (1, 1, 1), True),
+        (0, (1, 3), False), (0, (2, 4), False), (0, (4, 1), False), ((0, 1), (1, 2), False),
+        (full, (1, 4, 1), False),
+    ]:  # fmt: skip
+        for dtype in ("float32", "int64"):
+            x = dc.random_pair(dd, rng, (3, 4))
+            value = dc.random_pair(dd, rng, shape, dtype)
+            what = f"`x[{show(index)}] = value` with x of shape (3, 4) and value of shape {shape}"
+            ran = inplace(dd, what, lambda k, x=x, i=index, v=value: store(x[k], i, v[k]), x, x, COPY_TO, returns_self=False)
+            check.that(ran is wanted, f"the test is wrong about {what}")
+    # _copy_to called directly, as __setitem__ calls it.
+    x = dc.random_pair(dd, rng, (3, 4))
+    for shape in [(3, 4), (4,), (1, 1, 4), (3, 1), (), (1,)]:
         value = dc.random_pair(dd, rng, shape)
-        what = f"`x[{show(index)}] = value` with x of shape (3, 4) and value of shape {shape}"
-        before = repr(x[0].tolist()), x[0]._version
-        expect(RuntimeError, lambda i=index, v=value: store(x[0], i, v[0]), what, MORE_AXES)
-        check.that((repr(x[0].tolist()), x[0]._version) == before, f"x after {what}, which raises: expected x and `_version` unchanged; {REFUSED}")
+        before = x[0]._version
+        dd._copy_to(x[0], value[0])
+        x[1][:] = value[1]
+        dc.check(x[0], x[1], f"_copy_to(x, value) with x of shape (3, 4) and value of shape {shape}", exact=True, rule=COPY_TO)
+        check.that(x[0]._version == before + 1, f"`_version` after _copy_to(x, value): expected {before + 1}, got {x[0]._version}; {VERSION}")
 
 
 @case("an index with a list or a tensor: NotImplementedError until Writing with Index Tensors", public=True)
@@ -469,6 +503,10 @@ def overlaps(ctx):
         ("`e[0] = 5.0`", lambda e, y: store(e, 0, 5.0), True),
         ("`e[0, 2] = 5.0`", lambda e, y: store(e, (0, 2), 5.0), True),
         ("`e[0, 2] = y[0]`", lambda e, y: store(e, (0, 2), y[0]), True),
+        # A 0-d tensor fills, and fill_ with a tensor is a copy_ in PyTorch: it checks.
+        ("e.fill_(y[0])", lambda e, y: e.fill_(y[0]), False),
+        ("`e[:] = y[0]`", lambda e, y: store(e, slice(None), y[0]), False),
+        ("`e[...] = y[1]`", lambda e, y: store(e, Ellipsis, y[1]), False),
     ]
     layouts = [
         ("x[1].expand(2, 4)", lambda t: t[1].expand(2, 4), True),
@@ -485,6 +523,21 @@ def overlaps(ctx):
             ran = inplace(dd, what, lambda k, e=e, y=y, call=call: call(e[k], y[k]), e, x, INTERNAL,
                           returns_self=not name.startswith("`"))  # fmt: skip
             check.that(ran is (allowed or not shares), f"the test is wrong about {what}")
+    # A tensor with no elements shares nothing, whatever its strides are: every write is allowed.
+    for name, call in [
+        ("e.add_(1)", lambda e, y: e.add_(1)),
+        ("e.mul_(y)", lambda e, y: e.mul_(y)),
+        ("e.copy_(y)", lambda e, y: e.copy_(y)),
+        ("`e[:] = y`", lambda e, y: store(e, slice(None), y)),
+        ("e.fill_(y[0])", lambda e, y: e.fill_(y[0])),
+        ("e.zero_()", lambda e, y: e.zero_()),
+    ]:
+        x, y = fresh()
+        e = (x[0][:1].expand(0, 4), x[1][:1].expand(0, 4))
+        what = f"{name} with e = x[:1].expand(0, 4), strides (0, 1) and no elements ({names})"
+        ran = inplace(dd, what, lambda k, e=e, y=y, call=call: call(e[k], y[k]), e, x, INTERNAL,
+                      returns_self=not name.startswith("`"))  # fmt: skip
+        check.that(ran, f"the test is wrong about {what}")
     # Overlapping windows are too hard to decide and are let through. What add_ leaves in
     # the shared cells depends on the order of the loop, so only fill_ is compared.
     for name, call, compare in [
@@ -505,6 +558,10 @@ def overlaps(ctx):
         ("v[1:].copy_(v[:-1])", lambda v: v[1:].copy_(v[:-1]), False, True),
         ("`v[1:] = v[:-1]`", lambda v: store(v, slice(1, None), v[:-1]), False, True),
         ("v.add_(v[2])", lambda v: v.add_(v[2]), False, True),
+        # copy_ checks the source as it was passed: a 0-d view of v is a block inside v.
+        ("v.copy_(v[2])", lambda v: v.copy_(v[2]), False, True),
+        ("v[2:].copy_(v[3])", lambda v: v[2:].copy_(v[3]), False, True),
+        ("v[2:].copy_(v[:1])", lambda v: v[2:].copy_(v[:1]), True, True),
         ("v.sub_(v)", lambda v: v.sub_(v), True, True),
         ("v.add_(v[:])", lambda v: v.add_(v[:]), True, True),
         ("v.copy_(v[:])", lambda v: v.copy_(v[:]), True, True),
@@ -519,6 +576,31 @@ def overlaps(ctx):
     ]:
         v = (dd.arange(6.0) + 1, torch.arange(6.0) + 1)
         ran = inplace(dd, f"{name} {v6}", lambda k, call=call, v=v: call(v[k]), v, v, PARTIAL, returns_self=False, values=compare)
+        check.that(ran is wanted, f"the test is wrong about {name}")
+    # Assignment expands the value before copy_ checks it, and a stretched view is too hard
+    # to decide: what copy_ refuses, assignment lets through.
+    x34 = "with x = dd.arange(12.0).view(3, 4) + 1 and v = dd.arange(6.0) + 1"
+    for name, call, wanted in [
+        ("`x[:] = x[0]`", lambda x, v: store(x, slice(None), x[0]), True),
+        ("x.copy_(x[0])", lambda x, v: x.copy_(x[0]), False),
+        ("`x[0:1] = x[0]`", lambda x, v: store(x, slice(0, 1), x[0]), True),
+        ("x[0:1].copy_(x[0])", lambda x, v: x[0:1].copy_(x[0]), False),
+        ("`x[1:] = x[0]`", lambda x, v: store(x, slice(1, None), x[0]), True),
+        ("`x[:] = x[1]`", lambda x, v: store(x, slice(None), x[1]), True),
+        ("`x[:, 1:] = x[:, :1]`", lambda x, v: store(x, (slice(None), slice(1, None)), x[:, :1]), True),
+        ("`x[0] = x[:1]`", lambda x, v: store(x, 0, x[:1]), True),
+        ("x[0].copy_(x[:1])", lambda x, v: x[0].copy_(x[:1]), False),
+        ("`v[:] = v[2]`", lambda x, v: store(v, slice(None), v[2]), True),
+        ("`x[:] = x[1, 2]`", lambda x, v: store(x, slice(None), x[1, 2]), True),
+        ("`x[:] = x`", lambda x, v: store(x, slice(None), x), True),
+        # Equal shapes: nothing is expanded, and copy_ refuses as usual.
+        ("`x[1:] = x[:-1]`", lambda x, v: store(x, slice(1, None), x[:-1]), False),
+        ("`v[1:] = v[:-1]`", lambda x, v: store(v, slice(1, None), v[:-1]), False),
+    ]:
+        x = (dd.arange(12.0).view(3, 4) + 1, torch.arange(12.0).view(3, 4) + 1)
+        v = (dd.arange(6.0) + 1, torch.arange(6.0) + 1)
+        target = v if "v[" in name else x
+        ran = inplace(dd, f"{name} {x34}", lambda k, call=call, x=x, v=v: call(x[k], v[k]), target, target, COPY_TO if name.startswith("`") else PARTIAL, returns_self=False)
         check.that(ran is wanted, f"the test is wrong about {name}")
     m = "with m = dd.arange(9.0).view(3, 3)"
     for name, call, wanted in [
@@ -551,7 +633,7 @@ def kernel_calls(ctx):
         ("x.add_(2.5)", lambda k: x[k].add_(2.5), {"binary": 1}, 1),
         ("x.mul_(y) (both float32)", lambda k: x[k].mul_(y[k]), {"binary": 1}, 0),
         ("x.sub_(i) (int64 into float32)", lambda k: x[k].sub_(i[k]), {"copy": 1, "binary": 1}, 1),
-        ("x.div_(wide) (float64 into float32)", lambda k: x[k].div_(wide[k]), {"copy": 1, "binary": 1}, 1),
+        ("x.div_(wide) (float64 into float32: computed in float64 and cast back)", lambda k: x[k].div_(wide[k]), {"copy": 2, "binary": 1}, 2),
         ("x[1:, ::2].add_(x[0, :2])", lambda k: part[k].add_(x[k][0, :2]), {"binary": 1}, 0),
         ("`x += y`", lambda k: x[k].__iadd__(y[k]), {"binary": 1}, 0),
         ("x.fill_(7)", lambda k: x[k].fill_(7), {"fill": 1}, 0),
@@ -560,6 +642,8 @@ def kernel_calls(ctx):
         ("x.copy_(y)", lambda k: x[k].copy_(y[k]), {"copy": 1}, 0),
         ("x.copy_(i) (int64 into float32)", lambda k: x[k].copy_(i[k]), {"copy": 1}, 0),
         ("`x[1:] = y`", lambda k: store(x[k], slice(1, None), y[k]), {"copy": 1}, 0),
+        ("`x[:] = x[0]`", lambda k: store(x[k], slice(None), x[k][0]), {"copy": 1}, 0),
+        ("`x[1] = scalar` (a 0-d tensor fills)", lambda k: store(x[k], 1, scalar[k]), {"fill": 1, "read": 1}, 0),
         ("`x[:, 1] = 2.0`", lambda k: store(x[k], (slice(None), 1), 2.0), {"fill": 1}, 0),
         ("`x[0, 1] = 2.0`", lambda k: store(x[k], (0, 1), 2.0), {"write": 1}, 0),
     ]:
@@ -573,7 +657,7 @@ def kernel_calls(ctx):
             f"{what}\n  all calls  {dict(device.calls)}\n",
         )
         call(1)
-        dc.check(x[0], x[1], f"{what} on the counting device", exact="wide" not in what, rule=PATH)
+        dc.check(x[0], x[1], f"{what} on the counting device", exact=True, rule=PATH)
 
 
 @case("in-place operations on a device with opaque buffers")
@@ -615,6 +699,8 @@ def random_cases(ctx):
         else:
             shape = tuple(target.shape[rng.randint(0, target.dim()) :])
             shape = tuple(1 if rng.random() < 0.2 else n for n in shape)
+            if rng.random() < 0.25:
+                shape = (1,) * rng.randint(1, 2) + shape  # leading axes of size 1 are dropped
             value = dc.random_pair(dd, rng, shape, rng.choice(NAMES))
         what = f"`x[{show(index)}] = value` with x = {text(root[1])} and value = {text(value[1])}"
         ran = inplace(dd, what, lambda k, i=index, v=value, root=root: store(root[k], i, v[k]), root, root, ASSIGN, returns_self=False)

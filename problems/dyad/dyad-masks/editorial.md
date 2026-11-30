@@ -39,12 +39,14 @@ def masked_fill(self, mask, value):
     if mask.dtype is not bool:
         raise RuntimeError(...)
     if isinstance(value, Tensor):
+        if value.ndim != 0:
+            raise RuntimeError(...)
         value = value.item()
     value = tensor(value, dtype=self.dtype, device=self._storage.device)
     return where(mask, value, self)
 ```
 
-The value is a 0-d tensor of the dtype of `self`, so `result_type` inside `where` is that dtype and nothing is promoted. `2.7` was already truncated to 2 when the 0-d int64 tensor was made.
+The value is a 0-d tensor of the dtype of `self`, so `result_type` inside `where` is that dtype and nothing is promoted. A value tensor with axes is refused before `where` could broadcast it: `masked_fill` fills with one value, and a tensor of values is what `where` is for. `2.7` was already truncated to 2 when the 0-d int64 tensor was made.
 
 ```python
 def nonzero(self):
@@ -66,11 +68,14 @@ def nonzero(self):
 - **A condition that is cast** (`where_casts_condition`). Accepting an int64 condition hides the bug where the operands were passed in the wrong order.
 - **A fill value that promotes** (`masked_fill_promotes`). Passing the Python number straight to `where` turns an int64 tensor filled with `2.7` into float32.
 - **`where` arguments swapped** (`masked_fill_inverted`). The value lands where the mask is false.
+- **A value that is broadcast** (`masked_fill_broadcasts_value`). Passing a value tensor on to `where` accepts `x.masked_fill(mask, row)` and fills each column with another number. PyTorch refuses every value tensor that has an axis.
+- **The device of the condition** (`where_device_of_condition`). Taking the device from the condition alone skips the check that all three are on one device, and the kernel is handed a buffer of another device.
 - **Filling in place** (`masked_fill_in_place`). Handing the record of `self` to the kernel as the destination is PyTorch's `masked_fill_`, another operation. The caller's tensor changes under a name that promises a copy.
 - **Storage order** (`nonzero_reads_storage_order`). Downloading the storage of `self` and unraveling positions is right for a tensor that owns a contiguous storage and wrong for every view. The intuition check is this case.
 - **One row per axis** (`nonzero_transposed`). The shape `(ndim, count)` is what indexing with separate index tensors wants. `nonzero` returns `(count, ndim)`.
 - **`> 0` for "nonzero"** (`nonzero_only_positive`). Negative numbers and nan are nonzero.
 - **Reading element by element** (`nonzero_reads_elements`). `self.tolist()` gives the right rows with one device read per element. On a device where a read is a round trip that is the whole cost of the operation, many times over.
+- **A download per element** (`nonzero_downloads_per_element`). Calling `Storage.tolist()` inside the loop over the elements makes no `read` and moves the whole buffer once for each element.
 - **The default device** (`nonzero_default_device`). The rows are built on the host, and it is easy to forget to upload them to the device of `self`.
 
 ## Complexity

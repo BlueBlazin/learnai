@@ -9,7 +9,7 @@ judges = ["numeric", "property", "cost"]
 tags = ["in-place", "aliasing", "views", "kernels", "from-scratch"]
 prerequisites = ["dyad-overlap"]
 requires = "cpu"
-entry = ["Tensor", "_inplace_op"]
+entry = ["Tensor", "_inplace_op", "_copy_to"]
 time_limit_s = 10
 chain = "dyad"
 # The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.

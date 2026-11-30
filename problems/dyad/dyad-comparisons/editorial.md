@@ -10,10 +10,10 @@ The two lines of `_binary_op`:
 
 ```python
 dtype = out_dtype = result_type(a, b)
+if op in _COMPARISONS:
+    out_dtype = bool
 if op in _LOGICAL:
     dtype = out_dtype = bool
-elif op in _COMPARISONS:
-    out_dtype = bool
 ```
 
 The operands are then cast with `x.to(dtype)` as before, so for a logical operation the cast to bool is one `copy` kernel call per operand that is not bool already, and the function the kernel applies sees only 0 and 1.
@@ -25,14 +25,21 @@ def __eq__(self, other):
 def logical_not(self):
     return _unary_op("logical_not", self.to(bool))
 
+def logical_and(self, other):
+    if not isinstance(other, Tensor):
+        raise TypeError("logical_and(): argument 'other' must be Tensor")
+    return _binary_op("logical_and", self, other)
+
 def __and__(self, other):
     return _mask_op("logical_and", self, other)
 
 def _mask_op(op, a, b):
-    if not all(isinstance(x, Tensor) and x.dtype is bool for x in (a, b)):
-        raise RuntimeError("dyad supports &, |, ^ and ~ on bool tensors only")
+    if not (_is_bool(a) and _is_bool(b)):
+        raise RuntimeError("dyad supports &, |, ^ and ~ on bool tensors and Python bools only")
     return _unary_op(op, a) if op == "logical_not" else _binary_op(op, a, b)
 ```
+
+A Python `bool` passes the gate and `_binary_op` turns it into a 0-d bool tensor, as it does with any number. The check in `logical_and` has to be made in the method: `_binary_op` takes numbers, because `x == 2` needs them.
 
 `_unary_op` allocates its result with the dtype of the tensor it gets, so handing it a bool tensor is what makes the result bool. `_binary_op` still returns `NotImplemented` for an operand that is not a tensor or a number, and for `==` that is the whole treatment of `x == None`: Python asks the other operand, which declines too, and falls back to comparing identities.
 
@@ -44,7 +51,9 @@ def _mask_op(op, a, b):
 - **`logical_not` in the dtype of the tensor** (`logical_not_keeps_dtype`). Without the cast the kernel stores `True` into a float32 cell as 1.0.
 - **`logical_not` as `self == 0`** (`logical_not_by_comparison`). Right values, through a binary kernel and an uploaded zero. The statement asks for the unary operation, and the counting device sees the difference.
 - **`<` as `<=`** (`lt_is_le`). A typo in the name of the operation shows only where elements are equal.
-- **`&` without the gate** (`and_accepts_any_dtype`, `mask_checks_left_only`). Forwarding `x & y` straight to `logical_and` gives `[True, False, True]` for integers where PyTorch gives a bitwise result. A wrong answer under a familiar name is worse than an error, so `dyad` raises, for either operand.
+- **`&` without the gate** (`and_accepts_any_dtype`, `mask_checks_left_only`). Forwarding `x & y` straight to the logical operation gives `[True, False, True]` for integers where PyTorch gives a bitwise result. A wrong answer under a familiar name is worse than an error, so `dyad` raises, for either operand.
+- **A gate for tensors only** (`mask_refuses_python_bool`). `mask & True` and `False | mask` are bool operations in PyTorch, and a Python `bool` is the one operand that is not a tensor and still passes.
+- **A logical method that takes numbers** (`logical_and_takes_numbers`). `_binary_op` would happily compute `x.logical_and(2)`. PyTorch's method takes a tensor and raises `TypeError` for anything else.
 - **`==` that raises for other types** (`eq_raises_on_other_types`). `x == None` and `x in some_list` are everywhere in Python code. They must give `False`, which is what `NotImplemented` produces.
 
 ## Complexity

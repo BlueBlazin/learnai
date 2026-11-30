@@ -18,10 +18,13 @@ The kernel `reduce` is also called directly with `View` records over buffers of 
 python device, and the whole destination buffer is compared with the fold done by
 PyTorch's `index_add_` and `scatter_reduce_` on the same positions.
 
-`dim` is an int or a tuple or list of ints. Not called, because PyTorch's argument
-parser refuses them: `sum`, `prod`, and `mean` with `keepdim=True` and no `dim`, and
-`prod` with `dim=None`. An empty list is not passed to `amax` and `amin` of a tensor
-with no elements. Integer sums and products stay inside int64.
+`dim` is an int, a tuple or list of ints, or None. Left out, as the statement's
+Constraints say, are the inputs that PyTorch's reductions each treat in their own way
+(the library follows PyTorch on them, and libraries/dyad/test_dyad.py tests that):
+`prod` with anything but an int or no `dim`; `sum`, `prod`, and `mean` with `keepdim`
+and no `dim`; `all` and `any` with an empty tuple or list; and `amax` and `amin` of a
+tensor with no elements without a `dim` that names an axis. An int64 sum or product
+outside the range of int64 wraps around, as in PyTorch, and is compared exactly.
 
 Which case is written for which mutant:
     kernel_overwrites, kernel_reads_row_major         worked_example, reduce_kernel
@@ -30,9 +33,9 @@ Which case is written for which mutant:
     keepdim_squeezes_every_one, keepdim_returns_a_view  dims_and_keepdim
     negative_dim_not_wrapped, repeated_dim_accepted   worked_example, dim_arguments
     mean_divides_by_numel, mean_of_integers           worked_example, dtypes_and_values
-    sum_keeps_bool, amax_starts_at_zero               dtypes_and_values
-    prod_takes_tuples, all_of_nothing_reduces         dim_arguments
-    amax_of_nothing_wrong_error                       empty
+    sum_keeps_bool                                    dtypes_and_values
+    amax_starts_at_zero                               dims_and_keepdim, dtypes_and_values
+    amax_through_float32, kernel_does_not_wrap        dtypes_and_values
     zero_d_returns_self                               dims_and_keepdim
     reduces_on_the_host                               kernel_calls
 """
@@ -75,13 +78,15 @@ START = (
 )
 EMPTY = (
     "over no elements sum is 0, prod is 1, mean is nan, all is True, and any is False; "
-    "amax and amin raise for a reduced axis of size 0: RuntimeError when dim is None or "
-    "(), IndexError otherwise"
+    "amax and amin raise IndexError for a reduced axis of size 0"
 )
-PROD = "prod takes one axis, an int, or no dim for every axis: a tuple or a list raises TypeError"
-NOTHING = (
-    "all and any with an empty tuple or list reduce nothing: the result is `self != 0`, "
-    "with the shape of the tensor"
+WRAP = (
+    "an int64 result that int64 cannot hold wraps around, as in PyTorch: the reduce kernel "
+    "stores _wrap_int64 of it, as the binary kernel does"
+)
+EXACT_INT = (
+    "amax and amin keep the dtype of the tensor and fold in it: an int64 above 2**24 "
+    "comes back exactly"
 )
 FRESH = (
     "a reduction returns a new contiguous tensor that owns a storage of exactly its "
@@ -106,16 +111,8 @@ def numbers(rng, n, dtype):
 
 def make(dd, rng, shape, dtype, device=None, layout="plain"):
     """A (dyad, torch) pair of `shape`: contiguous, or a permuted stepped view with an offset."""
-    shape = tuple(shape)
-    if layout == "plain" or not shape:
-        return dc.pair(dd, dc.nest(numbers(rng, math.prod(shape), dtype), shape), dtype, device)
-    order = list(range(len(shape)))
-    rng.shuffle(order)
-    big = [2 * shape[axis] + 1 for axis in order]
-    d, t = dc.pair(dd, dc.nest(numbers(rng, math.prod(big), dtype), big), dtype, device)
-    steps = (slice(1, None, 2),) * len(shape)
-    back = [order.index(axis) for axis in range(len(shape))]
-    return d[steps].permute(*back), t[steps].permute(*back)
+    build = dc.random_pair if layout == "plain" else dc.strided_pair
+    return build(dd, rng, tuple(shape), dtype, device, draw=numbers)
 
 
 def text(x):
@@ -133,8 +130,6 @@ def written(name, args, kwargs):
 def rule_for(name, x, args, kwargs):
     """The sentence of the statement that a plain call of a reduction is most likely to break."""
     dim = kwargs.get("dim", args[0] if args else "absent")
-    if name in ("all", "any") and isinstance(dim, (tuple, list)) and not dim:
-        return NOTHING
     if name == "mean":
         return MEAN if x[1].dtype.is_floating_point else DTYPE
     if isinstance(dim, int) and dim < 0 or isinstance(dim, (tuple, list)) and any(d < 0 for d in dim):
@@ -145,6 +140,7 @@ def rule_for(name, x, args, kwargs):
 def reduce(dd, name, x, *args, rule=None, what=None, **kwargs):
     """`x.name(*args, **kwargs)` in both libraries. Returns the pair, or None when both raise."""
     what = what or f"{written(name, args, kwargs)} with x = {text(x[1])}"
+    chosen = rule
     rule = rule or rule_for(name, x, args, kwargs)
     result = dc.both(
         lambda: getattr(x[0], name)(*args, **kwargs), lambda: getattr(x[1], name)(*args, **kwargs), what, rule
@@ -152,6 +148,9 @@ def reduce(dd, name, x, *args, rule=None, what=None, **kwargs):
     if result is None:
         return None
     got, want = result
+    if chosen is None and name in ("amax", "amin") and tuple(getattr(got, "shape", ())) == tuple(want.shape):
+        # The axes were read correctly, so a wrong value is a wrong start of the fold.
+        rule = START
     dc.check(got, want, what, dd=dd, exact=REDUCTIONS[name], rule=rule)
     check.that(got is not x[0], f"the result of {what}: expected a new tensor, got x itself; {FRESH}")
     check.that(
@@ -171,7 +170,7 @@ def record(view):
     return f"(offset {view.offset}, strides {tuple(view.strides)})"
 
 
-def check_kernel(dd, op, dtype, shape, dst, src):
+def check_kernel(dd, op, dtype, shape, dst, src, rule=KERNEL):
     """`reduce(op, dst, src)` on raw views. `dst` and `src` are (flat values, offset, strides).
 
     The whole destination buffer is compared with PyTorch folding the same source
@@ -189,8 +188,8 @@ def check_kernel(dd, op, dtype, shape, dst, src):
     except NotImplementedError:
         raise
     except Exception as error:  # noqa: BLE001
-        check.that(False, f"{what}: raised {type(error).__name__}: {error}; {KERNEL}")
-    check.that(returned is None, f"{what}: a kernel returns None, got {returned!r}; {KERNEL}")
+        check.that(False, f"{what}: raised {type(error).__name__}: {error}; {rule}")
+    check.that(returned is None, f"{what}: a kernel returns None, got {returned!r}; {rule}")
     work = torch.int64 if dtype == "bool" else dc.torch_dtype(dtype)
     want = torch.tensor(list(dst[0]), dtype=work)
     values = torch.tensor(list(src[0]), dtype=work).as_strided(shape, tuple(src[2]), src[1]).reshape(-1)
@@ -208,13 +207,13 @@ def check_kernel(dd, op, dtype, shape, dst, src):
     got = device.download(out)
     check.that(
         repr(got) == repr(want),
-        f"storage of dst after {what}: expected {want}, got {got}; {KERNEL}",
+        f"storage of dst after {what}: expected {want}, got {got}; {rule}",
         f"storage of dst before  {list(dst[0])}\nstorage of src         {list(src[0])}\n"
         f"positions dst visits   {positions.tolist()}\n",
     )
     check.that(
         repr(device.download(data)) == repr(torch.tensor(list(src[0]), dtype=dc.torch_dtype(dtype)).tolist()),
-        f"storage of src after {what}: a kernel changes only dst; {KERNEL}",
+        f"storage of src after {what}: a kernel changes only dst; {rule}",
     )
 
 
@@ -299,7 +298,9 @@ def calls_for(rng, name, x, forms):
     if name not in ("sum", "prod", "mean"):
         out.append(((), {"keepdim": True}))
     if name != "prod":
-        out += [((None,), {}), ((), {"dim": None, "keepdim": True}), (((),), {}), (((), True), {})]
+        out += [((None,), {}), ((), {"dim": None, "keepdim": True})]
+    if name not in ("prod", "all", "any"):
+        out += [(((),), {}), (((), True), {}), (([],), {})]
     for form in forms:
         if name == "prod" and not isinstance(form, int):
             continue
@@ -378,6 +379,21 @@ def dtypes_and_values(ctx):
     zeros = dc.pair(dd, [[0.0, -0.0], [0.0, nan]])
     for name in ("all", "any"):
         reduce(dd, name, zeros, 1, what=f"x.{name}(1) with x = [[0.0, -0.0], [0.0, nan]]")
+    # Integers that float32 cannot hold: amax and amin fold in int64.
+    wide = dc.pair(dd, [[2**24 + 1, 3, -(2**53) - 1], [2**62 + 1, -(2**24) - 1, 0]], "int64")
+    shown = "with the int64 tensor x = [[2**24 + 1, 3, -2**53 - 1], [2**62 + 1, -2**24 - 1, 0]]"
+    for name in ("amax", "amin"):
+        for args in [(), (0,), (1,), ((0, 1), True)]:
+            reduce(dd, name, wide, *args, rule=EXACT_INT, what=f"{written(name, args, {})} {shown}")
+    # int64 sums and products that do not fit wrap around, in the kernel and through it.
+    huge = dc.pair(dd, [[2**62, 2**62, 2**62], [2**62, 4, 3]], "int64")
+    shown = "with the int64 tensor x = [[2**62, 2**62, 2**62], [2**62, 4, 3]]"
+    for name in ("sum", "prod"):
+        for args in [(), (0,), (1,)]:
+            reduce(dd, name, huge, *args, rule=WRAP, what=f"{written(name, args, {})} {shown}")
+    top = 2**63 - 1
+    check_kernel(dd, "add", "int64", (2, 2), ([0, 0], 0, (0, 1)), ([top, 5, 1, -7], 0, (2, 1)), WRAP)
+    check_kernel(dd, "mul", "int64", (3,), ([1], 0, (0,)), ([2**62, 4, 3], 0, (1,)), WRAP)
 
 
 @case("tensors with no elements and axes of size 0", public=True)
@@ -385,15 +401,18 @@ def empty(ctx):
     dd = ctx.solution
     for shape in [(0,), (0, 3), (2, 0), (2, 0, 3)]:
         for dtype in NAMES if shape == (0, 3) else ("float32",):
-            x = (dd.zeros(shape, dtype=dc.dyad_dtype(dd, dtype)), torch.zeros(shape, dtype=dc.torch_dtype(dtype)))
+            x = dc.random_pair(dd, random.Random(0), shape, dtype)
             forms = [*range(len(shape)), tuple(range(len(shape))), -1]
             if len(shape) > 1:
                 forms.append((0, -1))
             for name in REDUCTIONS:
                 what = f"x.{name}({{}}) with x = dd.zeros{shape} of dtype {dtype}"
-                reduce(dd, name, x, rule=EMPTY, what=what.format(""))
-                if name != "prod":
+                if name not in ("amax", "amin"):
+                    # Without an axis PyTorch's amax and amin raise another error: left out.
+                    reduce(dd, name, x, rule=EMPTY, what=what.format(""))
+                if name in ("sum", "mean"):
                     reduce(dd, name, x, (), rule=EMPTY, what=what.format("()"))
+                if name not in ("prod", "amax", "amin"):
                     reduce(dd, name, x, None, True, rule=EMPTY, what=what.format("None, True"))
                 for form in forms:
                     if name == "prod" and not isinstance(form, int):
@@ -402,7 +421,7 @@ def empty(ctx):
                     reduce(dd, name, x, form, True, rule=EMPTY, what=what.format(f"{form!r}, True"))
 
 
-@case("dim: negative axes, 0-d tensors, an axis named twice or out of range, prod, and all(())", public=True)
+@case("dim: negative axes, 0-d tensors, an axis named twice or out of range", public=True)
 def dim_arguments(ctx):
     dd = ctx.solution
     rng = random.Random(ctx.seed)
@@ -427,19 +446,10 @@ def dim_arguments(ctx):
             for args in [(), (0,), (-1,), (0, True), (-1, True), (1,), (-2,)]:
                 reduce(dd, name, scalar, *args, rule=DIMS)
             if name != "prod":
-                for args in [((),), ((0,),), ((-1,), True), ((0, 0),), ((0, -1),), ((1,),)]:
+                for args in [((0,),), ((-1,), True), ((0, 0),), ((0, -1),), ((1,),)]:
                     reduce(dd, name, scalar, *args, rule=DIMS)
-    # prod takes one axis.
-    for dim in [(0, 1), (0,), [1], ()]:
-        what = f"x.prod({dim!r}) with x of shape (2, 3, 4)"
-        ran = reduce(dd, "prod", x, dim, rule=PROD, what=what)
-        check.that(ran is None, f"the test is wrong: PyTorch accepts prod({dim!r})")
-    # all and any over an empty tuple or list reduce nothing.
-    for dtype in NAMES:
-        y = make(dd, rng, (3, 1, 4), dtype, layout="strided")
-        for name in ("all", "any"):
-            for args, kwargs in [(((),), {}), (([],), {}), (((), True), {}), ((), {"dim": (), "keepdim": True})]:
-                reduce(dd, name, y, *args, rule=NOTHING, **kwargs)
+            if name not in ("prod", "all", "any"):
+                reduce(dd, name, scalar, (), rule=DIMS)
 
 
 @case("on a device that counts calls: one reduce call, and no element read on the host")
@@ -497,7 +507,7 @@ def random_cases(ctx):
         if name == "prod" and math.prod(shape) > 30:
             shape = (2, 3, 4)
         if 0 in shape:
-            x = (dd.zeros(shape, dtype=dc.dyad_dtype(dd, dtype)), torch.zeros(shape, dtype=dc.torch_dtype(dtype)))
+            x = dc.random_pair(dd, rng, shape, dtype)
         else:
             x = make(dd, rng, shape, dtype, layout=rng.choice(["plain", "strided"]))
         if name != "prod" and rng.random() < 0.2:
@@ -508,7 +518,8 @@ def random_cases(ctx):
         forms = dim_forms(rng, ndim)
         if name == "prod":
             forms = [form for form in forms if isinstance(form, int)]
-        if not forms or rng.random() < 0.15:
+        empty_fold = name in ("amax", "amin") and x[1].numel() == 0
+        if not forms or (rng.random() < 0.15 and not empty_fold):
             reduce(dd, name, x)
             continue
         form = rng.choice(forms)

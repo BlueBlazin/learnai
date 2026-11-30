@@ -7,6 +7,8 @@ After this lesson your library selects by a mask: `dd.where(condition, input, ot
 - The comparisons of the previous lesson, which make bool tensors.
 - `Storage(device, dtype, values=flat)`, which uploads a flat list, and `Storage.tolist()`, which downloads the whole buffer in one device call.
 
+Search the file for the comment line `# ---- dyad-masks ----`: the stubs sit under it in three places.
+
 ## Mental model
 
 **`where` is a kernel with three inputs.** The front end is the one you wrote for `+`, with one more operand. `input` and `other` are cast to `result_type(input, other)`. The condition takes no part in promotion: it stays bool. All three are broadcast to one shape, the result is allocated, and the kernel walks four records side by side. At each step it reads the condition's cell and copies one cell, from `a` or from `b`.
@@ -39,7 +41,7 @@ def where(condition, input, other): ...
 
 - `condition` is a tensor. Any dtype but bool raises `RuntimeError`.
 - `input` and `other` are tensors or Python bools, ints, and floats, in any combination. Anything else raises `TypeError`, as in `result_type`.
-- Shapes that do not broadcast raise `RuntimeError`.
+- Shapes that do not broadcast raise `RuntimeError`, and so do tensors on two devices, the condition included.
 
 PyTorch also has `where(condition)` with one argument, which is `nonzero` returned as a tuple. `dyad` has only the form with three.
 
@@ -54,7 +56,7 @@ class Tensor:
 **`masked_fill(mask, value)`** returns a new tensor with `value` where `mask` is true and the elements of `self` elsewhere. `self` does not change, and the result is never `self`.
 
 - `mask` is a tensor. Any dtype but bool raises `RuntimeError`. It is broadcast with `self`, the result has the broadcast shape, and shapes that do not broadcast raise `RuntimeError`.
-- `value` is a Python number or a 0-d tensor. It is cast to the dtype of `self`, which is the dtype of the result: `2.7` fills an int64 tensor with `2`.
+- `value` is a Python number or a 0-d tensor. A tensor with one or more axes raises `RuntimeError`, also when it has one element: the value is never broadcast. It is cast to the dtype of `self`, which is the dtype of the result: `2.7` fills an int64 tensor with `2`.
 
 **`nonzero()`** returns an int64 tensor of shape `(count, ndim)`. Row `r` holds the index of the `r`-th nonzero element of `self` in row-major order. A nan is nonzero and `-0.0` is zero. For a 0-d tensor the shape is `(1, 0)` or `(0, 0)`. The result is a new contiguous tensor on the device of `self`. PyTorch gives its result the strides `(1, count)`. `dyad` lays it out in row-major order, like every new tensor.
 
@@ -83,7 +85,7 @@ dd.where(c, x, y)        # [[1.0, 1.5, 3.0], [0.5, 1.5, 6.0]], float32
 ## Constraints
 
 - Results are compared with PyTorch 2.15 on shape, dtype, and values, exactly, on strided and broadcast operands of every dtype. The kernel is also called directly with records that have strides of 0 and offsets.
-- On a device that counts calls, `where` is one `where` kernel call, plus one `copy` for each of `input` and `other` that is cast. `masked_fill` with a Python number is one `where` call and no other kernel. `nonzero` reads no element with the device's `read`: the elements reach the host in one `download`. The tests also run on a device with opaque buffers.
+- On a device that counts calls, `where` is one `where` kernel call, plus one `copy` for each of `input` and `other` that is cast. `masked_fill` with a Python number is one `where` call and no other kernel. `nonzero` reads no element with the device's `read`: the elements reach the host in exactly one `download`. The tests also run on a device with opaque buffers.
 - A fill value is one that the dtype of `self` can hold.
 - No NumPy and no PyTorch in your file.
 

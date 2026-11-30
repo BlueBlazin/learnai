@@ -9,6 +9,8 @@ From the earlier lessons, this one uses:
 - `_find_device(spec)`, which turns `None`, a registered name, or a `Device` into a `Device`;
 - `DType.category`, which orders the kinds of dtype: 0 for bool, 1 for integers, 2 for floats.
 
+Search the file for the comment line `# ---- dyad-from-nested-lists ----`: the stubs sit under it in one place.
+
 ## Mental model
 
 A storage is flat and nested lists are not, so making a tensor means choosing an order for the cells. PyTorch's order is **row-major**: walk the nesting depth first and write each number down as you meet it. The last index then moves fastest, and one row is finished before the next begins.

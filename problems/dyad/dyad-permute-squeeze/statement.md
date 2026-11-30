@@ -12,6 +12,8 @@ Two helpers arrive complete with this lesson, under `# ---- dyad-permute-squeeze
 - `_normalize_dim(dim, ndim)` wraps a negative axis number and raises PyTorch's `IndexError` when it is outside `[-ndim, ndim - 1]`. For `ndim = 0` it accepts 0 and -1.
 - `_unpack(args)` lets a method take its numbers as separate arguments or as one sequence: it turns both `(2, 0, 1)` and `((2, 0, 1),)` into `(2, 0, 1)`, and raises `TypeError` for an entry that is not an integer.
 
+Search the file for the comment line `# ---- dyad-permute-squeeze ----`: the stubs sit under it in one place.
+
 ## Mental model
 
 In the address formula each axis contributes one term, `index * stride`, and the terms are added. A sum does not care about the order of its terms. So an axis is fully described by a pair, its size and its stride, and the axes of a tensor can be listed in any order as long as each size stays with its stride. The offset is not involved.

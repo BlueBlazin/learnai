@@ -15,27 +15,35 @@ def reduce(self, op, dst, src):
     f = BINARY_FUNCTIONS[op]
     out, data = dst.buffer, src.buffer
     for po, ps in zip(strided_positions(dst), strided_positions(src)):
-        out[po] = f(out[po], data[ps])
+        value = f(out[po], data[ps])
+        try:
+            out[po] = value
+        except OverflowError:
+            out[po] = _wrap_int64(value)
 ```
 
-`out[po]` is read inside the loop, every time. On a reduced axis `po` repeats, and the value read is the one stored a step earlier.
+`out[po]` is read inside the loop, every time. On a reduced axis `po` repeats, and the value read is the one stored a step earlier. The `try` is the one of the `binary` kernel: a sum of int64 values can leave int64, and PyTorch's wraps around.
 
 ```python
 def _reduction_dims(dim, ndim):
-    if dim is None or (isinstance(dim, (tuple, list)) and len(dim) == 0):
+    if dim is None or dim is _NO_DIM:
         return tuple(range(ndim))
-    dims = [_normalize_dim(d, ndim) for d in (dim if isinstance(dim, (tuple, list)) else (dim,))]
+    dims = [_normalize_dim(d, ndim) for d in _unpack((dim,))]
+    if not dims:
+        return tuple(range(ndim))
     for d in dims:
         if dims.count(d) > 1:
             raise RuntimeError(...)
     return tuple(sorted(dims)) if ndim else ()
 
 def _reduce(op, t, dim, keepdim, initial=None):
+    if dim is _NO_DIM and keepdim:
+        raise TypeError(...)
     dims = _reduction_dims(dim, t.ndim)
     device = t._storage.device
     if initial is None:
         if any(t.shape[d] == 0 for d in dims):
-            if dim is None or dim == ():
+            if dim is None or (isinstance(dim, (tuple, list)) and not dim):
                 raise RuntimeError(...)
             raise IndexError(...)
         first = slice(0, 1) if keepdim else 0
@@ -51,14 +59,14 @@ def _reduce(op, t, dim, keepdim, initial=None):
     return out
 ```
 
-`out` is created with the shape it is returned with. `dst` is a view of it and is thrown away. Because `dims` is sorted, each `unsqueeze(d)` puts an axis back where the source has it. For max and min, indexing with `0` or `0:1` on the reduced axes selects the first element of every fold, already in the result's shape, and `clone` gives it cells of its own. The kernel then folds those elements in once more, which a maximum does not notice.
+`_unpack`, the given helper behind `permute(1, 0)` and `permute((1, 0))`, turns an int and a tuple of ints into one tuple, and refuses an entry that is not an integer. `out` is created with the shape it is returned with. `dst` is a view of it and is thrown away. Because `dims` is sorted, each `unsqueeze(d)` puts an axis back where the source has it. For max and min, indexing with `0` or `0:1` on the reduced axes selects the first element of every fold, already in the result's shape, and `clone` gives it cells of its own. The kernel then folds those elements in once more, which a maximum does not notice.
 
 ```python
-def sum(self, dim=None, keepdim=False):
+def sum(self, dim=_NO_DIM, keepdim=False):
     source = self if self.dtype.is_floating_point else self.to(int64)
     return _reduce("add", source, dim, keepdim, initial=0)
 
-def mean(self, dim=None, keepdim=False):
+def mean(self, dim=_NO_DIM, keepdim=False):
     if not self.dtype.is_floating_point:
         raise RuntimeError(...)
     count = math.prod(self.shape[d] for d in _reduction_dims(dim, self.ndim))
@@ -70,7 +78,9 @@ def all(self, dim=None, keepdim=False):
     return _reduce("logical_and", self.to(bool), dim, keepdim, initial=True)
 ```
 
-`prod` is `sum` with `mul` and 1, plus the `TypeError` for a `dim` that is not an int. `amax` is `_reduce("maximum", self, dim, keepdim)`. `any` is `all` with `logical_or` and `False`. A mean over no elements divides 0.0 by 0 in the `div` kernel, which gives nan.
+`prod` is `sum` with `mul` and 1. `amax` is `_reduce("maximum", self, dim, keepdim)`. `any` is `all` with `logical_or` and `False`. A mean over no elements divides 0.0 by 0 in the `div` kernel, which gives nan.
+
+Some lines of the reference are there only to follow PyTorch on inputs the tests leave out, where its reductions do not agree with each other. `sum`, `prod`, and `mean` take `keepdim` only together with a `dim`, which is what `_NO_DIM` is for: `x.sum(keepdim=True)` raises `TypeError` and `x.sum(None, True)` does not. `prod` raises `TypeError` for `None`, a tuple, or a list. `all` and `any` with an empty tuple reduce nothing and return `self != 0`. `amax` of a tensor with no elements raises `RuntimeError` without a `dim` and `IndexError` with one.
 
 ## Common mistakes
 
@@ -84,8 +94,8 @@ def all(self, dim=None, keepdim=False):
 - **`mean` over the wrong count** (`mean_divides_by_numel`), and **`mean` of integers** (`mean_of_integers`).
 - **A bool sum that stays bool** (`sum_keeps_bool`). The sum of a mask is a count.
 - **A maximum that starts at 0** (`amax_starts_at_zero`). Right until every element is negative.
-- **No test for an empty fold** (`amax_of_nothing_wrong_error`). The indexing at 0 fails anyway, with `IndexError` where PyTorch has `RuntimeError`.
-- **`prod` over a tuple** (`prod_takes_tuples`), and **`all(())` reducing everything** (`all_of_nothing_reduces`). Both are places where PyTorch's reductions do not agree with each other.
+- **A maximum through float32** (`amax_through_float32`). Casting an int64 tensor to float32 for the fold and back rounds every value above $2^{24}$.
+- **A kernel that lets the buffer refuse** (`kernel_does_not_wrap`). Three times $2^{62}$ is not an int64, and the sum raises `OverflowError` where PyTorch returns $-2^{62}$.
 - **Returning a 0-d tensor itself** (`zero_d_returns_self`). The value is right and the result aliases its input.
 - **Folding on the host** (`reduces_on_the_host`). One device read per element.
 

@@ -11,9 +11,17 @@ shape, strides, and offset over a storage of the same size:
 PyTorch can only be asked about a pair of one shape, and it cannot hold a record of
 10**12 elements. For those the expected answer comes from `partial` below, the rule of
 the statement, which every case also checks against PyTorch wherever PyTorch can answer.
+For two tensors of different shapes over one block with equal strides (`v.view(6, 1)`
+and its `.mT`, both with strides (1, 1) in PyTorch 2.15) the rule is PyTorch's source:
+`get_overlap_status` compares the strides and nothing else.
 
 Only the exception type is compared. A stub's NotImplementedError is never an answer.
-No tensor without elements is passed to the first two functions (the statement says why).
+Tensors with no elements are passed to all three functions: PyTorch calls each of them
+dense, whatever its strides are.
+
+The case `records_only` runs each check under a budget of executed Python lines
+(`sys.settrace`), so that a check that walks 10**12 cells fails at once with the rule
+and not after the time limit.
 
 Which case is written for which mutant:
     dense_is_contiguous, dense_allows_gaps          worked_example, dense_layouts
@@ -27,12 +35,15 @@ Which case is written for which mutant:
     partial_touching_blocks                         worked_example, partial_pairs
     partial_without_dense_test                      worked_example, partial_pairs
     partial_ignores_storage, partial_empty_counts   partial_pairs
+    partial_equal_blocks_need_equal_shapes          partial_pairs
+    empty_tested_by_strides                         empty_tensors
     dense_by_walking_cells                          records_only
 """
 
 import itertools
 import math
 import random
+import sys
 
 import torch
 
@@ -45,17 +56,56 @@ DENSE = (
     "previous size; axes of size 1 are left out"
 )
 INTERNAL = (
-    "_check_no_internal_overlap raises RuntimeError when an axis of size 2 or more has "
-    "stride 0, and returns None for every other tensor, also for one whose elements "
-    "share cells in a way the record does not show (too hard)"
+    "_check_no_internal_overlap raises RuntimeError when the tensor has elements and an "
+    "axis of size 2 or more has stride 0, and returns None for every other tensor, also "
+    "for one whose elements share cells in a way the record does not show (too hard)"
 )
 PARTIAL = (
     "_check_no_partial_overlap(dst, src) passes when the storages differ, when either "
     "tensor has no elements, and when either is not dense; two dense tensors are the "
-    "blocks [offset, offset + numel): equal blocks pass only with equal strides, and "
-    "different blocks pass only when they share no cell"
+    "blocks [offset, offset + numel): equal blocks pass exactly when the strides tuples "
+    "are equal, whatever the shapes, and different blocks pass only when they share no cell"
+)
+EMPTY = (
+    "a tensor with no elements is non-overlapping and dense whatever its strides are, and "
+    "has no internal overlap, as in PyTorch"
 )
 RECORDS = "the checks read the shape, the strides, the offset, and the storage, and visit no cell"
+BUDGET = 20_000  # executed Python lines allowed to one check in `records_only`
+
+
+class Walked(BaseException):
+    """A check used up its budget of executed lines. Not an Exception, so that an
+    `except Exception` in the library does not swallow it."""
+
+
+def budgeted(call, what):
+    """`call()` under a budget of executed Python lines: a check that walks cells is
+    stopped and fails with the rule, where it would otherwise run into the time limit."""
+    left = BUDGET
+
+    def tracer(frame, event, arg):
+        nonlocal left
+        if event == "line":
+            left -= 1
+            if left < 0:
+                raise Walked
+        return tracer
+
+    previous = sys.gettrace()
+    sys.settrace(tracer)
+    try:
+        return call()
+    except Walked:
+        failed = True
+    finally:
+        sys.settrace(previous)
+    check.that(
+        not failed,
+        f"{what}: stopped after {BUDGET:,} executed lines with no answer, for a record of 10**12 "
+        f"elements; {RECORDS}",
+    )
+    return None
 
 
 def record(t):
@@ -75,7 +125,9 @@ def cells(t):
 
 
 def dense(shape, strides):
-    """The statement's test, for a record with at least one element."""
+    """The statement's test."""
+    if 0 in shape:
+        return True
     expected = 1
     for stride, size in sorted((s, n) for n, s in zip(shape, strides, strict=True) if n >= 2):
         if stride != expected:
@@ -135,18 +187,18 @@ def check_refusal(result, refused, what, rule, detail):
         )
 
 
-def check_dense(dd, d, t, what):
+def check_dense(dd, d, t, what, rule=DENSE):
     want = torch._debug_has_internal_overlap(t) == 0
     check.that(want is dense(*triple(t)[:2]), f"the test is wrong about {what}")
     got = dd._is_non_overlapping_and_dense(d)
     check.that(
         got is want,
-        f"_is_non_overlapping_and_dense({what}): expected {want}, got {got!r}; {DENSE}",
+        f"_is_non_overlapping_and_dense({what}): expected {want}, got {got!r}; {rule}",
         f"{what}\n  {record(d)}\n  cells of its elements in row-major order: {cells(d)}\n",
     )
 
 
-def check_internal(dd, d, t, what):
+def check_internal(dd, d, t, what, rule=INTERNAL):
     refused = torch._debug_has_internal_overlap(t) == 1
     pytorch = outcome(lambda: t.add_(0))
     check.that((pytorch[0] == "raises") is refused, f"the test is wrong about {what}")
@@ -155,7 +207,7 @@ def check_internal(dd, d, t, what):
         f"  PyTorch {'refuses' if refused else 'allows'} an in-place add to this tensor\n"
     )
     result = outcome(lambda: dd._check_no_internal_overlap(d))
-    check_refusal(result, refused, f"_check_no_internal_overlap({what})", INTERNAL, detail)
+    check_refusal(result, refused, f"_check_no_internal_overlap({what})", rule, detail)
 
 
 def check_partial(dd, dst, src, what):
@@ -248,6 +300,11 @@ PAIRS = [
     ("x.view(12)[2:8].view(2, 3)", "x.view(12)[2:8].view(3, 2)"),
     ("x.view(12)[2:8].view(2, 3)", "x.view(12)[2:8].view(3, 2).mT"),
     ("x.view(12)[:6]", "x[:, :2]"),
+    # One block, two shapes, and the same strides (1, 1): the strides decide, and the pair passes.
+    ("v.view(6, 1)", "v.view(6, 1).mT"),
+    ("v.view(6, 1).mT", "v.view(6, 1)"),
+    ("x.view(12, 1)", "x.view(12, 1).mT"),
+    ("x.view(12)[2:8].view(6, 1).mT", "x.view(12)[2:8].view(6, 1)"),
 ]
 
 
@@ -256,13 +313,13 @@ def worked_example(ctx):
     dd = ctx.solution
     r = roots(dd)
     names = ["x.mT", "x[::2]", "x[0].expand(2, 4)", "x[0].unfold(0, 2, 1)", "x[:, 1:3]",
-             "x[1]", "x[:, 0]", "x[:1]"]  # fmt: skip
+             "x[1]", "x[:, 0]", "x[:1]", "x[:1].expand(0, 4)"]  # fmt: skip
     for name, d, t in named(dd, names, **r):
         check_dense(dd, d, t, f"{name}) ({WITH}")
         check_internal(dd, d, t, f"{name}) ({WITH}")
     pairs = [("v[1:]", "v[:-1]"), ("v[:3]", "v[3:]"), ("x", "x.mT"), ("x", "x[:]"), ("v", "v[2]"),
              ("v[::2]", "v[1::2]"), ("x[1:]", "x[:2]"), ("x[1]", "x[:, 1]"), ("row", "row[0]"),
-             ("v[2::2]", "v[:-2:2]")]  # fmt: skip
+             ("v[2::2]", "v[:-2:2]"), ("v.view(6, 1)", "v.view(6, 1).mT")]  # fmt: skip
     for name, dst, src in named_pairs(dd, pairs, **r):
         check_partial(dd, dst, src, f"{name}) ({WITH}")
 
@@ -330,6 +387,32 @@ def partial_pairs(ctx):
         for second in ["x", "v[:-1]", "v", "row[0]", name]:
             ((_, db, tb),) = named(dd, [second], **other)
             check_partial(dd, (da, ta), (db, tb), f"{name}, the tensor {second} of another storage) ({WITH}")
+
+
+@case("tensors with no elements are dense, whatever their strides are", public=True)
+def empty_tensors(ctx):
+    dd = ctx.solution
+    r = roots(dd)
+    names = ["x[:0]", "x[:, :0]", "x[1:1].mT", "x[:1].expand(0, 4)", "x[:, :1].expand(3, 0)",
+             "row.expand(0, 3)", "v[2:2]", "v[:1].expand(0)", "x[:0, ::2]"]  # fmt: skip
+    for name, d, t in named(dd, names, **r):
+        check_dense(dd, d, t, f"{name}) ({WITH}", EMPTY)
+        check_internal(dd, d, t, f"{name}) ({WITH}", EMPTY)
+    cells12 = [float(p) for p in range(12)]
+    for shape, strides, offset in [
+        ((0, 3), (3, 1), 0), ((0, 3), (5, 2), 0), ((0, 3), (0, 0), 4), ((3, 0), (0, 5), 2),
+        ((0,), (0,), 0), ((0,), (7,), 11), ((2, 0, 3), (0, 0, 0), 0), ((2, 0, 3), (1, 1, 1), 5),
+        ((0, 1), (0, 0), 0), ((4, 0), (0, 1), 0),
+    ]:  # fmt: skip
+        d, t = dc.raw_pair(dd, cells12, shape, strides, offset)
+        what = f"a tensor with {record(t)}"
+        check_dense(dd, d, t, what, EMPTY)
+        check_internal(dd, d, t, what, EMPTY)
+        # As dst or src of a pair, an empty tensor shares nothing.
+        for name, other_d, other_t in named(dd, ["x", "x.mT", "v[1:]"], **r):
+            for dst, src in (((d, t), (other_d, other_t)), ((other_d, other_t), (d, t))):
+                result = outcome(lambda dst=dst, src=src: dd._check_no_partial_overlap(dst[0], src[0]))
+                check_refusal(result, False, f"_check_no_partial_overlap of {what} and {name} ({WITH})", PARTIAL, "")
 
 
 def layouts_of_one_storage(dd, rng, device=None):
@@ -405,11 +488,12 @@ def records_only(ctx):
         t = tensor(shape, strides)
         what = f"a record with shape {shape} and strides {strides}"
         want = dense(shape, strides)
-        got = dd._is_non_overlapping_and_dense(t)
+        got = budgeted(lambda t=t: dd._is_non_overlapping_and_dense(t), f"_is_non_overlapping_and_dense({what})")
         check.that(got is want, f"_is_non_overlapping_and_dense({what}): expected {want}, got {got!r}; {DENSE}")
         refused = any(size > 1 and stride == 0 for size, stride in zip(shape, strides, strict=True))
-        result = outcome(lambda t=t: dd._check_no_internal_overlap(t))
-        check_refusal(result, refused, f"_check_no_internal_overlap({what})", INTERNAL, "")
+        name = f"_check_no_internal_overlap({what})"
+        result = budgeted(lambda t=t: outcome(lambda: dd._check_no_internal_overlap(t)), name)
+        check_refusal(result, refused, name, INTERNAL, "")
     block, turned = ((n, n), (n, 1)), ((n, n), (1, n))
     for a, oa, b, ob, over in [
         (block, 0, block, 0, storage), (block, 0, turned, 0, storage), (block, 0, block, 5, storage),
@@ -424,8 +508,9 @@ def records_only(ctx):
             f"dst, src) (dst with shape {a[0]}, strides {a[1]}, offset {oa}; src with shape "
             f"{b[0]}, strides {b[1]}, offset {ob}, over {'the same' if over is storage else 'another'} storage"
         )
-        result = outcome(lambda dst=dst, src=src: dd._check_no_partial_overlap(dst, src))
-        check_refusal(result, refused, f"_check_no_partial_overlap({what})", PARTIAL, "")
+        name = f"_check_no_partial_overlap({what})"
+        result = budgeted(lambda dst=dst, src=src: outcome(lambda: dd._check_no_partial_overlap(dst, src)), name)
+        check_refusal(result, refused, name, PARTIAL, "")
 
 
 @case("on a device with opaque buffers and on one that counts calls: no device call at all")

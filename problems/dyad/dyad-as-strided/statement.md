@@ -2,7 +2,9 @@ After this lesson your library can make any view directly: `as_strided(size, str
 
 ## What is already in your file
 
-The three stubs are at the end of your `Tensor` class, under the comment line `# ---- dyad-as-strided ----`. They use `Tensor._make_view(shape, strides, offset)`, the record of a tensor (`shape`, `_strides`, `_offset`), the field `size` of its `_storage` (the number of cells), and `_normalize_dim(dim, ndim)`, which for `ndim = 0` accepts 0 and -1.
+The three stubs use `Tensor._make_view(shape, strides, offset)`, the record of a tensor (`shape`, `_strides`, `_offset`), the field `size` of its `_storage` (the number of cells), and `_normalize_dim(dim, ndim)`, which for `ndim = 0` accepts 0 and -1.
+
+Search the file for the comment line `# ---- dyad-as-strided ----`: the stubs sit under it in one place.
 
 ## Mental model
 

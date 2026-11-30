@@ -1188,7 +1188,7 @@ def test_the_dyad_chain_cuts_cleanly():
     assert plan.handed(by_id["dyad-inplace"]) == ["Tensor.__setitem__"]
     assert inplace.count("raise NotImplementedError  # dyad-inplace") == 2
     assert "storage.device.write(storage.buffer, target._offset, value)" in inplace
-    assert "target.copy_(value)  # dyad-inplace" in plan.reference_text(by_id["dyad-inplace"])
+    assert "_copy_to(target, value)  # dyad-inplace" in plan.reference_text(by_id["dyad-inplace"])
     assert "Storage.__init__" in plan.stubbed(by_id["dyad-devices"])
     assert plan.handed(by_id["dyad-devices"]) == ["Tensor.to"]
     # A given wrapper is complete in the starter of its lesson, beside the stub it calls.

@@ -60,6 +60,35 @@ def test_random_and_strided_pairs_match_torch(dd):
     assert d.shape == ()
 
 
+def test_random_pair_keeps_a_shape_with_a_zero(dd):
+    rng = random.Random(5)
+    for shape in [(0,), (0, 3), (2, 0), (2, 0, 4)]:
+        for dtype in dc.DTYPES:
+            d, t = dc.random_pair(dd, rng, shape, dtype)
+            assert tuple(d.shape) == tuple(t.shape) == shape
+            assert d.tolist() == t.tolist()
+            dc.check_view(d, t, f"an empty tensor of shape {shape}")
+            dc.check_fresh(d)
+    d, t = dc.random_pair(dd, rng, (0, 3), device=dc.opaque_device(dd))
+    assert tuple(d.shape) == (0, 3) and d._storage.device.name == "opaque"
+
+
+def test_pairs_take_the_values_from_draw(dd):
+    def eighths(rng, n, dtype):
+        return [rng.randint(-24, 24) / 8 for _ in range(n)]
+
+    rng = random.Random(6)
+    for build in (dc.random_pair, dc.strided_pair):
+        d, t = build(dd, rng, (3, 1, 4), "float32", None, eighths)
+        dc.check(d, t, exact=True)
+        assert all(value * 8 == int(value * 8) for value in t.reshape(-1).tolist())
+    d, t = dc.strided_pair(dd, rng, (3, 4), draw=eighths)
+    assert not t.is_contiguous() and t.storage_offset() > 0
+    dc.check_view(d, t)
+    d, t = dc.strided_pair(dd, rng, (), "float64", draw=eighths)
+    assert d.item() == t.item() and d.item() * 8 == int(d.item() * 8)
+
+
 def test_raw_pair_lays_a_tensor_over_flat_storage(dd):
     d, t = dc.raw_pair(dd, list(range(12)), (2, 2), (4, -0 + 3), offset=1, dtype="int64")
     assert d.tolist() == t.tolist() == [[1, 4], [5, 8]]

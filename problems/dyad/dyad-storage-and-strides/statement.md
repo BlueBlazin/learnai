@@ -11,6 +11,8 @@ The starter adds three finished members of `Tensor`, under your stubs: `dim()`, 
 
 `__repr__` calls `_format_tensor`, which you can leave unread. It prints a tensor in PyTorch's layout and works as soon as your `tolist()`, `numel()`, `ndim`, and `dtype` do, so `print(t)` is then your debugging tool. It never uses scientific notation. PyTorch does for some tensors (`torch.tensor([0.1, 100.25])` prints as `tensor([1.0000e-01, 1.0025e+02])`), and those print differently in your library.
 
+Search the file for the comment line `# ---- dyad-storage-and-strides ----`: the stubs sit under it in two places.
+
 ## Mental model
 
 A storage is one flat row of cells with no shape. A **tensor** is a small record laid over a storage:

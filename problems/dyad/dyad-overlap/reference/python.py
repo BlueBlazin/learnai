@@ -82,7 +82,8 @@ class Device:
     Every ``View`` passed to one kernel call has the same shape. The front end has
     already broadcast the operands (with stride 0) and cast them to the dtype the
     operation computes in. A kernel never allocates and never returns a value. It
-    writes into the destination it was given.
+    writes into the destination it was given. An int64 result outside the range of
+    int64 wraps around, as in C: a kernel does not raise for it.
     """
 
     name = "device"
@@ -245,6 +246,16 @@ def _minimum(a, b):
     return a if a <= b or math.isnan(a) else b
 
 
+def _wrap_int64(value):
+    """The int64 that C arithmetic leaves for the exact integer ``value``.
+
+    An int64 buffer refuses a Python int outside ``[-2**63, 2**63)`` with
+    ``OverflowError``. PyTorch's integer arithmetic wraps around there: the result is
+    ``value`` modulo ``2**64``, taken from the signed range.
+    """
+    return (value + 2**63) % 2**64 - 2**63
+
+
 UNARY_FUNCTIONS = {
     "neg": operator.neg,
     "abs": abs,
@@ -328,7 +339,7 @@ class PythonDevice(Device):
 
     name = "python"
 
-    # ---- dyad-device-memory: memory ----
+    # ---- dyad-device-memory ----
 
     def allocate(self, n, dtype):
         """See ``Device.allocate``. A buffer of this device is an ``array.array``."""
@@ -350,7 +361,7 @@ class PythonDevice(Device):
         """See ``Device.write``. The cast is the one ``upload`` applies."""
         buffer[position] = _PYTHON_TYPE[buffer.typecode](value)
 
-    # ---- dyad-strided-loop: the strided loop ----
+    # ---- dyad-strided-loop ----
 
     def fill(self, dst, value):
         """See ``Device.fill``. Only the cells that ``dst`` covers change."""
@@ -359,7 +370,7 @@ class PythonDevice(Device):
         for position in strided_positions(dst):
             out[position] = value
 
-    # ---- dyad-contiguity: the strided copy ----
+    # ---- dyad-contiguity ----
 
     def copy(self, dst, src):
         """See ``Device.copy``. Each view is walked by its own offset and strides.
@@ -372,21 +383,35 @@ class PythonDevice(Device):
         for po, ps in zip(strided_positions(dst), strided_positions(src)):
             out[po] = cast(data[ps])
 
-    # ---- dyad-elementwise: one loop for every operator ----
+    # ---- dyad-elementwise ----
 
     def unary(self, op, dst, src):
-        """See ``Device.unary``. Each view is walked by its own offset and strides."""
+        """See ``Device.unary``. Each view is walked by its own offset and strides.
+
+        An int64 result outside the range of int64 is stored as ``_wrap_int64`` of it.
+        """
         f = UNARY_FUNCTIONS[op]
         out, data = dst.buffer, src.buffer
         for po, ps in zip(strided_positions(dst), strided_positions(src)):
-            out[po] = f(data[ps])
+            value = f(data[ps])
+            try:
+                out[po] = value
+            except OverflowError:  # an int64 result out of range wraps around
+                out[po] = _wrap_int64(value)
 
     def binary(self, op, dst, a, b):
-        """See ``Device.binary``. Each view is walked by its own offset and strides."""
+        """See ``Device.binary``. Each view is walked by its own offset and strides.
+
+        An int64 result outside the range of int64 is stored as ``_wrap_int64`` of it.
+        """
         f = BINARY_FUNCTIONS[op]
         out, x, y = dst.buffer, a.buffer, b.buffer
         for po, pa, pb in zip(strided_positions(dst), strided_positions(a), strided_positions(b)):
-            out[po] = f(x[pa], y[pb])
+            value = f(x[pa], y[pb])
+            try:
+                out[po] = value
+            except OverflowError:  # an int64 result out of range wraps around
+                out[po] = _wrap_int64(value)
 
     # ---- dyad-masks ----
 
@@ -1323,8 +1348,11 @@ class Tensor:
     def logical_and(self, other):
         """Whether both elements are nonzero, as a bool tensor, through ``_binary_op``.
 
-        ``other`` is a tensor. The operands may have any dtype.
+        ``other`` is a tensor, and anything else raises ``TypeError``. The operands
+        may have any dtype.
         """
+        if not isinstance(other, Tensor):
+            raise TypeError("logical_and(): argument 'other' must be Tensor")
         return _binary_op("logical_and", self, other)
 
     def logical_not(self):
@@ -1335,7 +1363,7 @@ class Tensor:
         return _unary_op("logical_not", self.to(bool))
 
     def __and__(self, other):
-        """``self & other`` for bool tensors, through ``_mask_op``."""
+        """``self & other`` for a bool tensor and a bool tensor or a Python bool, through ``_mask_op``."""
         return _mask_op("logical_and", self, other)
 
     # ---- dyad-comparisons (given) ----
@@ -1356,16 +1384,29 @@ class Tensor:
         return id(self)  # defining __eq__ would otherwise make tensors unhashable
 
     def logical_or(self, other):
+        if not isinstance(other, Tensor):
+            raise TypeError("logical_or(): argument 'other' must be Tensor")
         return _binary_op("logical_or", self, other)
 
     def logical_xor(self, other):
+        if not isinstance(other, Tensor):
+            raise TypeError("logical_xor(): argument 'other' must be Tensor")
         return _binary_op("logical_xor", self, other)
+
+    def __rand__(self, other):
+        return _mask_op("logical_and", other, self)
 
     def __or__(self, other):
         return _mask_op("logical_or", self, other)
 
+    def __ror__(self, other):
+        return _mask_op("logical_or", other, self)
+
     def __xor__(self, other):
         return _mask_op("logical_xor", self, other)
+
+    def __rxor__(self, other):
+        return _mask_op("logical_xor", other, self)
 
     def __invert__(self):
         return _mask_op("logical_not", self, self)
@@ -1376,15 +1417,20 @@ class Tensor:
         """A new tensor with ``value`` where ``mask`` is true and the elements of ``self`` elsewhere.
 
         ``mask`` is a bool tensor, broadcast with ``self``: another dtype raises
-        ``RuntimeError``. ``value`` is a Python scalar or a 0-d tensor. It is cast to
-        the dtype of ``self``, which is the dtype of the result. ``self`` does not
-        change.
+        ``RuntimeError``. ``value`` is a Python scalar or a 0-d tensor: a tensor with
+        one or more axes raises ``RuntimeError``. It is cast to the dtype of ``self``,
+        which is the dtype of the result. ``self`` does not change.
         """
         if mask.dtype is not bool:
             raise RuntimeError(
                 f"masked_fill only supports boolean masks, but got dtype {mask.dtype.name}"
             )
         if isinstance(value, Tensor):
+            if value.ndim != 0:
+                raise RuntimeError(
+                    "masked_fill only supports a 0-dimensional value tensor, but got tensor "
+                    f"with {value.ndim} dimension(s)."
+                )
             value = value.item()
         value = tensor(value, dtype=self.dtype, device=self._storage.device)
         return where(mask, value, self)
@@ -1766,7 +1812,7 @@ def _binary_op(op, a, b):
     is bool and the exponent is a tensor. Shapes that do not broadcast and tensors
     on two devices raise ``RuntimeError``.
 
-    An ``op`` in ``_LOGICAL`` and an ``op`` in ``_COMPARISONS`` each have a dtype
+    An ``op`` in ``_COMPARISONS`` and an ``op`` in ``_LOGICAL`` each have a dtype
     rule of their own, tested right after the result type is known. They belong to
     lesson dyad-comparisons: each is one line of this function,
     ``raise NotImplementedError``, until that lesson replaces it.
@@ -1774,10 +1820,10 @@ def _binary_op(op, a, b):
     if not all(isinstance(x, (Tensor, int, float)) for x in (a, b)):
         return NotImplemented
     dtype = out_dtype = result_type(a, b)
-    if op in _LOGICAL:  # noqa: SIM114, RUF100 (two branches, each with its own rule)
-        dtype = out_dtype = bool  # dyad-comparisons
-    elif op in _COMPARISONS:
+    if op in _COMPARISONS:
         out_dtype = bool  # dyad-comparisons
+    if op in _LOGICAL:
+        dtype = out_dtype = bool  # dyad-comparisons
     elif op == "div" and not dtype.is_floating_point:
         dtype = out_dtype = float32  # true division of integers gives the default float
     elif op == "sub" and any(_is_bool(x) for x in (a, b)):
@@ -1819,15 +1865,16 @@ def minimum(input, other):
 
 
 def _mask_op(op, a, b):
-    """``&``, ``|``, ``^``, and ``~``, which dyad defines for bool tensors only.
+    """``&``, ``|``, ``^``, and ``~``, which dyad defines for bools only.
 
     ``op`` is ``logical_and``, ``logical_or``, ``logical_xor``, or ``logical_not``,
-    and ``logical_not`` uses only ``a``. When ``a`` or ``b`` is not a bool tensor the
-    function raises ``RuntimeError``. Otherwise the result is that of the logical
-    operation: a new bool tensor.
+    and ``logical_not`` uses only ``a``. Each of ``a`` and ``b`` is a bool tensor or
+    a Python bool, and at least one is a tensor. Any other operand raises
+    ``RuntimeError``. Otherwise the result is that of the logical operation: a new
+    bool tensor.
     """
-    if not all(isinstance(x, Tensor) and x.dtype is bool for x in (a, b)):
-        raise RuntimeError("dyad supports &, |, ^ and ~ on bool tensors only")
+    if not (_is_bool(a) and _is_bool(b)):
+        raise RuntimeError("dyad supports &, |, ^ and ~ on bool tensors and Python bools only")
     return _unary_op(op, a) if op == "logical_not" else _binary_op(op, a, b)
 
 
@@ -1868,9 +1915,11 @@ def _is_non_overlapping_and_dense(t):
 
     True when the elements of ``t`` are the ``numel()`` cells from its offset on, each
     cell under exactly one element. The answer comes from the shape and the strides
-    alone, and axes of size 1 play no part in it. No cell is visited. The tests pass
-    tensors that have at least one element.
+    alone, and axes of size 1 play no part in it. A tensor with no elements is dense
+    whatever its strides are. No cell is visited.
     """
+    if 0 in t.shape:
+        return True
     expected = 1
     for stride, size in sorted((s, n) for n, s in zip(t.shape, t._strides) if n >= 2):
         if stride != expected:
@@ -1882,12 +1931,12 @@ def _is_non_overlapping_and_dense(t):
 def _check_no_internal_overlap(t):
     """Raise ``RuntimeError`` when ``t`` is known to hold one cell under two elements.
 
-    PyTorch knows it in one case: an axis of size 2 or more has stride 0. Every other
-    tensor passes and the function returns ``None``, also a tensor whose elements do
-    share cells in some other way (overlapping windows). No cell is visited. The
-    tests pass tensors that have at least one element.
+    PyTorch knows it in one case: the tensor has elements, and an axis of size 2 or
+    more has stride 0. Every other tensor passes and the function returns ``None``,
+    also a tensor whose elements do share cells in some other way (overlapping
+    windows). No cell is visited.
     """
-    if any(stride == 0 and size > 1 for size, stride in zip(t.shape, t._strides)):
+    if 0 not in t.shape and any(s == 0 and n > 1 for n, s in zip(t.shape, t._strides)):
         raise RuntimeError(
             "unsupported operation: more than one element of the written-to tensor refers to a "
             "single memory location. Please clone() the tensor before performing the operation."

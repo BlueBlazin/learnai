@@ -1,4 +1,4 @@
-After this lesson your library computes: `+`, `-`, `*`, `/`, `**`, negation, `exp`, `log`, `sqrt`, `tanh`, `abs`, `maximum`, and `minimum` work on tensors of any shape, layout, and dtype. You write the two kernels behind them and the two front-end functions that call the kernels. This lesson is in the computing group, where broadcasting, promotion, and the strided loop meet.
+After this lesson your library computes: `+`, `-`, `*`, `/`, `**`, negation, `exp`, `log`, `sqrt`, `tanh`, `abs`, `maximum`, and `minimum` work on tensors of any shape, layout, and dtype. You write the two kernels behind them and the two front-end functions that call the kernels. This lesson is in the computing group.
 
 ## What is already in your file
 
@@ -7,8 +7,11 @@ From earlier lessons: `result_type` and `to(dtype)`, `broadcast_tensors`, `zeros
 New and complete in the starter:
 
 - **`UNARY_FUNCTIONS` and `BINARY_FUNCTIONS`**, above `PythonDevice`, map the name of a kernel operation (`"add"`, `"div"`, `"exp"`) to the Python function of one or two elements. Where Python would raise, they return what IEEE arithmetic returns: `1 / 0` is `inf` and `log(-1)` is nan. Read the docstrings of `unary` and `binary` in `Device` now.
+- **`_wrap_int64(value)`** returns `value` modulo $2^{64}$, taken from the signed range.
 - **`_common_device(*tensors)`** returns the device all the tensors are on and raises `RuntimeError` for two devices. **`_is_bool(operand)`** is true for a bool tensor and a Python `bool`. `_COMPARISONS` and `_LOGICAL` are tuples of operation names.
 - **One-line wrappers**: `__radd__`, `__mul__`, `__rmul__`, `__truediv__`, `__rtruediv__`, `__rpow__`, `abs`, `log`, `sqrt`, `tanh`, `maximum`, `minimum`, and `dd.maximum` and `dd.minimum`. Each forwards to `_binary_op(op, a, b)` or `_unary_op(op, t, floating=False)`, which you write, so those two signatures are fixed.
+
+Search the file for the comment line `# ---- dyad-elementwise ----`: the stubs sit under it in three places.
 
 ## Mental model
 
@@ -24,8 +27,8 @@ The kernel knows nothing about broadcasting or dtypes. A broadcast operand is a 
 
 ![The storages of `a`, `b`, and the result of `a * b`: under each cell, the steps of the kernel's walk that visit it.](assets/three-walks.svg)
 
-> [!CHECK In Figure 1 the kernel is about to write position 3 of the result. Which positions of `a` and `b` does it read?]
-> Position 4 of `a` and position 1 of `b`. Position 3 of the result is index `(1, 1)`. In `a` that index is $1 \cdot 1 + 1 \cdot 3 = 4$, and in `b` it is $1 \cdot 0 + 1 \cdot 1 = 1$. The answer "3 and 3" is one counter shared by three buffers. It is right when all three records are contiguous with offset 0, and `b` has only two cells.
+> [!CHECK At step 4 of Figure 1 the kernel writes storage position 3 of the result. Which storage positions of `a` and `b` does it read?]
+> Position 4 of `a` and position 1 of `b`. Position 3 of the result is index `(1, 1)`. In `a` that index is $1 \cdot 1 + 1 \cdot 3 = 4$, and in `b` it is $1 \cdot 0 + 1 \cdot 1 = 1$. The answer "3 and 3" is one counter shared by three buffers. It is right only when all three records are contiguous with offset 0.
 
 ## Specification
 
@@ -38,6 +41,8 @@ class PythonDevice(Device):
 ```
 
 `unary` sets element `i` of `dst` to `UNARY_FUNCTIONS[op]` of element `i` of `src`. `binary` sets it to `BINARY_FUNCTIONS[op]` of the elements `i` of `a` and `b`. The views of one call have one shape, and each is walked by its own offset and strides. Only the cells that `dst` covers change, and a kernel returns `None`. `dst` may be the same view as `a` or `src`.
+
+An int64 result that int64 cannot hold wraps around, as in C and in PyTorch: when the buffer refuses a value with `OverflowError`, the kernel stores `_wrap_int64(value)`. `dd.tensor([2**62]) * 4` is `[0]`.
 
 ### The front end
 
@@ -53,7 +58,7 @@ Both return a new contiguous tensor that owns a storage of exactly its elements,
 **`_binary_op`** takes tensors and Python bools, ints, and floats, at least one tensor, and runs the five steps. Its rules, tested in this order:
 
 - An operand of any other type: return `NotImplemented`. Python then tries the other operand and raises `TypeError`.
-- `op` in `_LOGICAL`, and `op` in `_COMPARISONS`: one line each, `raise NotImplementedError`. The next lesson, Comparisons and Logical Operators, replaces these two lines.
+- `op` in `_COMPARISONS`, and `op` in `_LOGICAL`: one line each, `raise NotImplementedError`. The next lesson, Comparisons and Logical Operators, replaces these two lines.
 - `"div"` with a result type that is not floating point computes in float32.
 - `"sub"` with a bool operand (`_is_bool`) raises `RuntimeError`.
 - `"pow"` raises `RuntimeError` when the result type is bool and the exponent is a tensor.
@@ -79,7 +84,6 @@ class Tensor:
 
 - PyTorch's result keeps the axis order of a permuted operand in its strides. `dyad` lays every new tensor out in row-major order.
 - For bools PyTorch raises `NotImplementedError`, a subclass of `RuntimeError`. In this course that exception marks a stub.
-- An int64 result outside the range of int64 raises `OverflowError`, because the buffer refuses it. PyTorch wraps around.
 
 ## Example
 
@@ -123,9 +127,9 @@ More, with `i = dd.tensor([7, -7, 2])`:
 - Results are compared with PyTorch 2.15 on shape, dtype, and values. Integer and bool results are exact. So are float results of `+`, `-`, `*`, `/`, `sqrt`, negation, `abs`, `maximum`, and `minimum`: a double result stored as float32 is the correctly rounded float32 result. `exp`, `log`, `tanh`, `**`, and a number divided by a tensor (PyTorch multiplies by a reciprocal there) are within a relative $2 \cdot 10^{-6}$ in float32 and $10^{-12}$ in float64.
 - On a device that counts calls, an operator is one `binary` or `unary` call, plus one `copy` for each tensor whose dtype is not the computing dtype. No other kernel runs and no single element is read or written. The tests also run on a device with opaque buffers.
 - The kernels are also called directly, with records that have strides of 0, offsets, sizes of 1 and 0, and no axes.
-- The given `maximum` and `minimum` raise `TypeError` for a number. int64 results fit in int64, except in one check that asks for the `OverflowError`.
+- The given `maximum` and `minimum` raise `TypeError` for a number.
 - No NumPy and no PyTorch in your file.
 
 ## Why this matters
 
-Every arithmetic line of a model runs this path. PyTorch builds one iterator per call: it broadcasts the shapes, promotes the dtypes, computes strides per operand with 0 on the stretched axes, allocates the output, and hands the kernel a pointer and a stride per operand. The bookkeeping happens once, outside the loop, so `x.mT + bias` costs neither a transposed copy of `x` nor a full-size copy of `bias`.
+Every arithmetic line of a model runs this path. PyTorch builds one iterator per call: it broadcasts, promotes, computes strides per operand, allocates the output, and hands the kernel a pointer and a stride per operand. The bookkeeping happens once, outside the loop, so `x.mT + bias` costs neither a transposed copy of `x` nor a full-size copy of `bias`.

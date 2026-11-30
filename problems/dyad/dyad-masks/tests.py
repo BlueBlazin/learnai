@@ -12,7 +12,8 @@ python device, and the whole destination buffer is compared.
 
 `condition` and `mask` are tensors. `input` and `other` are tensors or Python bools,
 ints, and floats, and `None` once, for the `TypeError` the statement defines. A fill
-value is a Python number or a 0-d tensor that the dtype of the tensor can hold.
+value is a Python number or a 0-d tensor that the dtype of the tensor can hold, and a
+value tensor with axes for the `RuntimeError`.
 
 Which case is written for which mutant:
     where_typed_as_input, where_by_arithmetic              worked_example, where_operands
@@ -23,6 +24,9 @@ Which case is written for which mutant:
     nonzero_reads_storage_order, nonzero_transposed        worked_example, nonzero
     nonzero_only_positive                                  worked_example, nonzero
     nonzero_reads_elements, nonzero_default_device         kernel_calls
+    nonzero_downloads_per_element                          kernel_calls
+    masked_fill_broadcasts_value                           masked_fill
+    where_device_of_condition                              devices
 """
 
 import itertools
@@ -63,6 +67,14 @@ FRESH = (
 COST = (
     "where is one where kernel call plus one copy for each of input and other that is "
     "cast; masked_fill is one where call; nonzero reads no single element with `read`"
+)
+ZERO_D = (
+    "the value of masked_fill is a Python number or a 0-d tensor: a tensor with one or "
+    "more axes raises RuntimeError, also when it has one element"
+)
+ONE_DEVICE = (
+    "condition, input, and other must be on one device (the given _common_device): "
+    "tensors on two devices raise RuntimeError before any kernel runs"
 )
 
 # Every axis has its own size, and a size of 1 appears in every position.
@@ -308,6 +320,12 @@ def masked_fill(ctx):
         result = fill(dd, x, bad, (1.0, 1.0), CONDITION, f"x.masked_fill(mask, 1.0) with a mask of dtype {dtype}")
         check.that(result is None, "the test is wrong: PyTorch accepts this mask")
     fill(dd, x, dc.random_pair(dd, rng, (2,), "bool"), (1, 1), "a mask that does not broadcast with the tensor raises RuntimeError")
+    # A value tensor with axes is refused, whatever it holds: the value is never broadcast.
+    for data in ([5.0], [[5.0]], [5.0, 6.0, 7.0], [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]):
+        value = dc.pair(dd, data, "float32")
+        for target in (x, i):
+            result = fill(dd, target, mask, value, ZERO_D)
+            check.that(result is None, "the test is wrong: PyTorch accepts this value tensor")
 
 
 @case("nonzero: every dtype and layout, 0-d tensors, no nonzero element, no element at all", public=True)
@@ -370,10 +388,11 @@ def kernel_calls(ctx):
         device.reset()
         got = d.nonzero()
         reads = device.calls["read"]
+        downloads = device.calls["download"]
         check.that(
-            reads == 0,
-            f"device calls during {what}: expected no single-element read, got {reads}; {COST}; the "
-            f"elements reach the host in one download",
+            reads == 0 and downloads == 1,
+            f"device calls during {what}: expected no single-element read and exactly one download, "
+            f"got {reads} reads and {downloads} downloads; {COST}; the elements reach the host in one download",
             f"{what}\n  all calls  {dict(device.calls)}\n",
         )
         check.that(
@@ -403,6 +422,19 @@ def devices(ctx):
                 got._storage.device is device,
                 f"device after x.nonzero() on the opaque device: expected the device of x, got another device; {FRESH}",
             )
+    # Tensors on two devices: each of the three operands in turn is on the other one.
+    here = {name: dd.tensor(data) for name, data in [("c", [True, False]), ("a", [1.0, 2.0]), ("b", [3.0, 4.0])]}
+    there = {name: dd.tensor(t.tolist(), device=device) for name, t in here.items()}
+    for odd in ("c", "a", "b"):
+        for home, away in ((here, there), (there, here)):
+            c, a, b = ((away if name == odd else home)[name] for name in ("c", "a", "b"))
+            where_name = "the opaque device" if away is there else "the python device"
+            what = f"dd.where(c, a, b) with {odd} on {where_name} and the other two on the other device"
+            expect(RuntimeError, lambda: dd.where(c, a, b), what, ONE_DEVICE)  # noqa: B023
+    expect(
+        RuntimeError, lambda: here["a"].masked_fill(there["c"], 0.0),
+        "x.masked_fill(mask, 0.0) with x on the python device and mask on the opaque device", ONE_DEVICE,
+    )  # fmt: skip
 
 
 @case("seeded random where, masked_fill, and nonzero on strided and expanded operands")

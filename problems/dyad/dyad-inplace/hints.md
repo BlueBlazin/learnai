@@ -14,4 +14,4 @@ For `x += y`, Python evaluates `x = x.__iadd__(y)`. Whatever your method returns
 
 ---
 
-Count the places where `_version` is raised and make sure each operation passes exactly one of them. `x[1:] = y` is one operation for the caller, and in your code it is a call of `copy_`. A refused operation must pass none, so every check has to come before the kernel call and before the count.
+Count the places where `_version` is raised and make sure each operation passes exactly one of them. `x[1:] = y` is one operation for the caller, and in your code it ends in one call of `copy_` or `fill_`: `_copy_to` only decides which of the two, and what `copy_` is handed. A refused operation must pass none, so every check has to come before the kernel call and before the count.

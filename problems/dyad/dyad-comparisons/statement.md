@@ -4,7 +4,10 @@ After this lesson your library compares. `==`, `!=`, `<`, `<=`, `>`, and `>=` re
 
 - Your `_binary_op(op, a, b)`, with one `raise NotImplementedError` line for the names in `_LOGICAL` (`"logical_and"`, `"logical_or"`, `"logical_xor"`) and one for those in `_COMPARISONS` (`"eq"`, `"ne"`, `"lt"`, `"le"`, `"gt"`, `"ge"`). This lesson replaces the two lines.
 - `_unary_op(op, t)` and the kernel operation `"logical_not"`. The functions behind all ten names return a Python `bool`, and your kernels store it.
-- New and complete in the starter: `__ne__`, `__le__`, `__gt__`, `__ge__`, `logical_or`, and `logical_xor` forward to `_binary_op`. `__or__`, `__xor__`, and `__invert__` forward to `_mask_op(op, a, b)`, which you write, and `~x` calls it as `_mask_op("logical_not", x, x)`. `__hash__` returns `id(self)`: a class that defines `__eq__` loses Python's default hash, and PyTorch's tensors hash by identity too.
+- New and complete in the starter: `__ne__`, `__le__`, `__gt__`, `__ge__`, `logical_or`, and `logical_xor` forward to `_binary_op`. `__or__`, `__xor__`, `__invert__`, and the reflected `__rand__`, `__ror__`, and `__rxor__` forward to `_mask_op(op, a, b)`, which you write. `~x` calls it as `_mask_op("logical_not", x, x)`, and `True & x` as `_mask_op("logical_and", True, x)`. `__hash__` returns `id(self)`: a class that defines `__eq__` loses Python's default hash, and PyTorch's tensors hash by identity too.
+- `_is_bool(operand)`, true for a bool tensor and for a Python `bool`.
+
+Search the file for the comment line `# ---- dyad-comparisons ----`: the stubs sit under it in two places, and the two lines to replace in `_binary_op` end in `# dyad-comparisons`.
 
 ## Mental model
 
@@ -43,14 +46,13 @@ class Tensor:
 
 That last rule now decides three results. `x == None` is `False` and `x != None` is `True`, because both operands decline and Python compares identities. `x < None` raises `TypeError`.
 
+**`logical_and(other)`** takes a tensor of any dtype. Anything else, a Python number included, raises `TypeError`, as in PyTorch. The given `logical_or` and `logical_xor` do the same.
+
 **`logical_not()`** casts `self` to bool and runs the unary kernel operation `"logical_not"`. The result is a new bool tensor with the shape of `self`.
 
-**`_mask_op(op, a, b)`** is the front end of `&`, `|`, `^`, and `~`. `op` is the name of a logical operation, and `"logical_not"` uses only `a`. When `a` or `b` is not a bool tensor it raises `RuntimeError`. Otherwise it returns the result of the logical operation.
+**`_mask_op(op, a, b)`** is the front end of `&`, `|`, `^`, and `~`. `op` is the name of a logical operation, and `"logical_not"` uses only `a`. Each of `a` and `b` is a bool tensor or a Python `bool`, as in `mask & True`. Any other operand raises `RuntimeError`. Otherwise it returns the result of the logical operation.
 
-Two differences from PyTorch, both in what is accepted:
-
-- PyTorch's `&`, `|`, `^`, and `~` are bitwise on integer tensors and take Python bools. `dyad` has no bitwise kernels, so it raises instead of giving a logical answer under a bitwise name.
-- The argument of `logical_and`, `logical_or`, and `logical_xor` is a tensor. PyTorch raises `TypeError` for a Python number. `dyad` does not check, and the tests pass tensors.
+One difference from PyTorch: its `&`, `|`, `^`, and `~` are also bitwise on integer tensors. `dyad` has no bitwise kernels, so for an integer operand it raises instead of giving a logical answer under a bitwise name.
 
 ## Example
 
@@ -67,6 +69,8 @@ Two differences from PyTorch, both in what is accepted:
 | `2 > x` | `[False, True, True]` |
 | `(x > 0) & (x < 2)` | `[False, False, True]` |
 | `x & x` | `RuntimeError` |
+| `True ^ (x > 0)` | `[False, True, False]` |
+| `x.logical_and(1)` | `TypeError` |
 | `x >= 1.5` | ? |
 | `f.logical_xor(g)` | ? |
 

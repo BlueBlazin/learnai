@@ -1,4 +1,4 @@
-# BUG: __setitem__ raises the version itself after copy_ or fill_ has already raised it, so one assignment to a slice counts as two writes.
+# BUG: __setitem__ raises the version itself after _copy_to or fill_ has already raised it, so one assignment to a slice counts as two writes.
 # ruff: noqa: F821
 class Tensor:
     def __setitem__(self, index, value):
@@ -8,7 +8,7 @@ class Tensor:
         target = self[index]
         storage = self._storage
         if isinstance(value, Tensor):
-            target.copy_(value)
+            _copy_to(target, value)
         elif target.ndim > 0:
             target.fill_(value)
         else:

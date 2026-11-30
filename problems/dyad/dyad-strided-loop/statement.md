@@ -8,7 +8,9 @@ This lesson uses the kernel half of the device contract, which the first lesson 
 - **The docstring of `Device`** and of its kernel `fill(dst, value)`. A kernel is one loop over storage. It writes into the destination it was given, allocates nothing, and returns nothing. The other kernels belong to later lessons.
 - **`_PYTHON_TYPE`**, the cast by typecode that your `write` applies.
 
-The two stubs stand under comment lines that name `dyad-strided-loop`: `strided_positions` among the module functions, above `PythonDevice`, and `fill` inside `PythonDevice`. Nothing in your front end calls `fill` yet. The next lesson's `full` is its first caller, and the tests of this lesson call both stubs directly.
+Nothing in your front end calls `fill` yet. The next lesson's `full` is its first caller, and the tests of this lesson call both stubs directly.
+
+Search the file for the comment line `# ---- dyad-strided-loop ----`: the stubs sit under it in two places.
 
 ## Mental model
 

@@ -17,8 +17,8 @@ device. The whole destination buffer is compared, so a write outside `dst` shows
 
 Operands are tensors and Python bools, ints, and floats, and other types only where the
 statement says what happens (`NotImplemented`, so Python raises `TypeError`). `maximum`
-and `minimum` get tensors only. int64 results stay inside int64 except in the one check
-that asks for `OverflowError`.
+and `minimum` get tensors only. An int64 result outside the range of int64 wraps around
+modulo 2**64, as PyTorch's does, and is compared exactly like every other integer result.
 
 Which case is written for which mutant:
     result_typed_as_left, scalar_keeps_its_dtype          worked_example, dtypes
@@ -26,6 +26,7 @@ Which case is written for which mutant:
     kernel_reads_row_major, kernel_shares_one_walk        kernels, worked_example
     kernel_writes_row_major                               kernels
     bool_add_stores_two, negative_int_power_allowed       edges
+    int64_overflow_raises                                 edges
     other_types_crash                                     edges
     floating_gives_float64                                unary_functions
     comparison_path_answered                              later_paths
@@ -86,7 +87,10 @@ DEVICE = (
     "the result, and the 0-d tensor made from a Python number, are allocated on the device "
     "of the operands, and only a kernel looks inside a buffer"
 )
-OVERFLOW = "an int64 result outside the range of int64 raises OverflowError; no wrapped number is stored"
+WRAP = (
+    "an int64 result that int64 cannot hold wraps around, as in PyTorch: the kernel stores "
+    "_wrap_int64(value), which is value modulo 2**64 taken from the signed range"
+)
 
 # name -> (how a learner writes it, the operation, compared exactly)
 BINARY = {
@@ -368,7 +372,7 @@ def unary_functions(ctx):
         unary(dd, name, dc.pair(dd, [0, 1, 2, 3, -3], "int64"))
 
 
-@case("division by zero, powers, bools, int64 overflow, and operands of other types", public=True)
+@case("division by zero, powers, bools, int64 results that wrap, and operands of other types", public=True)
 def edges(ctx):
     dd = ctx.solution
     ieee = "the kernel functions follow IEEE arithmetic: x / 0 is inf, -inf, or nan, and a float result too large for its dtype is inf"
@@ -403,13 +407,34 @@ def edges(ctx):
             binary(dd, name, b, (value, value), BOOL)
             binary(dd, name, (value, value), b, BOOL, f"{BINARY[name][0].replace('x', repr(value), 1).replace('y', 'b')} with b = {text(b[1])}")
     binary(dd, "sub", i, (True, True), BOOL)
-    total = b[0] + c[0]
-    dc.check(total.to(dd.int64), (b[1] + c[1]).to(torch.int64), "(b + c).long() for the bool tensors b and c", exact=True, rule=BOOL)
+    # A bool cell must hold 0 or 1 whatever the other bool operand is: a tensor or a Python bool.
+    for shown, add in [
+        ("(b + c).long() for the bool tensors b and c", lambda m, x, y: x + y),
+        ("(b + True).long() for the bool tensor b", lambda m, x, y: x + True),
+        ("(True + b).long() for the bool tensor b", lambda m, x, y: True + x),
+        ("(b + False).long() for the bool tensor b", lambda m, x, y: x + False),
+    ]:
+        got, want = add(dd, b[0], c[0]), add(torch, b[1], c[1])
+        dc.check(got, want, shown.replace(".long()", ""), exact=True, rule=BOOL)
+        dc.check(got.to(dd.int64), want.to(torch.int64), shown, exact=True, rule=BOOL)
     unary(dd, "neg", b, BOOL)
-    # int64 overflow: dyad raises where PyTorch wraps around.
-    large = dd.tensor([2**62, 3])
-    expect(OverflowError, lambda: large + large, "x + x with x = dd.tensor([2**62, 3])", OVERFLOW)
-    expect(OverflowError, lambda: large * 4, "x * 4 with x = dd.tensor([2**62, 3])", OVERFLOW)
+    # int64 results that do not fit wrap around, in both kernels.
+    large = dc.pair(dd, [2**62, -(2**62), 3, -(2**63), 2**63 - 1], "int64")
+    shown = "with x = dd.tensor([2**62, -2**62, 3, -2**63, 2**63 - 1])"
+    column = (large[0].view(-1, 1), large[1].view(-1, 1))
+    binary(dd, "add", large, large, WRAP, f"x + x {shown}")
+    binary(dd, "mul", large, (4, 4), WRAP, f"x * 4 {shown}")
+    binary(dd, "mul", large, column, WRAP, f"x * x.view(-1, 1) {shown}")
+    binary(dd, "sub", large, column, WRAP, f"x - x.view(-1, 1) {shown}")
+    binary(dd, "sub", (1, 1), large, WRAP, f"1 - x {shown}")
+    binary(dd, "pow", large, (3, 3), WRAP, f"x ** 3 {shown}")
+    exponent = dc.pair(dd, [62, 63, 64, 65, 2], "int64")
+    binary(dd, "pow", (2, 2), exponent, WRAP, "2 ** e with e = dd.tensor([62, 63, 64, 65, 2])")
+    unary(dd, "neg", large, WRAP, f"-x {shown}")
+    unary(dd, "abs", large, WRAP, f"x.abs() {shown}")
+    top = 2**63 - 1
+    check_kernel(dd, "add", (2, 2), "int64", ([0] * 4, 0, (2, 1)), [([top, 1, -top, 5], 0, (2, 1)), ([1, -2], 0, (0, 1))])
+    check_kernel(dd, "neg", (3,), "int64", ([7] * 3, 0, (1,)), [([-(2**63), top, 0], 0, (1,))])
     # Operands that are not tensors or numbers.
     x = dc.pair(dd, [1.0, 2.0, 3.0, 4.0])
     for name in ("add", "sub", "mul", "div", "pow"):

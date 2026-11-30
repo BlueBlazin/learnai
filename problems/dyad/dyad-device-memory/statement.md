@@ -17,6 +17,8 @@ Leave for later: the kernels of `Device` (`fill` through `put_add`, under the co
 
 The starter does not import `array`. Add `import array` yourself.
 
+Search the file for the comment line `# ---- dyad-device-memory ----`: the stubs sit under it in two places.
+
 ## Mental model
 
 A **storage** is one flat row of **cells**, all of one dtype, numbered from 0. A cell's number is its **position**. A storage has no shape. The next lesson lays a tensor over a storage as a small record. The numbers stay here.

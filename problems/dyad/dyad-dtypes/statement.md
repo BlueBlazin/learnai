@@ -18,6 +18,8 @@ The stubs are five methods at the end of `Tensor`, and `_promote` and `result_ty
 - The `copy(dst, src)` kernel of your python device, which casts each element to the dtype of the buffer of `dst`, with `zeros(shape, dtype=..., device=...)` and `Tensor._operand()`.
 - `_scalar_dtype(value)`, the dtype of a Python scalar: bool for a `bool`, int64 for an `int`, float32 for a `float`, and `TypeError` for anything else.
 
+Search the file for the comment line `# ---- dyad-dtypes ----`: the stubs sit under it in two places.
+
 ## Mental model
 
 **A cast changes the cells.** A storage has one dtype, so a tensor with another dtype needs another storage, and every element is converted on the way:

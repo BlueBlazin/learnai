@@ -78,7 +78,8 @@ class Device:
     Every ``View`` passed to one kernel call has the same shape. The front end has
     already broadcast the operands (with stride 0) and cast them to the dtype the
     operation computes in. A kernel never allocates and never returns a value. It
-    writes into the destination it was given.
+    writes into the destination it was given. An int64 result outside the range of
+    int64 wraps around, as in C: a kernel does not raise for it.
     """
 
     name = "device"
@@ -197,7 +198,7 @@ class PythonDevice(Device):
 
     name = "python"
 
-    # ---- dyad-device-memory: memory ----
+    # ---- dyad-device-memory ----
 
     def allocate(self, n, dtype):
         """See ``Device.allocate``. A buffer of this device is an ``array.array``."""

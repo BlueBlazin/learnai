@@ -82,7 +82,8 @@ class Device:
     Every ``View`` passed to one kernel call has the same shape. The front end has
     already broadcast the operands (with stride 0) and cast them to the dtype the
     operation computes in. A kernel never allocates and never returns a value. It
-    writes into the destination it was given.
+    writes into the destination it was given. An int64 result outside the range of
+    int64 wraps around, as in C: a kernel does not raise for it.
     """
 
     name = "device"
@@ -245,6 +246,16 @@ def _minimum(a, b):
     return a if a <= b or math.isnan(a) else b
 
 
+def _wrap_int64(value):
+    """The int64 that C arithmetic leaves for the exact integer ``value``.
+
+    An int64 buffer refuses a Python int outside ``[-2**63, 2**63)`` with
+    ``OverflowError``. PyTorch's integer arithmetic wraps around there: the result is
+    ``value`` modulo ``2**64``, taken from the signed range.
+    """
+    return (value + 2**63) % 2**64 - 2**63
+
+
 UNARY_FUNCTIONS = {
     "neg": operator.neg,
     "abs": abs,
@@ -328,7 +339,7 @@ class PythonDevice(Device):
 
     name = "python"
 
-    # ---- dyad-device-memory: memory ----
+    # ---- dyad-device-memory ----
 
     def allocate(self, n, dtype):
         """See ``Device.allocate``. A buffer of this device is an ``array.array``."""
@@ -350,7 +361,7 @@ class PythonDevice(Device):
         """See ``Device.write``. The cast is the one ``upload`` applies."""
         buffer[position] = _PYTHON_TYPE[buffer.typecode](value)
 
-    # ---- dyad-strided-loop: the strided loop ----
+    # ---- dyad-strided-loop ----
 
     def fill(self, dst, value):
         """See ``Device.fill``. Only the cells that ``dst`` covers change."""
@@ -359,7 +370,7 @@ class PythonDevice(Device):
         for position in strided_positions(dst):
             out[position] = value
 
-    # ---- dyad-contiguity: the strided copy ----
+    # ---- dyad-contiguity ----
 
     def copy(self, dst, src):
         """See ``Device.copy``. Each view is walked by its own offset and strides.
@@ -372,14 +383,20 @@ class PythonDevice(Device):
         for po, ps in zip(strided_positions(dst), strided_positions(src)):
             out[po] = cast(data[ps])
 
-    # ---- dyad-elementwise: one loop for every operator ----
+    # ---- dyad-elementwise ----
 
     def unary(self, op, dst, src):
-        """See ``Device.unary``. Each view is walked by its own offset and strides."""
+        """See ``Device.unary``. Each view is walked by its own offset and strides.
+
+        An int64 result outside the range of int64 is stored as ``_wrap_int64`` of it.
+        """
         raise NotImplementedError
 
     def binary(self, op, dst, a, b):
-        """See ``Device.binary``. Each view is walked by its own offset and strides."""
+        """See ``Device.binary``. Each view is walked by its own offset and strides.
+
+        An int64 result outside the range of int64 is stored as ``_wrap_int64`` of it.
+        """
         raise NotImplementedError
 
 
@@ -1646,7 +1663,7 @@ def _binary_op(op, a, b):
     is bool and the exponent is a tensor. Shapes that do not broadcast and tensors
     on two devices raise ``RuntimeError``.
 
-    An ``op`` in ``_LOGICAL`` and an ``op`` in ``_COMPARISONS`` each have a dtype
+    An ``op`` in ``_COMPARISONS`` and an ``op`` in ``_LOGICAL`` each have a dtype
     rule of their own, tested right after the result type is known. They belong to
     lesson dyad-comparisons: each is one line of this function,
     ``raise NotImplementedError``, until that lesson replaces it.

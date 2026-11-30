@@ -10,7 +10,7 @@ In `_reduce`, make the result first, with the shape it will be returned with, an
 
 ---
 
-For the reductions with a start value, the result can be created already holding that value. For `amax` and `amin` no single number works for bool, int64, and float at once. Ask instead which elements of the source are certainly part of each fold: one of them can stand in for the start value, and an index expression selects exactly one per result element. It is also where a reduced axis of size 0 shows itself, and the statement says which error each case raises.
+For the reductions with a start value, the result can be created already holding that value. For `amax` and `amin` no single number works for bool, int64, and float at once. Ask instead which elements of the source are certainly part of each fold: one of them can stand in for the start value, and an index expression selects exactly one per result element. It is also where a reduced axis of size 0 shows itself, and the statement says which error it raises.
 
 ---
 

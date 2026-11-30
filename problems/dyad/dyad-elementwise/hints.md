@@ -6,7 +6,7 @@ A kernel must not look at shapes to decide anything. If you find yourself testin
 
 ---
 
-`_binary_op` needs two dtypes that are usually the same: the one the operands are cast to, and the one the result is allocated with. Decide both before you cast anything. The rules of the statement (true division, bools) only ever change those two dtypes or the name of the kernel operation, or they raise. The next lesson will change them once more, in the two lines you leave as `raise NotImplementedError`.
+In `_binary_op`, settle two things before you cast anything: the dtype the operation computes in, and the name of the kernel operation. They start as `result_type(a, b)` and `op`. Each rule of the statement (true division, bools) changes one of the two, or raises. In this lesson the result is allocated with the computing dtype. The next lesson gives some results a dtype of their own, in the two lines you leave as `raise NotImplementedError`.
 
 ---
 

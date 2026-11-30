@@ -28,8 +28,8 @@
 #
 # Given wrappers. A one-line method that only forwards to a helper the learner writes is
 # `given` in the lesson of that helper, once the learner has written two or three like
-# it: `__radd__`, `__mul__`, `log` in dyad-elementwise; `__ne__`, `__ge__`, `logical_or`
-# in dyad-comparisons; `sub_`, `__isub__` in dyad-inplace; `amin` in dyad-reductions.
+# it: `__radd__`, `__mul__`, `log` in dyad-elementwise; `__ne__`, `__ge__`, `logical_or`,
+# `__rand__` in dyad-comparisons; `sub_`, `__isub__` in dyad-inplace; `amin` in dyad-reductions.
 # Where a wrapper is the mirror of a piece and shows its whole body (`min` for `max`,
 # `any` for `all`, `argmin` for `argmax`), both stay pieces.
 #
@@ -39,9 +39,9 @@
 #
 #   Tensor.__getitem__   to dyad-index-newaxis (an index with `None` or `...`) and to
 #                        dyad-index-tensors (an index with a list, a tuple, or a tensor)
-#   Tensor.__setitem__   (of dyad-write-element) to dyad-inplace (a tensor value; a number
-#                        into a view that has axes) and to dyad-index-put (an index
-#                        with a list or a tensor)
+#   Tensor.__setitem__   (of dyad-write-element) to dyad-inplace (a tensor value, which
+#                        goes to `_copy_to`; a number into a view that has axes) and
+#                        to dyad-index-put (an index with a list or a tensor)
 #   _binary_op           to dyad-comparisons (the dtype rule of the comparisons and of
 #                        the logical operators: two lines)
 #   Tensor.to            to dyad-devices
@@ -63,6 +63,7 @@
 # so a learner's file must keep their names and meaning:
 #
 #   _contiguous_strides         dyad-storage-and-strides, used by dyad-view-reshape
+#   _binary_op                  dyad-elementwise, used by dyad-comparisons, dyad-inplace
 #   _scalar_dtype               dyad-from-nested-lists, used by dyad-factories, dyad-dtypes
 #   Tensor._make_view           dyad-index-views, used by every lesson that makes views
 #   strided_positions           dyad-strided-loop, used by the kernels of every later lesson
@@ -245,7 +246,7 @@ pieces = [
 ]
 extends = []
 given = [
-    "_div", "_pow", "_exp", "_log", "_sqrt", "_maximum", "_minimum", "UNARY_FUNCTIONS",
+    "_div", "_pow", "_exp", "_log", "_sqrt", "_maximum", "_minimum", "_wrap_int64", "UNARY_FUNCTIONS",
     "BINARY_FUNCTIONS", "_COMPARISONS", "_LOGICAL", "_common_device", "_is_bool", "maximum",
     "minimum", "Tensor.__radd__", "Tensor.__mul__", "Tensor.__rmul__", "Tensor.__truediv__",
     "Tensor.__rtruediv__", "Tensor.__rpow__", "Tensor.abs", "Tensor.log", "Tensor.sqrt",
@@ -265,8 +266,8 @@ extends = [
 ]
 given = [
     "Tensor.__ne__", "Tensor.__le__", "Tensor.__gt__", "Tensor.__ge__", "Tensor.__hash__",
-    "Tensor.logical_or", "Tensor.logical_xor", "Tensor.__or__", "Tensor.__xor__",
-    "Tensor.__invert__",
+    "Tensor.logical_or", "Tensor.logical_xor", "Tensor.__rand__", "Tensor.__or__",
+    "Tensor.__ror__", "Tensor.__xor__", "Tensor.__rxor__", "Tensor.__invert__",
 ]
 
 [[lesson]]
@@ -294,8 +295,8 @@ id = "dyad-inplace"
 order = 180
 title = "In-Place Operations"
 pieces = [
-    "_inplace_op", "Tensor.add_", "Tensor.__iadd__", "Tensor.fill_", "Tensor.zero_",
-    "Tensor.copy_",
+    "_inplace_op", "_copy_to", "Tensor.add_", "Tensor.__iadd__", "Tensor.fill_",
+    "Tensor.zero_", "Tensor.copy_",
 ]
 extends = [
     "Tensor.__setitem__",
@@ -315,7 +316,7 @@ pieces = [
 ]
 extends = []
 given = [
-    "Tensor.amin",
+    "_NO_DIM", "Tensor.amin",
 ]
 
 [[lesson]]
