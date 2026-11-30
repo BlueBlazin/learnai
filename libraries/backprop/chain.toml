@@ -1,0 +1,124 @@
+# The lesson manifest of chain `backprop`: which lesson owns each definition of backprop.py.
+#
+#   id      the chain's id: the name of this directory, and `chain` in a lesson's problem.toml.
+#   module  the name the library is imported under; the library file is <module>.py.
+#
+#   pieces   what the learner writes in this lesson.
+#   extends  functions owned by an earlier lesson that this lesson changes.
+#   given    names the starter hands over complete.
+#
+# Every definition of backprop.py is in exactly one lesson's `pieces` or `given`.
+#
+# Conventions:
+#   - All floating-point arrays use numpy float64 so central finite differences reach
+#     relative errors below 1e-8 at h = 1e-5. Token/target indices use int64.
+#   - No autodiff library is imported; only the Python standard library and NumPy.
+#   - RNN language-model parameters live in a dict with keys matching dyad-forward-pass:
+#       "E": (vocab, D), "W": (D, H), "U": (H, H), "b": (H,), "V": (H, vocab), "c": (vocab,)
+#   - Every forward/backward pair communicates through an opaque cache returned by the
+#     forward function and consumed only by its paired backward function in the same lesson.
+#     Later lessons never unpack an earlier lesson's cache, so reference pieces can replace
+#     learner pieces cleanly.
+#   - PyTorch 2.15 alignment:
+#       clip_grad_norm: total_norm = L2 over all grads; scale = min(max_norm / (total_norm + 1e-6), 1.0)
+#       Adam: bias-corrected first/second moments matching torch.optim.Adam
+#       lstm_step_forward/backward: gate order [i, f, g, o] matching torch.nn.LSTMCell
+#
+# Cross-lesson public dependencies (all public APIs; no private helpers shared across lessons):
+#   tanh_forward, tanh_backward           affine-tanh-backward, used by rnn-step-backward
+#   affine_forward, affine_backward       affine-tanh-backward, used by bptt, rnn-memorize
+#   softmax_cross_entropy_forward/backward  softmax-xent-backward, used by bptt
+#   rnn_step_forward, rnn_step_backward   rnn-step-backward, used by bptt,
+#                                         gradient-norms-and-clipping, rnn-memorize
+#   rnn_loss_and_grads                    bptt, used by rnn-memorize
+#   clip_grad_norm                        gradient-norms-and-clipping, used by rnn-memorize
+#
+# Given helpers (complete in every starter from their lesson on):
+#   init_rnn_params  rnn-memorize: float64 parameter initialization from an np.random.Generator
+
+id = "backprop"
+module = "backprop"
+
+[[lesson]]
+id = "gradient-checker"
+order = 10
+title = "A Gradient Checker"
+pieces = [
+    "numeric_grad", "rel_error", "check_grad",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "affine-tanh-backward"
+order = 20
+title = "Backward Through an Affine Layer and `tanh`"
+pieces = [
+    "affine_forward", "affine_backward", "tanh_forward", "tanh_backward",
+    "affine_tanh_forward", "affine_tanh_backward",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "softmax-xent-backward"
+order = 30
+title = "Softmax Cross-Entropy from Logits"
+pieces = [
+    "softmax", "log_softmax", "softmax_cross_entropy_forward",
+    "softmax_cross_entropy_backward",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "rnn-step-backward"
+order = 40
+title = "One RNN Step"
+pieces = [
+    "embedding_forward", "embedding_backward", "rnn_step_forward", "rnn_step_backward",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "bptt"
+order = 50
+title = "Backpropagation Through Time"
+pieces = [
+    "rnn_forward", "rnn_backward", "rnn_loss_and_grads",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "gradient-norms-and-clipping"
+order = 60
+title = "Vanishing, Exploding, and Clipping"
+pieces = [
+    "global_grad_norm", "clip_grad_norm", "rnn_state_grad_norms",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "rnn-memorize"
+order = 70
+title = "Train It: Memorize a Sequence"
+pieces = [
+    "Adam", "Adam.__init__", "Adam.step", "train_rnn", "greedy_generate",
+]
+extends = []
+given = [
+    "init_rnn_params",
+]
+
+[[lesson]]
+id = "lstm-step-backward"
+order = 80
+title = "An LSTM Cell by Hand"
+pieces = [
+    "sigmoid", "lstm_step_forward", "lstm_step_backward", "lstm_state_grad_norms",
+]
+extends = []
+given = []
