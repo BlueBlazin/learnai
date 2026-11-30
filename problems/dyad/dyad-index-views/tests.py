@@ -9,7 +9,7 @@ and writing belong to the next lesson.
 Which case is written for which mutant:
     slice_start_unscaled, step_not_in_stride, integer_keeps_axis   worked_example
     returns_copy                                                   worked_example
-    negative_index_not_wrapped                                     integers
+    negative_index_not_wrapped, integer_by_isinstance              integers
     negative_step_accepted, stop_not_clamped                       slices
     base_is_parent                                                 base_is_root
     unchanged_view_is_self                                         whole_tensor
@@ -45,6 +45,19 @@ LATER = (
 
 SHAPES = [(4,), (1,), (3, 5), (1, 5), (3, 1), (2, 3, 4), (1, 3, 4), (2, 1, 4), (2, 3, 1)]
 SHAPES += [(2, 3, 4, 5), ()]
+
+
+class Index:
+    """An object that is not an int and stands for one: it defines `__index__`."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def __index__(self):
+        return self.value
+
+    def __repr__(self):
+        return f"Index({self.value})"
 
 
 def text(index):
@@ -185,6 +198,15 @@ def integers(ctx):
         dc.check_raises(lambda: d[index], lambda: t[index], f"x[{text(index)}]", many)
     zero_d, zero_t = d[1, 1, 1], t[1, 1, 1]
     dc.check_raises(lambda: zero_d[0], lambda: zero_t[0], "x[1, 1, 1][0]", many)
+    stands = (
+        "an item is turned into an integer with operator.index, so an object that defines "
+        "`__index__` is an integer index, as in PyTorch (Index(k) is such an object: its "
+        "`__index__` returns k)"
+    )
+    for index in [Index(1), (0, Index(1)), (Index(-1), slice(None), Index(2)), (Index(3), 1, 0)]:
+        index_both(d, t, index, (d, t), stands)
+    for index in [Index(4), (0, Index(-3))]:
+        dc.check_raises(lambda: d[index], lambda: t[index], f"x[{text(index)}]", bounds)
     floats = "an index item that is not an integer or a slice raises IndexError"
     dc.check_raises(lambda: d[1.0], lambda: t[1.0], "x[1.0]", floats)
     dc.check_raises(lambda: d[0, 1.5], lambda: t[0, 1.5], "x[0, 1.5]", floats)

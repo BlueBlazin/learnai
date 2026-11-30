@@ -1482,7 +1482,7 @@ named `nabla`. Both names are the owner's.
 
 | order | track | title | lessons | written in | ends with |
 |---|---|---|---|---|---|
-| 310 | `dyad` | Dyad: A Tensor Library | 27 | pure Python | a network's forward pass on `dyad` matches the reference |
+| 310 | `dyad` | Dyad: A Tensor Library | 28 | pure Python | a network's forward pass on `dyad` matches the reference |
 | 320 | `backprop-by-hand` | Backpropagation by Hand | 8 | NumPy, float64 | an RNN memorizes a sequence with hand-derived gradients |
 | 330 | `nabla` | Nabla: An Autodiff Engine | 15 | Python on `dyad` | `backward()` reproduces the hand-derived RNN gradients |
 | 340 | `nabla-internals` | Nabla: Inside a Real Engine | 11 | Python on `dyad` | a gated cell trains with no new backward code |
@@ -1864,7 +1864,8 @@ Difficulty is scored per lesson when it is written.
 | 20 | `dyad-storage-and-strides` | Storage, Shape, and Strides | same |
 | 30 | `dyad-from-nested-lists` | Tensors from Nested Lists | `dyad-storage-and-strides` |
 | 40 | `dyad-index-views` | Indexing Makes Views | same |
-| 50 | `dyad-index-newaxis` | `None`, `...`, and Writing One Element | `dyad-index-views` |
+| 45 | `dyad-write-element` | Writing Through a View | `dyad-index-views` |
+| 50 | `dyad-index-newaxis` | `None`, `...`, and `__index__` | `dyad-index-views` |
 | 60 | `dyad-permute-squeeze` | Permute, Squeeze, Unsqueeze | same |
 | 70 | `dyad-strided-loop` | The Strided Loop | `dyad-contiguity` |
 | 80 | `dyad-factories` | `zeros`, `full`, `ones`, `arange` | `dyad-contiguity` |

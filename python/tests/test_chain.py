@@ -397,16 +397,19 @@ def test_seed_puts_method_stubs_at_the_end_of_an_existing_class(plan):
     assert run_module(text)["tally"](1, 2).count() == 2
 
 
-def test_seed_appends_functions_and_given_names_at_the_end_with_their_imports(plan):
+def test_seed_puts_functions_and_given_names_where_the_starter_has_them(plan):
     base = chains.adopt(plan, lesson(plan, "tally-total"), LEARNER_COUNT).text
     result = chains.seed(plan, lesson(plan, "tally-mean"), base)
     assert result.extra["added"] == ["Tally.summary", "Tally.mean", "EMPTY_MEAN", "mean"]
     text = result.text
-    # One banner in each place: above the first method put into the class, and above
-    # the first definition appended to the file.
-    assert text.count("# ---- tally-mean ----") == 2
-    assert "\n\n    # ---- tally-mean ----\n\n    def summary(self, mean=False):" in text
-    assert "\n\n\n# ---- tally-mean ----\n\n\nEMPTY_MEAN = 0.0\n\n\n# The one place" in text
+    # `summary` goes after `count`, as in the starter, which has no comment line for
+    # this lesson there: one is written. `mean` and the module-level names come with
+    # the starter's own comment lines, blank lines included.
+    assert text.count("# ---- tally-mean ----") == 3
+    assert "my own loop\n\n    # ---- tally-mean ----\n\n    def summary(self, mean=False):" in text
+    assert text.index("def summary(") < text.index("def total(") < text.index("def mean(self)")
+    assert "\n\n    # ---- tally-mean ----\n\n    def mean(self):" in text
+    assert "\n\n\n# ---- tally-mean ----\n\nEMPTY_MEAN = 0.0\n\n\n# The one place" in text
     assert text.rstrip().endswith("def mean(values):\n"
                                   '    """The mean of a list; ``EMPTY_MEAN`` for an empty one."""\n'
                                   "    raise NotImplementedError")  # fmt: skip
@@ -414,6 +417,71 @@ def test_seed_appends_functions_and_given_names_at_the_end_with_their_imports(pl
     assert stubs(text) == {"Tally.mean", "mean"}
     again = chains.seed(plan, lesson(plan, "tally-mean"), text)
     assert again.text == text and again.extra["added"] == []
+
+
+def without_imports(text: str) -> list[str]:
+    return [line for line in text.splitlines() if not line.startswith(("import ", "from "))]
+
+
+def seeded_from_reference(plan: chains.Plan, item: chains.Lesson) -> str:
+    """The seed of a lesson from the previous lesson's reference, with the functions
+    that the starter holds as stubs reduced to stubs (a seed leaves what a lesson
+    extends as the base has it)."""
+    previous = plan.chain.lessons[item.index - 1]
+    seeded = chains.seed(plan, item, plan.reference_text(previous)).text
+    return chains.stub_units(seeded, plan.stubbed(item))[0]
+
+
+def test_a_seed_from_the_previous_reference_is_laid_out_as_the_starter(plan):
+    for item in plan.chain.lessons[1:]:
+        seeded = seeded_from_reference(plan, item)
+        assert without_imports(seeded) == without_imports(plan.starter_text(item)), item.id
+
+
+def test_seed_goes_after_the_learners_helpers_and_before_a_section_that_follows(root):
+    """A new definition goes after the nearest earlier one that the base has and after
+    the learner's own code behind that one, never past a definition the starter puts
+    after it or under a comment block at the end of the file."""
+    path = root / "libraries" / "tally" / "tally.py"
+    path.write_text(path.read_text() + "\n\n# ---- the end ----\n")
+    plan = chains.Plan(chains.load_chain(root, "tally"))
+    first, last = plan.chain.lessons[0], plan.chain.lessons[-1]
+    base = plan.reference_text(first)
+    assert base.rstrip().endswith("# ---- the end ----")
+    base = base.replace("\n\nclass Tally:", "\n\ndef mine():\n    return LIMIT\n\n\nclass Tally:")
+    base = base.replace("\n# ---- tally-count ----\n\n\ndef tally", "\ndef tally")
+    base += "\n\ndef also_mine():\n    return 2\n"
+    text = chains.seed(plan, last, base).text
+    order = ["def mine()", "class Tally:", "def count(", "def mean(self)", "def tally(", "the end"]
+    order += ["def also_mine()", "# ---- tally-mean ----\n\nEMPTY_MEAN", "\ndef mean(values)"]
+    places = [text.index(part) for part in order]
+    assert places == sorted(places), text
+    assert text.count("# ---- the end ----") == 1
+    ast.parse(text)
+    # With a comment block at the end and nothing of the learner's after the last
+    # definition, the new ones go above the block, where the starter has them.
+    base = plan.reference_text(plan.chain.lessons[1])
+    text = chains.seed(plan, last, base).text
+    assert text.index("EMPTY_MEAN = 0.0") < text.index("def mean(values)") < text.index("the end")
+    assert without_imports(chains.stub_units(text, plan.stubbed(last))[0]) == without_imports(
+        plan.starter_text(last)
+    )
+
+
+def test_seed_marks_given_code_where_the_starter_has_no_comment_line(root):
+    path = root / "libraries" / "tally" / "tally.py"
+    library = path.read_text()
+    assert library.count("# ---- tally-mean ----\n\nEMPTY_MEAN") == 1
+    path.write_text(library.replace("# ---- tally-mean ----\n\nEMPTY_MEAN", "EMPTY_MEAN"))
+    plan = chains.Plan(chains.load_chain(root, "tally"))
+    last = plan.chain.lessons[-1]
+    text = chains.seed(plan, last, plan.reference_text(plan.chain.lessons[1])).text
+    assert "\n\n\n# ---- tally-mean (given) ----\n\n\nEMPTY_MEAN = 0.0\n" in text
+    assert "EMPTY_MEAN = 0.0\n\n\n# ---- tally-mean ----\n\n\n# The one place that" in text
+    assert text.count("(given) ----") == 2  # that one, and the library's own for LIMIT
+    # The stub in the class is under the starter's own comment line, written once.
+    assert text.count("    # ---- tally-mean ----\n\n    def mean(self):") == 1
+    assert chains.seed(plan, last, text).text == text
 
 
 def test_seed_adds_the_whole_class_when_the_base_has_none(plan):
@@ -1057,8 +1125,9 @@ def test_the_dyad_chain_cuts_cleanly():
     """Cheap checks of libraries/dyad. Its own tests are run by test_dyad_library_tests."""
     chain = chains.load_chain(REPO_ROOT, "dyad")
     plan = chains.Plan(chain)
-    assert plan.errors == [] and len(chain.lessons) == 27
-    assert [item.order for item in chain.lessons] == list(range(10, 280, 10))
+    assert plan.errors == [] and len(chain.lessons) == 28
+    # Lesson 45 was cut out of lesson 50 after the first review of the re-cut chain.
+    assert [item.order for item in chain.lessons] == sorted([*range(10, 280, 10), 45])
     assert plan.reference_text(chain.lessons[-1]) == chain.source()
     for item in chain.lessons:
         reference, starter = plan.reference_text(item), plan.starter_text(item)
@@ -1086,10 +1155,16 @@ def test_the_dyad_chain_cuts_cleanly():
     assert views.count("raise NotImplementedError  # dyad-index-tensors") == 1
     assert "_getitem_tensors" not in views.replace("``_getitem_tensors``", "")
     assert "def __setitem__" not in views and "def _getitem_new_axes" not in views
+    assert "_normalize_dim" not in views and "def _version" not in views
+    write = plan.reference_text(by_id["dyad-write-element"])
+    assert write.count("raise NotImplementedError  # dyad-inplace") == 2
+    assert write.count("raise NotImplementedError  # dyad-index-put") == 1
+    assert write.count("raise NotImplementedError  # dyad-index-newaxis") == 1
+    assert plan.stubbed(by_id["dyad-write-element"]) == ["Tensor._version", "Tensor.__setitem__"]
     newaxis = plan.reference_text(by_id["dyad-index-newaxis"])
     assert newaxis.count("raise NotImplementedError  # dyad-inplace") == 2
-    assert newaxis.count("raise NotImplementedError  # dyad-index-put") == 1
     assert "self._getitem_new_axes(index)  # dyad-index-newaxis" in newaxis
+    assert "def _normalize_dim" in plan.starter_text(by_id["dyad-permute-squeeze"])
     assert plan.handed(by_id["dyad-index-newaxis"]) == ["Tensor.__getitem__"]
     assert "for d, item in enumerate(index):" in plan.starter_text(by_id["dyad-index-newaxis"])
     elementwise = plan.reference_text(by_id["dyad-elementwise"])
@@ -1110,6 +1185,23 @@ def test_the_dyad_chain_cuts_cleanly():
     # The first lesson is the smallest: its starter is the shortest file of the chain.
     sizes = [len(plan.starter_text(item).splitlines()) for item in chain.lessons]
     assert sizes[0] == min(sizes) and len(plan.stubbed(chain.lessons[0])) == 7
+
+
+def test_a_dyad_seed_from_the_previous_reference_is_laid_out_as_the_starter():
+    """Each new definition lands in its section, under the comment line the starter has
+    for it (`(given)` included), and never under the banner at the end of the file."""
+    plan = chains.Plan(chains.load_chain(REPO_ROOT, "dyad"))
+    for item in plan.chain.lessons[1:]:
+        seeded = seeded_from_reference(plan, item)
+        assert without_imports(seeded) == without_imports(plan.starter_text(item)), item.id
+    second = plan.chain.lessons[1]
+    text = chains.seed(plan, second, plan.reference_text(plan.chain.lessons[0])).text
+    assert (
+        text.index("class Storage:")
+        < text.index("class Tensor:")
+        < text.index("# Module functions, in lesson order.")
+    )
+    assert "# ---- dyad-storage-and-strides (given) ----\n\n\ndef _format_tensor(t):" in text
 
 
 def test_dyad_library_tests():

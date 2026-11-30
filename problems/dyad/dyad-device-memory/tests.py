@@ -10,6 +10,7 @@ Which case is written for which mutant:
     write_without_cast           casts
     bool_read_as_int             python_values
     storage_size_from_argument   storage_fields
+    empty_values_ignored         storage_fields
     storage_indexes_buffer       opaque_storage
 """
 
@@ -277,6 +278,14 @@ def storage_fields(ctx):
         (0, []),
         "(size, tolist()) of Storage(device, dd.int64, values=[])",
         "an empty list of values is still values: the storage has 0 cells",
+    )
+    none = dd.Storage(device, dd.int64, size=3, values=[])
+    same(
+        (none.size, none.tolist()),
+        (0, []),
+        "(size, tolist()) of Storage(device, dd.int64, size=3, values=[])",
+        "an empty list of values is still values: the storage has 0 cells, whatever `size` "
+        "was passed (test `values is None`, not the truth of `values`)",
     )
 
 

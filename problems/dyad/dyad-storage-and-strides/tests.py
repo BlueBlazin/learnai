@@ -9,6 +9,7 @@ Which case is written for which mutant:
     strides_ignored, offset_ignored, tolist_assumes_contiguous   worked_example
     zero_size_stride_zero                                        contiguous_strides
     item_reads_first_cell                                        item_and_bool
+    tensor_copies_cells                                          record
     uses_numpy                                                   every case (forbidden_source)
 """
 
@@ -105,16 +106,6 @@ def record(ctx):
         "stride() of Tensor(storage, (2, 3, 4))",
         "without strides a tensor gets the contiguous strides of its shape",
     )
-    # Nothing writes in this lesson, so the counter is moved by hand to see who reads it.
-    other = dd.Tensor(big, (2,), (1,), 1)
-    big._version = 5
-    same(
-        (d._version, other._version),
-        (5, 5),
-        "`_version` of two tensors over a storage whose `_version` is 5",
-        "a tensor's `_version` is read from its storage, so every tensor over it reports the same",
-    )
-    big._version = 0
     d = dd.Tensor(big, (2, 2), (7, 3), 4)
     same(
         (d._offset, d.storage_offset(), d._storage.size),
@@ -128,6 +119,21 @@ def record(ctx):
         "tolist() of Tensor(storage of 30, (2, 2), (7, 3), 4)",
         FORMULA,
     )
+    # Nothing writes through a tensor in this lesson, so the cell is written on the device.
+    live = (
+        "a tensor holds no elements of its own: item() and tolist() read the storage each "
+        "time they are called"
+    )
+    one = dd.Tensor(big, (), (), 14)
+    device.write(big.buffer, 14, -3)
+    same(
+        d.tolist(),
+        [[4, 7], [11, -3]],
+        "tolist() of Tensor(storage of 30, (2, 2), (7, 3), 4), made before storage cell 14 "
+        "was set to -3",
+        live,
+    )
+    same(one.item(), -3, "item() of a 0-d tensor at offset 14, made before that write", live)
 
 
 @case("_contiguous_strides: each stride is the product of the sizes to its right", public=True)

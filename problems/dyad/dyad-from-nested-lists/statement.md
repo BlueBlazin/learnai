@@ -83,6 +83,7 @@ dd.tensor([[1, 2], [3]])                    # ValueError
 - Results are compared with PyTorch 2.15 exactly: shape, dtype, strides, offset, and every value with its Python type.
 - The values are Python bools, ints inside the int64 range, and floats. The docstrings of `tensor` and `_flatten_nested` say what the reference does with an int outside that range and with a string. Neither is tested.
 - Ragged data in the tests differs in length only, or in depth only. When both differ, PyTorch raises whichever error it meets first on its walk, and the reference raises `TypeError`.
+- No ragged data in the tests begins with an empty list at any depth: PyTorch takes the shape from the first element at each depth and checks nothing more when that shape holds a 0 (`torch.tensor([[], [1, 2]])` has shape `(2, 0)`), where the reference raises.
 - Nesting is at most 4 deep, with at most a few hundred values.
 - No NumPy and no PyTorch in your file.
 

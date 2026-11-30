@@ -2,20 +2,19 @@
 
 Indices with `None` and `...` are compared with PyTorch on the record (shape, strides,
 offset), the values, whether the result shares the storage of the tensor it came from,
-and `_base`. Writes of one element are made in both libraries and the whole tensors
-compared afterward.
+and `_base`. `__index__` is called the way Python calls it: by `operator.index`, by a
+list, and by the bounds of a slice.
 
 Which case is written for which mutant:
-    none_stride_one, ellipsis_counts_none    worked_example, none_and_ellipsis
-    index_accepts_floats                     tensor_as_integer
-    version_not_raised                       write_one_element
-    writes_first_cell_of_view                later_paths
+    none_stride_one, ellipsis_counts_none          worked_example, none_and_ellipsis
+    index_accepts_floats, index_only_0d_int64      tensor_as_integer
 """
 
 # ruff: noqa: B023
 # The lambdas below close over loop variables on purpose: `dc.both` calls each at once,
 # before the loop moves on.
 
+import operator
 import random
 
 import torch
@@ -30,16 +29,18 @@ NONE = (
 )
 ELLIPSIS = "`...` stands for every axis that no integer or slice names; None names no axis"
 ROOT = "`_base` is the tensor that owns the storage (the root), not the view that was indexed"
-WRITE = "a write through a view changes the one storage that the base and every view share"
+WRITE = (
+    "`__setitem__` builds its view with self[index], so an index with None or `...` that "
+    "selects one element now writes it"
+)
+INDEX = (
+    "`__index__` returns the element of a one-element int64 or bool tensor as an int, "
+    "whatever its number of axes"
+)
 NEW = (
     "indexing always returns a new tensor object whose `_base` is the root, also when the "
     "record does not change (x[...])"
 )
-LATER = (
-    "a write that a later lesson handles raises NotImplementedError with nothing written "
-    "until that lesson is done, and then gives the result PyTorch gives"
-)
-
 SHAPES = [(4,), (1,), (3, 5), (1, 5), (3, 1), (2, 3, 4), (1, 3, 4), (2, 1, 4), (2, 3, 1)]
 SHAPES += [(2, 3, 4, 5), ()]
 
@@ -97,34 +98,6 @@ def index_both(d, t, index, root, rule, name="x"):
     return result
 
 
-def later_write(d, t, index, value, what, lesson, index_t=None, value_t=None):
-    """`x[index] = value` on a path that `lesson` writes.
-
-    Earlier lessons are rerun on the files of later ones, so two outcomes are right:
-    NotImplementedError with nothing written, or the result PyTorch gives.
-    """
-    before = (d.tolist(), d._version)
-    try:
-        d[index] = value
-    except NotImplementedError:
-        after = (d.tolist(), d._version)
-        check.that(
-            after == before,
-            f"{what}: raised NotImplementedError after it had written; {LATER}",
-            f"values and `_version` before\n  {before}\nafter\n  {after}\n",
-        )
-        return
-    except Exception as error:  # noqa: BLE001
-        check.that(
-            False,
-            f"{what}: expected NotImplementedError until lesson {lesson} is written, got "
-            f"{type(error).__name__}; {LATER}",
-            f"{type(error).__name__}: {error}",
-        )
-    t[index if index_t is None else index_t] = value if value_t is None else value_t
-    dc.check_view(d, t, what, rule=LATER)
-
-
 def random_index(rng, shape):
     """A random basic index: integers, slices with steps, None, and `...`."""
 
@@ -161,8 +134,7 @@ def counting(dd):
 
 
 @case(
-    "the statement's example: x[None], x[:, None], x[..., 0], x[None, ..., None], one write",
-    public=True,
+    "the statement's example: x[None], x[:, None], x[..., 0], x[None, ..., None]", public=True
 )
 def worked_example(ctx):
     dd = ctx.solution
@@ -178,17 +150,6 @@ def worked_example(ctx):
         ((Ellipsis, None, 0), ELLIPSIS),
     ]:
         index_both(d, t, index, (d, t), rule)
-    view_d, view_t = d[1, ::2, 1:], t[1, ::2, 1:]
-    view_d[1, -1] = 99
-    view_t[1, -1] = 99
-    dc.check_view(d, t, "x after v = x[1, ::2, 1:]; v[1, -1] = 99", rule=WRITE)
-    got = d[1, 2, 3].item()
-    check.that(got == 99, f"x[1, 2, 3].item() after v[1, -1] = 99: expected 99, got {got}; {WRITE}")
-    check.that(
-        d._version == 1,
-        f"`_version` of x after one write through a view: expected 1, got {d._version}; "
-        "every write raises the storage's `_version` by 1",
-    )
 
 
 @case("None adds an axis, `...` fills in the axes nobody names", public=True)
@@ -251,11 +212,33 @@ def whole_tensor(ctx):
     index_both(zero_d, zero_t, (Ellipsis, None), (zero_d, zero_t), NONE)
 
 
-@case("a 0-d int64 tensor works as an integer index", public=True)
+@case("`__index__`: a one-element int64 or bool tensor works where Python wants an int", public=True)
 def tensor_as_integer(ctx):
     dd = ctx.solution
     d, t = counting(dd)
     rule = "a 0-d int64 tensor stands in for a Python int (`__index__`)"
+    for data in [1, -2, [1], [[2]], [[[0]]], True, False, [True], [[False]]]:
+        what = f"operator.index(dd.tensor({data}))"
+        want = operator.index(torch.tensor(data))
+        try:
+            got = operator.index(dd.tensor(data))
+        except NotImplementedError:
+            raise
+        except Exception as error:  # noqa: BLE001
+            check.that(
+                False,
+                f"{what}: expected {want}, got {type(error).__name__}; {INDEX}",
+                f"{type(error).__name__}: {error}",
+            )
+        check.that(
+            got == want and type(got) is int,
+            f"{what}: expected the int {want}, got {got!r}; {INDEX}",
+        )
+    bound = "Python calls `__index__` on the bounds of a slice; " + INDEX
+    for data in [1, [1], [[2]], True]:
+        where_d, where_t = dd.tensor(data), torch.tensor(data)
+        compare(d[where_d:], t[where_t:], f"x[dd.tensor({data}):]", (d, t), bound)
+        compare(d[:, :where_d], t[:, :where_t], f"x[:, :dd.tensor({data})]", (d, t), bound)
     one_d, one_t = dd.tensor(1), torch.tensor(1)
     compare(d[one_d], t[one_t], "x[dd.tensor(1)]", (d, t), rule)
     compare(
@@ -277,6 +260,8 @@ def tensor_as_integer(ctx):
         (dd.tensor(2.5), "dd.tensor(2.5)"),
         (dd.tensor([1, 2]), "dd.tensor([1, 2])"),
         (dd.tensor([[0, 1], [2, 0]]), "dd.tensor([[0, 1], [2, 0]])"),
+        (dd.tensor([True, False]), "dd.tensor([True, False])"),
+        (dd.tensor([], dtype=dd.int64), "dd.tensor([], dtype=dd.int64)"),
     ]:
         try:
             [10, 20, 30][bad]
@@ -302,93 +287,28 @@ def tensor_as_integer(ctx):
     dc.check_raises(lambda: d[..., 1.5], lambda: t[..., 1.5], "x[..., 1.5]", floats)
 
 
-@case("writing one element through a view changes the base", public=True)
-def write_one_element(ctx):
-    dd = ctx.solution
-    d, t = dc.pair(dd, dc.nest([float(p) for p in range(24)], (2, 3, 4)))
-    view_d, view_t = d[1, ::2], t[1, ::2]
-    view_d[1, -1] = 7.5
-    view_t[1, -1] = 7.5
-    dc.check_view(d, t, "x after v = x[1, ::2]; v[1, -1] = 7.5", rule=WRITE)
-    dc.check_view(view_d, view_t, "v after v = x[1, ::2]; v[1, -1] = 7.5", root=(d, t), rule=WRITE)
-    counted = "every write raises the storage's `_version` by 1, and all its views report it"
-    got = (d._version, view_d._version, d[0]._version)
-    check.that(
-        got == (1, 1, 1),
-        f"`_version` of x, v, and x[0] after one write: expected (1, 1, 1), got {got}; {counted}",
-    )
-    d[0, 0, 0] = -1.25
-    t[0, 0, 0] = -1.25
-    d[-1, -1, -1] = True
-    t[-1, -1, -1] = True
-    dc.check_view(d, t, "x after x[0, 0, 0] = -1.25 and x[-1, -1, -1] = True", rule=WRITE)
-    check.that(
-        d._version == 3, f"`_version` after three writes: expected 3, got {d._version}; {counted}"
-    )
-    cast = "the value is cast to the dtype of the tensor: 2.7 written to int64 is 2"
-    ints_d, ints_t = dc.pair(dd, [10, 20, 30], "int64")
-    ints_d[0], ints_t[0] = 2.7, 2.7
-    ints_d[-1], ints_t[-1] = -2.7, -2.7
-    dc.check_view(
-        ints_d, ints_t, "x after x[0] = 2.7 and x[-1] = -2.7 on an int64 tensor", rule=cast
-    )
-    dc.check_raises(lambda: ints_d.__setitem__(3, 1), lambda: ints_t.__setitem__(3, 1),
-                    "x[3] = 1 on a tensor of 3 elements", "an integer out of range raises IndexError")  # fmt: skip
-    check.that(
-        ints_d._version == 2,
-        f"`_version` after a refused write: expected 2, got {ints_d._version}; {counted}",
-    )
-    dc.check_view(
-        ints_d, ints_t, "x after the refused write x[3] = 1", rule="a refused write changes nothing"
-    )
-    wide_d, wide_t = dc.pair(dd, dc.nest([float(p) for p in range(6)], (2, 3)))
-    wide_d[1, ..., -1], wide_t[1, ..., -1] = 4.5, 4.5
-    wide_d[..., 0, 0], wide_t[..., 0, 0] = -4.5, -4.5
-    dc.check_view(wide_d, wide_t, "x after x[1, ..., -1] = 4.5 and x[..., 0, 0] = -4.5", rule=WRITE)
-    flags_d, flags_t = dc.pair(dd, [False, False, True], "bool")
-    flags_d[0], flags_t[0] = 0.1, 0.1
-    flags_d[2], flags_t[2] = 0, 0
-    dc.check_view(flags_d, flags_t, "x after x[0] = 0.1 and x[2] = 0 on a bool tensor", rule=cast)
-
-
-@case("writes of later lessons: NotImplementedError with nothing written, or PyTorch's result")
-def later_paths(ctx):
+@case("an index with None or `...` that selects one element can now be written", public=True)
+def writes_with_new_axes(ctx):
     dd = ctx.solution
     d, t = dc.pair(dd, dc.nest([float(p) for p in range(6)], (2, 3)))
-    fill, copy, put = "dyad-inplace", "dyad-inplace", "dyad-index-put"
-    for index, what in [
-        (0, "x[0] = 7.5 on shape (2, 3)"),
-        ((slice(None), 1), "x[:, 1] = 7.5 on shape (2, 3)"),
-        (Ellipsis, "x[...] = 7.5 on shape (2, 3)"),
-        ((0, slice(1, None)), "x[0, 1:] = 7.5 on shape (2, 3)"),
-        ((None, 1), "x[None, 1] = 7.5 on shape (2, 3)"),
-    ]:
-        later_write(d, t, index, 7.5, what, fill)
-    later_write(
-        d, t, (0, 0), dd.tensor(1.5), "x[0, 0] = dd.tensor(1.5)", copy, value_t=torch.tensor(1.5)
+    for index, value in [((1, Ellipsis, -1), 4.5), ((Ellipsis, 0, 0), -4.5), ((0, 1, Ellipsis), 2.5)]:
+        what = f"x[{text(index)}] = {value} on shape (2, 3)"
+        try:
+            d[index] = value
+        except NotImplementedError:
+            raise
+        except Exception as error:  # noqa: BLE001
+            check.that(
+                False,
+                f"{what}: raised {type(error).__name__}; {WRITE}",
+                f"{type(error).__name__}: {error}",
+            )
+        t[index] = value
+        dc.check_view(d, t, f"x after {what}", rule=WRITE)
+    check.that(
+        d._version == 3,
+        f"`_version` after three writes of one element: expected 3, got {d._version}; {WRITE}",
     )
-    later_write(
-        d,
-        t,
-        0,
-        dd.tensor([1.0, 2.0, 3.0]),
-        "x[0] = dd.tensor([1.0, 2.0, 3.0])",
-        copy,
-        value_t=torch.tensor([1.0, 2.0, 3.0]),
-    )
-    later_write(d, t, [0], 2.5, "x[[0]] = 2.5", put)
-    later_write(
-        d,
-        t,
-        (0, dd.tensor([0, 1])),
-        3.5,
-        "x[0, dd.tensor([0, 1])] = 3.5",
-        put,
-        index_t=(0, torch.tensor([0, 1])),
-    )
-    # The one path of this lesson still writes.
-    d[1, -1], t[1, -1] = 9.5, 9.5
-    dc.check_view(d, t, "x after x[1, -1] = 9.5", rule=WRITE)
 
 
 @case("random chains of indices with None and `...` match PyTorch at every step")
@@ -422,12 +342,9 @@ def strided_bases(ctx):
         name = f"x (shape {tuple(shape)}, strides {tuple(strides)}, offset {offset})"
         index_both(d, t, random_index(rng, shape), (d, t), rule, name=name)
         index_both(d, t, (None, Ellipsis, None), (d, t), NONE, name=name)
-        where = tuple(rng.randint(-n, n - 1) for n in shape)
-        d[where], t[where] = 8.25, 8.25
-        dc.check_view(d, t, f"{name} after x[{text(where)}] = 8.25", rule=WRITE)
 
 
-@case("on a device with opaque buffers: indexing touches no buffer, writes go through the device")
+@case("on a device with opaque buffers: indexing touches no buffer")
 def opaque_buffers(ctx):
     dd = ctx.solution
     device = dc.opaque_device(dd)
@@ -441,11 +358,3 @@ def opaque_buffers(ctx):
             result = index_both(d, t, random_index(rng, d.shape), root, rule)
             if result is not None:
                 d, t = result
-    d, t = dc.random_pair(dd, rng, (2, 3, 4), "float32", device)
-    d[1, ::2][1, -1] = 7.5
-    t[1, ::2][1, -1] = 7.5
-    wrote = "a write of one element goes through device.write at the view's offset"
-    dc.check_view(d, t, "x after x[1, ::2][1, -1] = 7.5 on the opaque device", rule=wrote)
-    check.that(
-        d._version == 1, f"`_version` after one write: expected 1, got {d._version}; {wrote}"
-    )

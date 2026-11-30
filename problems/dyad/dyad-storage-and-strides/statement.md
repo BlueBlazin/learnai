@@ -4,15 +4,12 @@ After this lesson your library can describe a tensor as an offset, a shape, and 
 
 From the previous lesson, this one uses:
 
-- `Storage`, with its `device`, `buffer`, `dtype`, and `_version`;
+- `Storage`, with its `device`, `buffer`, and `dtype`;
 - `device.read(buffer, position)`, which returns one cell as a Python value.
 
-The starter adds finished code for this lesson. Read now:
+The starter adds three finished members of `Tensor`, under your stubs: `dim()`, `len(t)`, and `__repr__`.
 
-- **`_normalize_dim(dim, ndim)`**, which wraps a negative axis number and raises PyTorch's `IndexError` when it is out of range. With `ndim = 0` it accepts 0 and -1, which later lessons need.
-- Four finished members of `Tensor`, under your stubs: `dim()`, `len(t)`, `_version` (the storage's counter, read from the storage each time), and `__repr__`.
-
-`__repr__` calls `_format_tensor`, which you can leave unread. It prints a tensor in PyTorch's layout and works as soon as your `tolist()`, `numel()`, `ndim`, and `dtype` do, so `print(t)` is then your debugging tool. Floats are always printed with four decimals, where PyTorch switches to scientific notation for very large and very small values.
+`__repr__` calls `_format_tensor`, which you can leave unread. It prints a tensor in PyTorch's layout and works as soon as your `tolist()`, `numel()`, `ndim`, and `dtype` do, so `print(t)` is then your debugging tool. It never uses scientific notation. PyTorch does for some tensors (`torch.tensor([0.1, 100.25])` prints as `tensor([1.0000e-01, 1.0025e+02])`), and those print differently in your library.
 
 ## Mental model
 
@@ -52,7 +49,7 @@ class Tensor:
     def __init__(self, storage, shape, strides=None, offset=0): ...
 ```
 
-The constructor stores what it is given and checks nothing. It sets `_storage`, `shape` (a tuple), `_strides` (a tuple: `strides`, or the contiguous strides of `shape` when `strides` is `None`), `_offset`, and `_base`, which is `None` until the lesson on views uses it.
+The constructor stores what it is given, checks nothing, and copies nothing. It sets `_storage`, `shape` (a tuple), `_strides` (a tuple: `strides`, or the contiguous strides of `shape` when `strides` is `None`), `_offset`, and `_base`, which is `None` until the lesson on views uses it. A tensor holds no elements of its own: `item()` and `tolist()` read the storage each time they are called, so a cell that changes after the tensor was made is read with its new value.
 
 | member | result |
 |---|---|
@@ -66,7 +63,7 @@ The constructor stores what it is given and checks nothing. It sets `_storage`, 
 | `bool(t)` | the truth of that one element |
 | `tolist()` | the elements as nested lists of Python values |
 
-- In `size(dim)` and `stride(dim)` a negative `dim` counts from the end, and a `dim` outside `[-ndim, ndim - 1]` raises `IndexError`. `_normalize_dim` does both. A 0-d tensor has no axis, so on it `size(dim)` and `stride(dim)` raise `IndexError` for every `dim`, 0 and -1 included. That is PyTorch's behavior, and these two methods have to make the check themselves, because `_normalize_dim` accepts 0 and -1 there.
+- In `size(dim)` and `stride(dim)` a negative `dim` counts from the end, and a `dim` outside `[-ndim, ndim - 1]` raises `IndexError`. A 0-d tensor has no axis, so on it every `dim` raises `IndexError`, 0 and -1 included.
 - `item()` and `bool(t)` accept any number of axes as long as there is exactly one element, so `(1, 1)` is fine. Any other element count, 0 included, raises `RuntimeError`.
 - `tolist()` nests one level per axis and reads element $(i_0, \ldots, i_k)$ through the address formula. A 0-d tensor gives the bare value. An axis of size 0 gives an empty list at its depth.
 - `item()` and `tolist()` return the Python values the device's `read` returns. A tensor never indexes a buffer: the judge also runs these methods on a device whose buffers refuse it.

@@ -13,7 +13,7 @@ The starter holds finished code above your stubs. Read now:
 - **The memory half of `Device`**: `allocate`, `upload`, `download`, `read`, and `write`, with their docstrings. This is the contract you implement in `PythonDevice`.
 - **`_find_device(spec)`**, which turns `None`, a registered name, or a `Device` into a `Device`. The line `_devices["python"] = PythonDevice()` under your class registers one instance of it, and `None` means that one.
 
-Leave for later: the kernels of `Device` (`fill` through `put_add`), the `View` record they take, and `DType.category`. The docstring at the top of the file describes the finished library.
+Leave for later: the kernels of `Device` (`fill` through `put_add`, under the comment that begins `# Kernels.`), the `View` record they take, and `DType.category`. The docstring at the top of the file describes the finished library.
 
 The starter does not import `array`. Add `import array` yourself.
 
@@ -65,7 +65,7 @@ class Storage:
 
 A storage has five attributes, and later lessons and the judge read them by these names: `device`, `dtype`, `buffer` (what the device returned), `size` (the number of cells), and `_version` (an integer, 0 for a new storage, which later lessons raise on every write).
 
-With `values`, a flat list, the storage uploads them and `size` is their count, whatever `size` was passed. An empty list counts as values. With `values=None` it allocates `size` zeros. `tolist()` returns every cell in storage order, through the device.
+With `values`, a flat list, the storage uploads them and `size` is their count, whatever `size` was passed. An empty list counts as values: `Storage(device, dd.int64, size=3, values=[])` has 0 cells. With `values=None` it allocates `size` zeros. `tolist()` returns every cell in storage order, through the device.
 
 The reference's constructor also refuses a dtype that its device does not support (`device.supports(dtype)`). That check belongs to the lesson on devices, and you can leave it out.
 

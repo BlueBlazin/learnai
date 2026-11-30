@@ -22,9 +22,9 @@
 # The size budget (docs/CURRICULUM.md 11.2). A lesson has one new mechanism, at most
 # about 10 functions to write, of which at most about 6 need thought, and no more
 # behavior than a statement of about 1,500 words can specify. A lesson over the limits
-# is cut in two. Given code enters in the lesson that first uses it, except the fixed
-# layout (dtypes, `View`, `Device`, the device registry), which the judge's kit needs
-# from the first lesson.
+# is cut in two. Given code enters in the lesson that first uses it (`_normalize_dim` in
+# dyad-permute-squeeze, not with `Tensor.size`), except the fixed layout (dtypes, `View`,
+# `Device`, the device registry), which the judge's kit needs from the first lesson.
 #
 # Given wrappers. A one-line method that only forwards to a helper the learner writes is
 # `given` in the lesson of that helper, once the learner has written two or three like
@@ -39,8 +39,9 @@
 #
 #   Tensor.__getitem__   to dyad-index-newaxis (an index with `None` or `...`) and to
 #                        dyad-index-tensors (an index with a list, a tuple, or a tensor)
-#   Tensor.__setitem__   to dyad-inplace (a tensor value; a number into a view that has
-#                        axes) and to dyad-index-put (an index with a list or a tensor)
+#   Tensor.__setitem__   (of dyad-write-element) to dyad-inplace (a tensor value; a number
+#                        into a view that has axes) and to dyad-index-put (an index
+#                        with a list or a tensor)
 #   _binary_op           to dyad-comparisons (the dtype rule of the comparisons and of
 #                        the logical operators: two lines)
 #   Tensor.to            to dyad-devices
@@ -101,8 +102,7 @@ pieces = [
 ]
 extends = []
 given = [
-    "_normalize_dim", "_format_tensor", "Tensor.__repr__", "Tensor._version", "Tensor.dim",
-    "Tensor.__len__",
+    "_format_tensor", "Tensor.__repr__", "Tensor.dim", "Tensor.__len__",
 ]
 
 [[lesson]]
@@ -128,11 +128,21 @@ given = [
 ]
 
 [[lesson]]
+id = "dyad-write-element"
+order = 45
+title = "Writing Through a View"
+pieces = [
+    "Tensor._version", "Tensor.__setitem__",
+]
+extends = []
+given = []
+
+[[lesson]]
 id = "dyad-index-newaxis"
 order = 50
-title = "`None`, `...`, and Writing One Element"
+title = "`None`, `...`, and `__index__`"
 pieces = [
-    "Tensor._getitem_new_axes", "Tensor.__index__", "Tensor.__setitem__",
+    "Tensor._getitem_new_axes", "Tensor.__index__",
 ]
 extends = [
     "Tensor.__getitem__",
@@ -148,7 +158,7 @@ pieces = [
 ]
 extends = []
 given = [
-    "_unpack",
+    "_normalize_dim", "_unpack",
 ]
 
 [[lesson]]

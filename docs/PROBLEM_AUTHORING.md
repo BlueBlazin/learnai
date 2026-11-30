@@ -5462,11 +5462,14 @@ learner will get. All three print the resulting file and take `--json` (the sche
 in `docs/ARCHITECTURE.md` section 3.7). They merge by name:
 
 - `seed` adds this lesson's stubs and given definitions to the learner's file of the
-  previous lesson. A method goes at the end of its class, a function or assignment at
-  the end of the file. One comment line that names the lesson, written like the
-  library's banners (`# ---- tally-total ----`), goes above the first definition put
-  into each class and above the first one appended to the file, so the learner can
-  find what is new. A name the file already defines is left alone, also a function
+  previous lesson. Each new definition goes where the generated starter has it: after
+  the nearest earlier definition that the learner's file also has (past the learner's
+  own helpers), with the starter's comment lines above it. Where the starter has no
+  line naming the lesson there, one is written like the library's banners:
+  `# ---- tally-total ----` above stubs and `# ---- tally-total (given) ----` above
+  given code, so the learner can find what is new and what is theirs to write. A file
+  seeded from the previous lesson's reference equals the starter. A name the file
+  already defines is left alone, also a function
   this lesson extends: the learner changes their own version, which holds their own
   `raise NotImplementedError` lines if they followed the earlier statement.
 - `adopt` replaces the learner's definitions of this lesson's `pieces` and `extends`

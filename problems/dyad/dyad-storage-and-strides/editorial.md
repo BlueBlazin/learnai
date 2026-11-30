@@ -39,7 +39,7 @@ def _contiguous_strides(shape):
 
 The strides are built from the right, each from its neighbor. `max(size, 1)` is PyTorch's convention for an empty axis: without it, every stride to the left of a size of 0 would be 0. The constructor uses this function for its default and for nothing else: a tensor built with explicit strides keeps them, whatever they are.
 
-`size(dim)` and `stride(dim)` check for a 0-d tensor before they call `_normalize_dim`, because that helper accepts 0 and -1 when `ndim` is 0. Most PyTorch methods treat a 0-d tensor as if it had one axis; these two do not.
+`size(dim)` and `stride(dim)` check the range of `dim` themselves and then index the tuple, which counts a negative `dim` from the end. A plain `self.shape[dim]` raises `IndexError` for the same inputs, with Python's message in place of PyTorch's. On a 0-d tensor every `dim` is out of range. That is worth knowing because most PyTorch methods treat a 0-d tensor as if it had one axis and accept 0 and -1; these two do not.
 
 ## Common mistakes
 
@@ -47,6 +47,7 @@ The strides are built from the right, each from its neighbor. `max(size, 1)` is 
 - **Starting at cell 0** (`offset_ignored`, `item_reads_first_cell`). The offset is part of every address. A fresh tensor has offset 0, so the bug stays hidden until the first slice.
 - **Treating the tensor as its storage** (`tolist_assumes_contiguous`). Downloading the buffer and cutting it into the shape ignores both offset and strides, and it also assumes the storage has exactly `numel()` cells. A tensor may cover 4 cells of a storage of 12.
 - **A size of 0 multiplied in** (`zero_size_stride_zero`). Shape `(2, 0, 3)` then gets strides `(0, 3, 1)` where PyTorch reports `(3, 3, 1)`. No element is ever read through them, and the record still has to match.
+- **A tensor with numbers of its own** (`tensor_copies_cells`). Downloading the cells in the constructor and reading the copy gives every right answer until a cell of the storage changes. From the lesson that writes on, a tensor made before a write would keep showing the old value.
 - **Reaching for NumPy** (`uses_numpy`). The library is the thing NumPy would otherwise be.
 
 ## Complexity

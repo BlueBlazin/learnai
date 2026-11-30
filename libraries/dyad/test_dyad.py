@@ -440,7 +440,7 @@ class TestL02StorageAndStrides:
         storage = dd.Storage(dd._find_device(device), dd.int64, values=list(range(24)))
         d, t = dd.Tensor(storage, [2, 3, 4]), torch.arange(24).view(2, 3, 4)
         check_view(d, t)
-        assert d._storage is storage and d._base is None and d._version == 0
+        assert d._storage is storage and d._base is None
         assert isinstance(d.shape, tuple) and isinstance(d.stride(), tuple)
         assert d.numel() == t.numel() and d.dim() == t.dim() == d.ndim
         for shape in [(), (0,), (3, 0, 2), (1, 1), (5,), (2, 0), (0, 0)]:
@@ -494,7 +494,18 @@ class TestL02StorageAndStrides:
                     getattr(d, name)(dim)
                 assert str(dyad_error.value) == str(torch_error.value)
         assert d.size() == tuple(t.size()) == () and d.stride() == tuple(t.stride()) == ()
-        assert dd._normalize_dim(0, 0) == dd._normalize_dim(-1, 0) == 0
+
+    def test_size_and_stride_of_an_axis_out_of_range(self, device):
+        d, t = raw(list(range(6)), (2, 3), dd.int64, device), torch.arange(6).view(2, 3)
+        for dim in range(-2, 2):
+            assert d.size(dim) == t.size(dim) and d.stride(dim) == t.stride(dim)
+        for dim in (2, -3, 7):
+            for name in ("size", "stride"):
+                with pytest.raises(IndexError) as torch_error:
+                    getattr(t, name)(dim)
+                with pytest.raises(IndexError) as dyad_error:
+                    getattr(d, name)(dim)
+                assert str(dyad_error.value) == str(torch_error.value)
 
     def test_repr_of_a_tensor_over_raw_storage(self):
         d = raw([0.0, 1.5, 2.0, -3.0, 9.0, 9.0], (2, 2), strides=(2, 1), offset=1)
@@ -514,7 +525,7 @@ class TestL03FromNestedLists:
         d, t = dd.tensor(data, device=device), torch.tensor(data)
         check_view(d, t)
         assert d.numel() == t.numel() and d.dim() == t.dim() == d.ndim
-        assert d._base is None and d._version == 0
+        assert d._base is None
         fresh(d)
 
     @pytest.mark.parametrize(
@@ -578,6 +589,20 @@ class TestL03FromNestedLists:
     )
     def test_repr_follows_pytorch(self, data):
         assert repr(dd.tensor(data)) == repr(torch.tensor(data))
+
+
+    @pytest.mark.parametrize(
+        "data",
+        [[[], [1, 2]], [[], 3], [[], [[1]]], [[[]], [[1]]], [[[], []], [[1], [2]]], [[], [1], [2, 3]]]
+        + [[[], [[]]], [[[]], []]],
+    )
+    def test_ragged_data_after_an_empty_first_list_is_refused(self, data):
+        """PyTorch takes the shape from the first element at each depth and, when that
+        shape holds a 0, looks at nothing else: these all give an empty tensor there.
+        dyad raises, so that data which is not a grid never becomes a tensor."""
+        assert 0 in torch.tensor(data).shape
+        with pytest.raises((ValueError, TypeError), match="ragged nesting"):
+            dd.tensor(data)
 
 
 class TestL04IndexViews:
@@ -662,7 +687,58 @@ class TestL04IndexViews:
         assert tscalar[()]._base is tscalar and scalar[()]._base is scalar
 
 
-class TestL05IndexNewaxis:
+class TestL05WriteElement:
+    lesson = "dyad-write-element"
+
+    def test_a_new_tensor_has_version_0(self, device):
+        storage = dd.Storage(dd._find_device(device), dd.int64, values=list(range(24)))
+        d = dd.Tensor(storage, [2, 3, 4])
+        assert d._version == 0 and dd.tensor([1.0, 2.0], device=device)._version == 0
+        storage._version = 5  # the count is the storage's: every tensor over it reads it
+        assert d._version == d[1]._version == dd.Tensor(storage, (2,), (1,), 3)._version == 5
+
+    def test_writing_one_element_through_a_view(self, device):
+        d, t = pair(random.Random(23), (2, 3, 4), device=device)
+        view, other = d[1, ::2], d[:, 2]
+        tview, tother = t[1, ::2], t[:, 2]
+        view[1, -1] = 7.5
+        tview[1, -1] = 7.5
+        check_view(d, t)
+        check_view(view, tview, d, t)
+        check_view(other, tother, d, t)
+        assert d._version == t._version == 1 and d[0]._version == other._version == 1
+        d, t = pair(random.Random(24), (3,), dd.int64, device)
+        d[0], t[0] = 2.7, 2.7
+        d[-1], t[-1] = True, True
+        check_view(d, t)
+        assert d._version == t._version == 2
+
+    def test_writes_on_unusual_strides_and_offsets(self, device):
+        rng = random.Random(25)
+        for _ in range(60):
+            shape = rng.sample([1, 2, 3, 4], rng.randint(0, 3))
+            strides = [rng.randint(1, 5) for _ in shape]
+            offset = rng.randint(0, 5)
+            size = offset + sum((n - 1) * s for n, s in zip(shape, strides)) + rng.randint(1, 3)
+            flat = values(rng, size, dd.float32)
+            d = raw(flat, shape, device=device, strides=strides, offset=offset)
+            t = torch.tensor(flat).as_strided(shape, strides, offset)
+            where = tuple(rng.randint(-n, n - 1) for n in shape)
+            d[where], t[where] = 8.25, 8.25
+            check_view(d, t)
+            assert d._storage.tolist() == t.as_strided((size,), (1,), 0).tolist()
+
+    def test_a_refused_write_changes_nothing(self, device):
+        d, t = pair(random.Random(26), (3, 5), device=device)
+        before = d.tolist()
+        for index in ((3, 0), (0, -6), (0, 0, 0), 1.5):
+            assert both(lambda: d.__setitem__(index, 1.0), lambda: t.__setitem__(index, 1.0)) is None
+        with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
+            d[0, True] = 1.0
+        assert d._version == 0 and d.tolist() == before
+
+
+class TestL06IndexNewaxis:
     lesson = "dyad-index-newaxis"
 
     def test_random_index_chains(self, device):
@@ -737,9 +813,6 @@ class TestL05IndexNewaxis:
         for index in ((Ellipsis, False), (None, True)):
             with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
                 d[index]
-        with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
-            d[0, True] = 1.0
-        assert d._version == 0
 
     @pytest.mark.parametrize("index", [(None, "a"), (Ellipsis, 1.5), (None, {})])
     def test_error_types_of_other_items_follow_pytorch(self, index, device):
@@ -756,23 +829,23 @@ class TestL05IndexNewaxis:
         for index in (Ellipsis, ()):
             assert tscalar[index]._base is tscalar and scalar[index]._base is scalar
 
-    def test_writing_one_element_through_a_view(self, device):
-        d, t = pair(random.Random(23), (2, 3, 4), device=device)
-        d[1, ::2][1, -1] = 7.5
-        t[1, ::2][1, -1] = 7.5
-        check_view(d, t)
-        assert d._version == t._version == 1 and d[0]._version == 1
-        d, t = pair(random.Random(24), (3,), dd.int64, device)
-        d[0], t[0] = 2.7, 2.7
-        check_view(d, t)
+    def test_writing_one_element_through_an_index_with_new_axes(self, device):
         d, t = pair(random.Random(24), (2, 3), device=device)
         d[1, ..., -1], t[1, ..., -1] = 4.0, 4.0
+        d[..., 0, 0], t[..., 0, 0] = -4.0, -4.0
         check_view(d, t)
-        assert d._version == t._version == 1
+        assert d._version == t._version == 2
 
 
-class TestL06PermuteSqueeze:
+class TestL07PermuteSqueeze:
     lesson = "dyad-permute-squeeze"
+
+    def test_normalize_dim(self):
+        assert dd._normalize_dim(0, 0) == dd._normalize_dim(-1, 0) == 0
+        assert [dd._normalize_dim(dim, 3) for dim in (-3, -1, 0, 2)] == [0, 2, 0, 2]
+        for dim, ndim in ((3, 3), (-4, 3), (1, 0), (-2, 0)):
+            with pytest.raises(IndexError, match="Dimension out of range"):
+                dd._normalize_dim(dim, ndim)
 
     @pytest.mark.parametrize("shape", SHAPES + SHAPES_4D)
     def test_every_permutation(self, shape, device):
@@ -835,7 +908,7 @@ class TestL06PermuteSqueeze:
         chains(33, OPS_PERMUTE, device)
 
 
-class TestL07StridedLoop:
+class TestL08StridedLoop:
     lesson = "dyad-strided-loop"
 
     def test_strided_positions_is_the_address_formula(self):
@@ -878,7 +951,7 @@ class TestL07StridedLoop:
             assert storage.tolist() == t.tolist()
 
 
-class TestL08Factories:
+class TestL09Factories:
     lesson = "dyad-factories"
 
     def test_factories(self, device):
@@ -1016,7 +1089,7 @@ class TestL08Factories:
         assert view._operand() == dd.View(d._storage.buffer, 3, (2, 3), (8, 2))
 
 
-class TestL09Contiguity:
+class TestL10Contiguity:
     lesson = "dyad-contiguity"
 
     def test_is_contiguous_and_copies(self, device):
@@ -1066,7 +1139,7 @@ class TestL09Contiguity:
         chains(43, OPS_CONTIGUOUS, device)
 
 
-class TestL10AsStrided:
+class TestL11AsStrided:
     lesson = "dyad-as-strided"
 
     def test_as_strided(self, device):
@@ -1140,7 +1213,7 @@ class TestL10AsStrided:
         chains(53, OPS_AS_STRIDED, device, count=250)
 
 
-class TestL11ExpandBroadcast:
+class TestL12ExpandBroadcast:
     lesson = "dyad-expand-broadcast"
 
     def test_broadcast_shapes(self):
@@ -1258,7 +1331,7 @@ class TestL11ExpandBroadcast:
         chains(64, OPS_EXPAND, device)
 
 
-class TestL12ViewReshape:
+class TestL13ViewReshape:
     lesson = "dyad-view-reshape"
 
     def test_the_documented_cases(self, device):
@@ -1386,7 +1459,7 @@ def scalar_or_tensor_operands(rng, device):
     return operands + [(True, True), (2, 2), (1.5, 1.5)]
 
 
-class TestL13Dtypes:
+class TestL14Dtypes:
     lesson = "dyad-dtypes"
 
     def test_dtype_objects(self):
@@ -1507,7 +1580,7 @@ def unary(op, device):
             result_ok(both(lambda: op(a), lambda: op(ta)))
 
 
-class TestL14Elementwise:
+class TestL15Elementwise:
     lesson = "dyad-elementwise"
 
     @pytest.mark.parametrize("name", ARITHMETIC)
@@ -1590,7 +1663,7 @@ class TestL14Elementwise:
         check(root, troot)
 
 
-class TestL15Comparisons:
+class TestL16Comparisons:
     lesson = "dyad-comparisons"
 
     @pytest.mark.parametrize("name", COMPARISONS)
@@ -1653,7 +1726,7 @@ class TestL15Comparisons:
             assert both(lambda: op(a, b), lambda: op(ta, tb)) is None
 
 
-class TestL16Masks:
+class TestL17Masks:
     lesson = "dyad-masks"
 
     def test_where(self, device):
@@ -1724,7 +1797,7 @@ def inplace_ok(result, d, t, root_d, root_t):
     assert root_d._version == root_t._version
 
 
-class TestL17Overlap:
+class TestL18Overlap:
     lesson = "dyad-overlap"
 
     def layouts_of_one_storage(self, rng, device):
@@ -1823,7 +1896,7 @@ class TestL17Overlap:
         assert refused > 20 and allowed > 20
 
 
-class TestL18Inplace:
+class TestL19Inplace:
     lesson = "dyad-inplace"
 
     @pytest.mark.parametrize("name", INPLACE)
@@ -2024,7 +2097,7 @@ def one_dim_reductions(op, dtype, device):
     assert both(lambda: op(d, (0, 1)), lambda: op(t, (0, 1))) is None
 
 
-class TestL19Reductions:
+class TestL20Reductions:
     lesson = "dyad-reductions"
 
     @pytest.mark.parametrize("name", REDUCTIONS)
@@ -2086,7 +2159,7 @@ class TestL19Reductions:
         check(out, t.prod(0, keepdim=True))
 
 
-class TestL20Argmax:
+class TestL21Argmax:
     lesson = "dyad-argmax"
 
     @pytest.mark.parametrize("name", SINGLE_DIM)
@@ -2155,7 +2228,7 @@ MATMUL_BAD = [
 MATMUL_BAD += [((5, 2, 3), (4, 3, 2)), ((5, 2, 3), (4,)), ((), (3,)), ((3,), ())]
 
 
-class TestL21Matmul:
+class TestL22Matmul:
     lesson = "dyad-matmul"
 
     @pytest.mark.parametrize("shapes", MATMUL_SHAPES)
@@ -2266,7 +2339,7 @@ def indexed_ok(result, d, t):
         result_ok(result)
 
 
-class TestL22IndexTensors:
+class TestL23IndexTensors:
     lesson = "dyad-index-tensors"
 
     def test_which_tensors_are_index_tensors(self, device):
@@ -2382,7 +2455,7 @@ class TestL22IndexTensors:
         check_view(d[(0, 1)], t[(0, 1)], d, t)  # the index itself is a tuple: two integers
 
 
-class TestL23Gather:
+class TestL24Gather:
     lesson = "dyad-gather"
 
     def test_gather(self, device):
@@ -2444,7 +2517,7 @@ class TestL23Gather:
         assert both(lambda: d.index_select(2, one), lambda: t.index_select(2, tone)) is None
 
 
-class TestL24IndexPut:
+class TestL25IndexPut:
     lesson = "dyad-index-put"
 
     def test_a_python_bool_index_is_refused(self, device):
@@ -2651,7 +2724,7 @@ class TestL24IndexPut:
         check(d, t)
 
 
-class TestL25JoinSplit:
+class TestL26JoinSplit:
     lesson = "dyad-join-split"
 
     def test_cat_and_stack(self, device):
@@ -2735,7 +2808,7 @@ class TestL25JoinSplit:
                 assert len(d.split(1)) == len(d.unbind()) == shape[0]
 
 
-class TestL26Devices:
+class TestL27Devices:
     lesson = "dyad-devices"
 
     def test_registry(self):
@@ -2966,7 +3039,7 @@ def rnn_inputs(seed, B, T, D, H, vocab, scale=1.0):
     return weights, tokens, targets, normal(B, H)
 
 
-class TestL27ForwardPass:
+class TestL28ForwardPass:
     lesson = "dyad-forward-pass"
 
     @pytest.mark.parametrize("dtype", DTYPES)
@@ -3042,28 +3115,29 @@ LESSONS = {
         TestL02StorageAndStrides,
         TestL03FromNestedLists,
         TestL04IndexViews,
-        TestL05IndexNewaxis,
-        TestL06PermuteSqueeze,
-        TestL07StridedLoop,
-        TestL08Factories,
-        TestL09Contiguity,
-        TestL10AsStrided,
-        TestL11ExpandBroadcast,
-        TestL12ViewReshape,
-        TestL13Dtypes,
-        TestL14Elementwise,
-        TestL15Comparisons,
-        TestL16Masks,
-        TestL17Overlap,
-        TestL18Inplace,
-        TestL19Reductions,
-        TestL20Argmax,
-        TestL21Matmul,
-        TestL22IndexTensors,
-        TestL23Gather,
-        TestL24IndexPut,
-        TestL25JoinSplit,
-        TestL26Devices,
-        TestL27ForwardPass,
+        TestL05WriteElement,
+        TestL06IndexNewaxis,
+        TestL07PermuteSqueeze,
+        TestL08StridedLoop,
+        TestL09Factories,
+        TestL10Contiguity,
+        TestL11AsStrided,
+        TestL12ExpandBroadcast,
+        TestL13ViewReshape,
+        TestL14Dtypes,
+        TestL15Elementwise,
+        TestL16Comparisons,
+        TestL17Masks,
+        TestL18Overlap,
+        TestL19Inplace,
+        TestL20Reductions,
+        TestL21Argmax,
+        TestL22Matmul,
+        TestL23IndexTensors,
+        TestL24Gather,
+        TestL25IndexPut,
+        TestL26JoinSplit,
+        TestL27Devices,
+        TestL28ForwardPass,
     )
 }

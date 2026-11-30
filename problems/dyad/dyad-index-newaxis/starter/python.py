@@ -14,8 +14,12 @@ The library has two halves.
   ``Device`` is the whole contract. ``PythonDevice`` implements it with
   ``array.array`` buffers and Python loops.
 
-Inside each class, and then among the module functions, the code stands in the order
-it was written in. A comment line of dashes with a name in it heads each part.
+The lines above describe the finished library. A file part of the way through the
+course holds what its lessons have written so far. Inside each class, and then among
+the module functions, the code stands in lesson order, and a comment line of dashes
+heads each part with the id of its lesson. A kernel is a loop over storage. The first
+one is written in lesson dyad-strided-loop, and nothing before that lesson uses a
+``View``.
 """
 
 import array
@@ -90,7 +94,7 @@ class Device:
     def __repr__(self):
         return f"device(type='{self.name}')"
 
-    # Memory.
+    # Memory. Lesson dyad-device-memory implements these five.
 
     def allocate(self, n, dtype):
         """Return a new buffer of ``n`` elements of ``dtype``, all zero."""
@@ -112,7 +116,9 @@ class Device:
         """Store the Python scalar ``value``, cast to the buffer's dtype, at ``position``."""
         raise NotImplementedError
 
-    # Kernels.
+    # Kernels. Nothing calls one before lesson dyad-strided-loop, which implements the
+    # first (fill). Each of the others is implemented by the lesson that first needs
+    # it. Skip from here to the end of the class until then.
 
     def fill(self, dst, value):
         """Set every element of ``dst`` to the Python scalar ``value``, cast to its dtype."""
@@ -275,28 +281,13 @@ def _contiguous_strides(shape):
 # ---- dyad-storage-and-strides (given) ----
 
 
-def _normalize_dim(dim, ndim):
-    """Wrap a negative ``dim`` and raise PyTorch's error when it is out of range.
-
-    With ``ndim`` 0 it accepts 0 and -1 and returns 0, as most PyTorch methods do
-    for a 0-d tensor (``squeeze``, ``transpose``, ``sum``). ``size(dim)`` and
-    ``stride(dim)`` are exceptions in PyTorch: they refuse a 0-d tensor themselves.
-    """
-    limit = max(ndim, 1)
-    if not -limit <= dim < limit:
-        raise IndexError(
-            f"Dimension out of range (expected to be in range of [{-limit}, {limit - 1}], "
-            f"but got {dim})"
-        )
-    return dim % limit
-
-
 def _format_tensor(t):
     """The text of ``repr(t)``, in PyTorch's layout.
 
     Floats are printed with four decimals, or as ``1.`` when every float is whole.
-    PyTorch switches to scientific notation for very large and very small values;
-    this function does not, so those print differently.
+    This function never uses scientific notation. PyTorch does for some tensors
+    (``torch.tensor([0.1, 100.25])`` prints as ``tensor([1.0000e-01, 1.0025e+02])``),
+    and those print differently here.
     """
 
     def flatten(value):
@@ -390,26 +381,40 @@ class Tensor:
         return len(self.shape)
 
     def size(self, dim=None):
-        """The shape, or the size of axis ``dim``. ``dim`` goes through ``_normalize_dim``.
+        """The shape, or the size of axis ``dim``.
 
-        A 0-d tensor has no axis: any ``dim`` raises ``IndexError``.
+        A negative ``dim`` counts from the end. A ``dim`` outside ``[-ndim, ndim - 1]``
+        raises ``IndexError``. A 0-d tensor has no axis: any ``dim`` raises
+        ``IndexError``.
         """
         if dim is None:
             return self.shape
         if self.ndim == 0:
             raise IndexError(f"Dimension specified as {dim} but tensor has no dimensions")
-        return self.shape[_normalize_dim(dim, self.ndim)]
+        if not -self.ndim <= dim < self.ndim:
+            raise IndexError(
+                f"Dimension out of range (expected to be in range of [{-self.ndim}, "
+                f"{self.ndim - 1}], but got {dim})"
+            )
+        return self.shape[dim]
 
     def stride(self, dim=None):
-        """The strides, or the stride of axis ``dim``. ``dim`` goes through ``_normalize_dim``.
+        """The strides, or the stride of axis ``dim``.
 
-        A 0-d tensor has no axis: any ``dim`` raises ``IndexError``.
+        A negative ``dim`` counts from the end. A ``dim`` outside ``[-ndim, ndim - 1]``
+        raises ``IndexError``. A 0-d tensor has no axis: any ``dim`` raises
+        ``IndexError``.
         """
         if dim is None:
             return self._strides
         if self.ndim == 0:
             raise IndexError(f"Dimension specified as {dim} but tensor has no dimensions")
-        return self._strides[_normalize_dim(dim, self.ndim)]
+        if not -self.ndim <= dim < self.ndim:
+            raise IndexError(
+                f"Dimension out of range (expected to be in range of [{-self.ndim}, "
+                f"{self.ndim - 1}], but got {dim})"
+            )
+        return self._strides[dim]
 
     def storage_offset(self):
         """The storage position of the element at index ``(0, ..., 0)``."""
@@ -459,11 +464,6 @@ class Tensor:
     def __repr__(self):
         return _format_tensor(self)
 
-    @property
-    def _version(self):
-        """The version number of the storage, so every view of it reports the same."""
-        return self._storage._version
-
     def dim(self):
         """The number of axes, as a method. PyTorch has both spellings."""
         return len(self.shape)
@@ -496,11 +496,11 @@ class Tensor:
         ``TypeError``, as in PyTorch, and a Python bool raises ``IndexError`` (PyTorch
         reads it as a mask, which dyad does not support).
 
-        Two kinds of index are handed on, in one line each. An index that holds a
-        list, a tuple, or a tensor other than a 0-d int64 tensor goes to
-        ``_getitem_tensors``, which lesson dyad-index-tensors writes. An index that
-        holds ``None`` or ``...`` goes to ``_getitem_new_axes``, which lesson
-        dyad-index-newaxis writes.
+        Two kinds of index belong to later lessons. Each is one line of this function,
+        ``raise NotImplementedError`` until its lesson replaces it with a call of the
+        method it adds: an index that holds a list, a tuple, or a tensor other than a
+        0-d int64 tensor (lesson dyad-index-tensors), and an index that holds ``None``
+        or ``...`` (lesson dyad-index-newaxis). They are tested first, in that order.
         """
         index = index if isinstance(index, tuple) else (index,)
         if _has_tensor_index(index):
@@ -542,6 +542,41 @@ class Tensor:
         strides.extend(self._strides[len(index) :])
         return self._make_view(shape, strides, offset)
 
+    # ---- dyad-write-element ----
+
+    @property
+    def _version(self):
+        """How many writes the storage has taken, through this tensor or any other one
+        over it: the storage's ``_version``."""
+        return self._storage._version
+
+    def __setitem__(self, index, value):
+        """``self[index] = value``: write through the view that ``index`` selects.
+
+        When ``self[index]`` is a 0-d view and ``value`` is a Python number, the number
+        is cast to the dtype and written to the storage at the view's offset, and the
+        storage's ``_version`` goes up by 1. An index that ``self[index]`` refuses
+        raises the same error here, and nothing is written.
+
+        Three other paths belong to later lessons. Each is one line of this function,
+        ``raise NotImplementedError`` until its lesson replaces it: an index that holds
+        a list, a tuple, or a tensor other than a 0-d int64 tensor (lesson
+        dyad-index-put), which is tested before anything else; a tensor ``value``
+        (lesson dyad-inplace copies it into the view); and a number for a view that
+        has axes (lesson dyad-inplace fills the view).
+        """
+        index = index if isinstance(index, tuple) else (index,)
+        if _has_tensor_index(index):
+            raise NotImplementedError  # dyad-index-put
+        target = self[index]
+        if isinstance(value, Tensor):
+            raise NotImplementedError  # dyad-inplace
+        if target.ndim > 0:
+            raise NotImplementedError  # dyad-inplace
+        storage = self._storage
+        storage.device.write(storage.buffer, target._offset, value)
+        storage._version += 1
+
     # ---- dyad-index-newaxis ----
 
     def _getitem_new_axes(self, index):
@@ -564,19 +599,6 @@ class Tensor:
         integer index, as a slice bound, and as a size. The tensor may have any
         number of axes. A float tensor, and any other number of elements, raises
         ``TypeError``.
-        """
-        raise NotImplementedError
-
-    def __setitem__(self, index, value):
-        """``self[index] = value``: write through the view that ``index`` selects.
-
-        When ``index`` selects a 0-d view and ``value`` is a Python number, the number
-        is cast to the dtype and written to the storage at the view's offset, and the
-        storage's ``_version`` goes up by 1. Lesson dyad-inplace writes the two other
-        basic paths: a tensor ``value`` is copied into the view (``copy_``), and a
-        number fills a view that has axes (``fill_``). An index that holds a list, a
-        tuple, or a tensor other than a 0-d int64 tensor is handed to
-        ``_setitem_tensors``, which lesson dyad-index-put writes.
         """
         raise NotImplementedError
 

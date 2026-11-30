@@ -319,6 +319,31 @@ class Outline:
             self._scan(node.body, self.header_end(node) + 1, node.name, depth + 1)  # type: ignore[attr-defined]
         return unit
 
+    def scope(self, owner: str | None) -> list[tuple[str | None, int, int]]:
+        """``(key, first line, last line)`` of each statement of the module body, or of
+        the body of the class ``owner``, in order.
+
+        The key of a definition is its name. Any other statement of the module body has
+        the dump of its syntax tree as its key, so that the same statement can be found
+        in another file. Imports, docstrings, and the other statements of a class body
+        have no key.
+        """
+        body = self.tree.body if owner is None else self.classes[owner].node.body  # type: ignore[attr-defined]
+        units = {id(unit.node): unit for unit in self.order}
+        skip = (ast.Import, ast.ImportFrom)
+        doc = _docstring(self.tree)
+        found: list[tuple[str | None, int, int]] = []
+        for node in body:
+            unit = units.get(id(node))
+            last = node.end_lineno or node.lineno
+            if unit is not None:
+                found.append((unit.name, unit.first, unit.last))
+            elif owner is None and not isinstance(node, skip) and node is not doc:
+                found.append((ast.dump(node), _start(node), last))
+            else:
+                found.append((None, _start(node), last))
+        return found
+
     def header_end(self, node: ast.AST) -> int:
         """The last line of a ``def`` or ``class`` header (where the colon is)."""
         body_start = _start(node.body[0])  # type: ignore[attr-defined]
@@ -763,7 +788,10 @@ class Plan:
 class _Merge:
     """Puts definitions into a target text by name: replace, or insert where they belong.
 
-    A method goes at the end of its class, anything else at the end of the file.
+    A method goes at the end of its class, anything else at the end of the file. With a
+    ``layout`` (the outline of the file the definitions come from, as ``seed`` sets
+    it), a definition goes where the layout has it: after the nearest definition
+    before it that the target also has, with the comment blocks that head it there.
     """
 
     def __init__(self, text: str) -> None:
@@ -777,7 +805,18 @@ class _Merge:
         #: A comment line to put above the first definition inserted in each place
         #: (each class, and the end of the file).
         self.banner: str | None = None
-        self._bannered: set[str] = set()
+        self._bannered: set[tuple[str, str]] = set()
+        #: The outline whose order and comment blocks ``insert`` follows, if any.
+        self.layout: Outline | None = None
+        #: With a layout: the comment line for each name (a different one for given
+        #: code), and a word that a comment block holds when it already names the lesson.
+        self.labels: dict[str, str] = {}
+        self.marker: str | None = None
+        #: The last insert made by the layout: (class, index in its scope, the label
+        #: written above it or above the run it is in; None under the layout's own).
+        self._previous: tuple[str, int, str | None] | None = None
+        #: The line of the last insert after each anchor: a later one never goes above it.
+        self._floor: dict[tuple[str, str], int] = {}
 
     def has(self, name: str) -> bool:
         return name in self.outline.units
@@ -798,22 +837,116 @@ class _Merge:
 
     def insert(self, name: str, new: list[str]) -> None:
         owner = name.rpartition(".")[0]
-        if owner and owner in self.outline.classes:
+        if self.layout is not None and self._insert_like(name, new):
+            pass
+        elif owner and owner in self.outline.classes:
             node = self.outline.classes[owner].node
             at = (node.end_lineno or node.lineno) + 1
-            new = [*self._banner_lines(owner, 1), *new]
+            new = [*self._banner_lines(owner, 1, name), *new]
             self.edits.append((at, at - 1, ["", *_indent(new, self.outline.body_indent(node))]))
         else:
-            self.tail += ["", "", *self._banner_lines("", 2), *new]
-            if "." not in name:
-                self._appended.add(name)
+            self.tail += ["", "", *self._banner_lines("", 2, name), *new]
+        if "." not in name:
+            self._appended.add(name)
         self.inserted.append(name)
 
-    def _banner_lines(self, place: str, blanks: int) -> list[str]:
-        if self.banner is None or place in self._bannered:
+    def _banner_lines(self, place: str, blanks: int, name: str) -> list[str]:
+        banner = self.labels.get(name, self.banner)
+        if banner is None or (place, banner) in self._bannered:
             return []
-        self._bannered.add(place)
-        return [self.banner, *[""] * blanks]
+        self._bannered.add((place, banner))
+        return [banner, *[""] * blanks]
+
+    def _insert_like(self, name: str, new: list[str]) -> bool:
+        """Insert ``name`` where the layout has it. False when the target has no
+        definition that the layout puts before it: the caller then appends it."""
+        layout, target = self.layout, self.outline
+        assert layout is not None
+        owner = name.rpartition(".")[0] or None
+        if name not in layout.units or (owner is not None and owner not in target.classes):
+            return False
+        theirs, mine = layout.scope(owner), target.scope(owner)
+        index = next(i for i, entry in enumerate(theirs) if entry[0] == name)
+        known = {key for key, _, _ in theirs if key is not None}
+        ends: dict[str, int] = {}
+        for key, _, last in mine:
+            if key is not None:
+                ends[key] = max(last, ends.get(key, 0))
+        anchor = next(
+            (theirs[j][0] for j in range(index - 1, -1, -1) if theirs[j][0] in ends), None
+        )
+        if anchor is None:
+            return False
+        # The place: after the anchor and after what follows it that the layout does
+        # not know (the learner's own helpers).
+        at = ends[anchor]
+        floor = self._floor.get((owner or "", anchor), 0)
+        rest = [entry for entry in mine if entry[1] > at]
+        while rest and rest[0][0] not in known:
+            at = rest.pop(0)[2]
+        if owner is None:
+            limit = rest[0][1] - 1 if rest else len(target.lines)
+        else:
+            node = target.classes[owner].node
+            limit = rest[0][1] - 1 if rest else (node.end_lineno or node.lineno)
+        # The comment blocks that stand alone above the definition in the layout. One
+        # that the target has at this place is not written twice.
+        first = theirs[index][1]
+        above = theirs[index - 1][2] if index else first - 1
+        if index == 0 and owner is not None:
+            above = layout.header_end(layout.classes[owner].node)
+        elif index == 0:
+            above = 0
+        blocks = _comment_blocks(layout.lines, above + 1, first - 1)
+        here = _comment_blocks(target.lines, at + 1, limit)
+        out: list[str] = []
+        at = max(at, floor)
+        marker = self.marker
+        named = False
+        for line in new:  # the comment lines that belong to the definition itself
+            if not _is_comment(line):
+                break
+            named = named or (marker is not None and marker in line)
+        for start, end in blocks:
+            block = [line.strip() for line in layout.lines[start - 1 : end]]
+            named = named or (marker is not None and any(marker in line for line in block))
+            match = next(
+                (
+                    (a, b)
+                    for a, b in here
+                    if a > at and [line.strip() for line in target.lines[a - 1 : b]] == block
+                ),
+                None,
+            )
+            if match is not None and not out:
+                at = match[1]
+                continue
+            out += [*[""] * _blank_above(layout.lines, start), *block]
+        # A run of definitions that the layout has one after the other needs one
+        # heading. Without a comment block of the layout that names the lesson, the
+        # label is written, and again where given code and stubs alternate.
+        label = self.labels.get(name, self.banner)
+        above_it = self._previous
+        if above_it is not None and (above_it[:2] != (owner or "", index - 1) or out):
+            above_it = None  # the definition above in the layout was not inserted just now
+        heading: str | None = label
+        if named:
+            heading = None  # a comment block of the layout names the lesson
+        elif above_it is not None and above_it[2] in (None, label):
+            heading = above_it[2]  # still under the heading of the definition above
+        blanks = _blank_above(layout.lines, first)
+        if not blanks and above_it is None:
+            blanks = 2 if owner is None else 1
+        if heading is not None and not (above_it is not None and above_it[2] == heading):
+            out += [*[""] * blanks, heading]
+        out += [*[""] * blanks, *new]
+        self._previous = (owner or "", index, heading)
+        self._floor[(owner or "", anchor)] = at
+        if at < len(target.lines) and target.lines[at].strip():
+            out += [""] * (2 if owner is None else 1)
+        pad = "" if owner is None else target.body_indent(target.classes[owner].node)
+        self.edits.append((at + 1, at, _indent(out, pad)))
+        return True
 
     def add_imports(self, source: Outline) -> list[str]:
         after, new = _missing_imports(self.outline, source)
@@ -838,6 +971,30 @@ class _Merge:
         except SyntaxError as exc:  # pragma: no cover - a bug in this module
             raise ChainError(f"the merged file does not parse: {exc}") from exc
         return out
+
+
+def _comment_blocks(lines: list[str], first: int, last: int) -> list[tuple[int, int]]:
+    """The runs of comment lines among lines ``first`` to ``last`` (1-based, inclusive)."""
+    blocks: list[tuple[int, int]] = []
+    line = first
+    while line <= last:
+        if _is_comment(lines[line - 1]):
+            end = line
+            while end + 1 <= last and _is_comment(lines[end]):
+                end += 1
+            blocks.append((line, end))
+            line = end + 1
+        else:
+            line += 1
+    return blocks
+
+
+def _blank_above(lines: list[str], line: int) -> int:
+    """How many blank lines stand directly above ``line`` (1-based)."""
+    count = 0
+    while line - 1 - count >= 1 and not lines[line - 2 - count].strip():
+        count += 1
+    return count
 
 
 def _lesson_names(plan: Plan, lesson: Lesson, roles: tuple[str, ...]) -> list[Unit]:
@@ -872,9 +1029,7 @@ def _put(
         if owner is not None and not merge.has_class(owner):
             if owner in source.classes:
                 merge.insert(owner, source.name_lines(owner))
-                notes.append(
-                    f"the file has no class `{owner}`; the whole class was added at the end"
-                )
+                notes.append(f"the file has no class `{owner}`; the whole class was added")
             continue
         if owner is not None and owner not in merge.outline.classes:
             continue  # the class was added whole a moment ago, with this member in it
@@ -913,9 +1068,15 @@ def seed(plan: Plan, lesson: Lesson, base: str | None) -> Result:
 
     ``base`` is their accepted file of the previous lesson. This lesson's stubs and
     given definitions are merged into it by name; a name the base already defines is
-    left alone. One comment line that names the lesson (``# ---- <lesson id> ----``)
-    goes above the first definition inserted into each class and above the first one
-    appended to the file. With no base, the result is the lesson's starter.
+    left alone. A definition goes where the starter has it: after the nearest
+    definition before it that the base also has (and after the learner's own helpers
+    that follow that one), under the comment blocks that head it in the starter. So a
+    file seeded from the previous lesson's reference is laid out as the starter is.
+    Where the starter has no comment line that names the lesson above a new definition,
+    one is written: ``# ---- <lesson id> ----`` for a stub, ``# ---- <lesson id>
+    (given) ----`` for given code. A definition with nothing before it that the base
+    has goes at the end of its class or of the file. With no base, the result is the
+    lesson's starter.
     """
     starter = plan.starter_text(lesson)
     result = Result("seed", plan.chain.id, lesson.id, starter)
@@ -931,6 +1092,9 @@ def seed(plan: Plan, lesson: Lesson, base: str | None) -> Result:
     try:
         merge = _Merge(base)
         merge.banner = f"# ---- {lesson.id} ----"
+        merge.layout, merge.marker = source, lesson.id
+        for unit in plan.units_of(lesson, "given"):
+            merge.labels.update(dict.fromkeys(unit.names, f"# ---- {lesson.id} (given) ----"))
         _put(merge, source, units, replace=False, notes=result.notes)
         merge.add_imports(source)
         result.text = merge.text()

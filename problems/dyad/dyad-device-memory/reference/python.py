@@ -14,8 +14,12 @@ The library has two halves.
   ``Device`` is the whole contract. ``PythonDevice`` implements it with
   ``array.array`` buffers and Python loops.
 
-Inside each class, and then among the module functions, the code stands in the order
-it was written in. A comment line of dashes with a name in it heads each part.
+The lines above describe the finished library. A file part of the way through the
+course holds what its lessons have written so far. Inside each class, and then among
+the module functions, the code stands in lesson order, and a comment line of dashes
+heads each part with the id of its lesson. A kernel is a loop over storage. The first
+one is written in lesson dyad-strided-loop, and nothing before that lesson uses a
+``View``.
 """
 
 import array
@@ -88,7 +92,7 @@ class Device:
     def __repr__(self):
         return f"device(type='{self.name}')"
 
-    # Memory.
+    # Memory. Lesson dyad-device-memory implements these five.
 
     def allocate(self, n, dtype):
         """Return a new buffer of ``n`` elements of ``dtype``, all zero."""
@@ -110,7 +114,9 @@ class Device:
         """Store the Python scalar ``value``, cast to the buffer's dtype, at ``position``."""
         raise NotImplementedError
 
-    # Kernels.
+    # Kernels. Nothing calls one before lesson dyad-strided-loop, which implements the
+    # first (fill). Each of the others is implemented by the lesson that first needs
+    # it. Skip from here to the end of the class until then.
 
     def fill(self, dst, value):
         """Set every element of ``dst`` to the Python scalar ``value``, cast to its dtype."""

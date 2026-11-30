@@ -1,4 +1,4 @@
-After this lesson `x[1]`, `x[-1, 2]`, and `x[:, 1:3, ::2]` work, and each returns a view: a second tensor over the same storage, made without reading or copying an element. This lesson is in the memory group. It handles integers and slices, and the next one adds `None`, `...`, and writing.
+After this lesson `x[1]`, `x[-1, 2]`, and `x[:, 1:3, ::2]` work, and each returns a view: a second tensor over the same storage, made without reading or copying an element. This lesson is in the memory group. It handles integers and slices. The next lesson writes through a view, and the one after it adds `None` and `...`.
 
 ## What is already in your file
 
@@ -52,7 +52,7 @@ Every later lesson that returns a view calls `_make_view`. Keep its name and mea
 
 Axes that no item reaches are kept unchanged at the end.
 
-**Integers.** A negative `i` means `i + size`. An `i` outside `[-size, size - 1]` raises `IndexError`, as in PyTorch: `index 3 is out of bounds for dimension 1 with size 3`. Turn an item into an integer with `operator.index(item)`, which accepts an `int` and any object that can stand for one. The next lesson makes a 0-d tensor such an object. Any other item, a float for example, raises `IndexError`. The starter does not import `operator`.
+**Integers.** A negative `i` means `i + size`. An `i` outside `[-size, size - 1]` raises `IndexError`, as in PyTorch: `index 3 is out of bounds for dimension 1 with size 3`. Turn an item into an integer with `operator.index(item)`, which accepts an `int` and any object that defines `__index__`, as PyTorch does. A later lesson makes a 0-d tensor such an object. Any other item, a float for example, raises `IndexError`. The starter does not import `operator`.
 
 A Python `bool` is where `dyad` leaves PyTorch: PyTorch reads `x[True]` as a mask and returns shape `(1, ...)`, and the reference raises `IndexError` for it, so that it never silently means `x[1]`.
 
@@ -63,7 +63,7 @@ A Python `bool` is where `dyad` leaves PyTorch: PyTorch reads `x[True]` as a mas
 **Not in this lesson.** Two kinds of index belong to later lessons. Test for them first, in this order, and write each as one line, `raise NotImplementedError`:
 
 - `_has_tensor_index(index)` is true: the lesson `dyad-index-tensors` replaces the line.
-- An item is `None` or `...`: the next lesson, `dyad-index-newaxis`, replaces the line.
+- An item is `None` or `...`: the lesson `dyad-index-newaxis` replaces the line.
 
 ## Example
 

@@ -54,7 +54,7 @@ Three things carry the function.
 
 The function always ends in `_make_view`, also when the record it built equals the record of `self`. That is why `x[:]` is a new tensor with `_base` set, and not `x`.
 
-In the integer branch the reference refuses two items before it calls `operator.index`. A Python `bool` raises `IndexError`: `operator.index(True)` is 1, and PyTorch does not read `x[True]` as `x[1]` but as a mask, which `dyad` does not have. A string raises `TypeError`, the type PyTorch raises. `operator.index` then turns the item into an `int` or raises `TypeError`, which the reference reports as `IndexError`. Going through `operator.index`, and not through `isinstance(item, int)`, is what lets the next lesson make a 0-d tensor work as an index without touching this function.
+In the integer branch the reference refuses two items before it calls `operator.index`. A Python `bool` raises `IndexError`: `operator.index(True)` is 1, and PyTorch does not read `x[True]` as `x[1]` but as a mask, which `dyad` does not have. A string raises `TypeError`, the type PyTorch raises. `operator.index` then turns the item into an `int` or raises `TypeError`, which the reference reports as `IndexError`. Going through `operator.index`, and not through `isinstance(item, int)`, is what lets a later lesson make a 0-d tensor work as an index without touching this function. An `isinstance` test accepts `x[1]` and refuses every other object that PyTorch accepts as an integer.
 
 ## Common mistakes
 

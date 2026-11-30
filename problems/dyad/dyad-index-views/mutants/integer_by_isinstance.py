@@ -1,0 +1,43 @@
+# BUG: an integer item is recognized with isinstance(item, int), so an object that defines `__index__` and is not an int is refused where PyTorch accepts it; operator.index is the test.
+# ruff: noqa: F821
+class Tensor:
+    def __getitem__(self, index):
+        index = index if isinstance(index, tuple) else (index,)
+        if _has_tensor_index(index):
+            raise NotImplementedError  # dyad-index-tensors
+        if any(item is None or item is Ellipsis for item in index):
+            raise NotImplementedError  # dyad-index-newaxis
+        if len(index) > self.ndim:
+            raise IndexError(f"too many indices for tensor of dimension {self.ndim}")
+        shape, strides, offset = [], [], self._offset
+        for d, item in enumerate(index):  # item d indexes axis d
+            if isinstance(item, slice):
+                if item.step is not None and item.step < 0:
+                    raise ValueError("step must be greater than zero")
+                start, stop, step = item.indices(self.shape[d])
+                offset += start * self._strides[d]
+                shape.append(len(range(start, stop, step)))
+                strides.append(self._strides[d] * step)
+            else:
+                if isinstance(item, builtins.bool):
+                    raise IndexError(
+                        "a Python bool index is not supported in dyad (PyTorch reads it as a mask)"
+                    )
+                if isinstance(item, str):
+                    raise TypeError("new(): invalid data type 'str'")
+                if isinstance(item, int):
+                    i = item
+                else:
+                    raise IndexError(
+                        "only integers, slices (`:`), ellipsis (`...`), None and int64 or "
+                        f"bool tensors are valid indices (got {type(item).__name__})"
+                    )
+                size = self.shape[d]
+                if not -size <= i < size:
+                    raise IndexError(
+                        f"index {i} is out of bounds for dimension {d} with size {size}"
+                    )
+                offset += (i % size) * self._strides[d]
+        shape.extend(self.shape[len(index) :])
+        strides.extend(self._strides[len(index) :])
+        return self._make_view(shape, strides, offset)

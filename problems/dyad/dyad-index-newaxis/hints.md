@@ -14,4 +14,4 @@ The stride of an axis that `None` adds is read off `self` at the moment the walk
 
 ---
 
-`__setitem__` for one element needs no new arithmetic. `self[index]` is a 0-d view, and the position of its one element is its offset. Decide which of the three later paths a call is on before anything is written.
+`__index__` asks two questions about `self` and then reads one element. Neither question is about the number of axes: `dd.tensor([[2]])` has two axes and one element, and Python accepts it as the integer 2.

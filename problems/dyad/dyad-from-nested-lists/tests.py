@@ -82,7 +82,12 @@ def from_nesting(ctx):
         what = f"dd.tensor({data})"
         dc.check_view(d, t, what, dd=dd, rule=ELEMENTS)
         owns(dd, d, flat, what)
-        same(d._version, 0, f"`_version` of {what}", "a new storage starts at version 0")
+        same(
+            d._storage._version,
+            0,
+            f"`_version` of the storage of {what}",
+            "a new storage starts at version 0",
+        )
     d, t = dc.pair(dd, ((1.0, 2.0), (3.0, 4.0)))
     dc.check_view(d, t, "dd.tensor of nested tuples", dd=dd, rule=ELEMENTS)
     d, t = dc.pair(dd, [(1.0, 2.0), [3.0, 4.0]])
