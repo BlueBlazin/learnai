@@ -2,6 +2,11 @@
 # ruff: noqa: F821
 class Tensor:
     def chunk(self, chunks, dim=0):
+        if not _is_int(chunks):
+            raise TypeError(
+                f"chunk(): argument 'chunks' must be int, not {type(chunks).__name__}"
+            )
+        chunks = operator.index(chunks)
         if self.ndim == 0:
             raise RuntimeError("chunk expects at least a 1-dimensional tensor")
         if chunks <= 0:

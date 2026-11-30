@@ -9,11 +9,6 @@ piece is compared with PyTorch's on shape, dtype, strides, offset, contiguity, a
 values, and must be a new tensor object over the storage of `x` whose `_base` is the
 tensor that owns that storage.
 
-Inputs left out, because the library does not follow PyTorch on them (reported for a
-code fix): `tensors` that is not a list or a tuple of tensors, `cat` of tensors that all
-have the shape (0,) with a dim other than 0, a list of sizes with a negative number, and
-sizes that are bools or tensors.
-
 Which case is written for which mutant:
     stack_is_cat, stack_dim_like_cat                         worked_example, stack_axes
     split_drops_the_rest, chunk_floor_size                   worked_example, cut_pieces
@@ -21,7 +16,9 @@ Which case is written for which mutant:
     cat_dtype_of_the_first                                   worked_example, promotion
     cat_ignores_input_strides                                cat_axes
     legacy_empty_not_skipped, every_empty_skipped            empties
-    split_sizes_not_checked                                  errors
+    cat_checks_dim_on_all_empty                              empties
+    cat_checks_off_dim_product_only                          errors
+    split_sizes_not_checked, split_negative_section_accepted errors
     split_copies, split_piece_is_x, cat_of_one_returns_it    copies_and_views
     cat_converts_first                                       kernel_calls
 """
@@ -291,10 +288,12 @@ def empties(ctx):
     join(dd, "cat", [blank(dd, (0,), "float64"), y], rule=LEGACY)
     join(dd, "cat", [y, blank(dd, (0,), "float32")], 1, rule=LEGACY)
     join(dd, "cat", [blank(dd, (0,), "bool"), y], rule=LEGACY)
-    # When every input has that shape, so has the result.
+    # When every input has that shape, so has the result, and dim is not range-checked.
     join(dd, "cat", [none, none], rule=LEGACY)
     join(dd, "cat", [none, blank(dd, (0,), "int64")], 0, rule=LEGACY)
     join(dd, "cat", [none], rule=LEGACY)
+    join(dd, "cat", [none, none], 5, rule=LEGACY)
+    join(dd, "cat", [none, none], -5, rule=LEGACY)
     # stack gives every input an axis first, so the rule does not apply to it.
     join(dd, "stack", [none, none])
     join(dd, "stack", [none, none], 1)
@@ -372,6 +371,10 @@ def errors(ctx):
         ("cat", [a, b], 1), ("cat", [a, c], 0), ("cat", [c, a], 0), ("cat", [], None), ("cat", [], 1),
         ("cat", [s, s], None), ("cat", [c, s], 0), ("cat", [a, a], 2), ("cat", [a, a], -3), ("cat", [a], 2),
         ("cat", [a, make(dd, rng, (2, 3, 1))], 0), ("cat", [a, make(dd, rng, (2, 4)), a], 0),
+        # Off-dim sizes with the same product (2*6 == 3*4) must still be refused.
+        ("cat", [make(dd, rng, (2, 6, 3)), make(dd, rng, (3, 4, 3))], 2),
+        ("cat", [make(dd, rng, (5, 2, 6)), make(dd, rng, (5, 3, 4))], 0),
+        ("cat", [make(dd, rng, (2, 5, 6)), make(dd, rng, (3, 5, 4))], 1),
         ("stack", [a, b], None), ("stack", [a, c], 0), ("stack", [a, a], 3), ("stack", [a, a], -4), ("stack", [], None),
         ("stack", [s, s], 1), ("stack", [s, c], 0), ("stack", [a, make(dd, rng, (3, 2))], 1),
     ]:  # fmt: skip
@@ -381,13 +384,29 @@ def errors(ctx):
     for shown, call in [
         ("split(0)", lambda v: v.split(0)), ("split(-1)", lambda v: v.split(-1)), ("split(0, 1)", lambda v: v.split(0, 1)),
         ("split([3, 3])", lambda v: v.split([3, 3])), ("split([3, 5])", lambda v: v.split([3, 5])), ("split([])", lambda v: v.split([])),
+        ("split([8, -1])", lambda v: v.split([8, -1])), ("split([-1, 8])", lambda v: v.split([-1, 8])),
+        ("split(True)", lambda v: v.split(True)), ("split(2.0)", lambda v: v.split(2.0)), ("split(None)", lambda v: v.split(None)),
         ("split([7], 1)", lambda v: v.split([7], 1)), ("split(1, 2)", lambda v: v.split(1, 2)), ("split(1, -3)", lambda v: v.split(1, -3)),
         ("split([7], 2)", lambda v: v.split([7], 2)), ("chunk(0)", lambda v: v.chunk(0)), ("chunk(-1)", lambda v: v.chunk(-1)),
+        ("chunk(2.0)", lambda v: v.chunk(2.0)), ("chunk(True)", lambda v: v.chunk(True)),
         ("chunk(2, 2)", lambda v: v.chunk(2, 2)), ("chunk(2, -3)", lambda v: v.chunk(2, -3)), ("unbind(2)", lambda v: v.unbind(2)),
-        ("unbind(-3)", lambda v: v.unbind(-3)),
+        ("unbind(-3)", lambda v: v.unbind(-3)), ("unbind(True)", lambda v: v.unbind(True)),
     ]:  # fmt: skip
         ran = pieces(dd, x, shown, call, CUT_ERRORS)
         check.that(ran is None, f"the test is wrong: PyTorch accepts x.{shown}")
+    # Non-list/tuple tensors and non-int dim in cat and stack.
+    for shown, d_call, t_call in [
+        ("cat(a)", lambda: dd.cat(a[0]), lambda: torch.cat(a[1])),
+        ("cat([a, 1.0])", lambda: dd.cat([a[0], 1.0]), lambda: torch.cat([a[1], 1.0])),
+        ("cat([a, a], 0.0)", lambda: dd.cat([a[0], a[0]], 0.0), lambda: torch.cat([a[1], a[1]], 0.0)),
+        ("cat([a, a], True)", lambda: dd.cat([a[0], a[0]], True), lambda: torch.cat([a[1], a[1]], True)),
+        ("cat([zeros(0)], True)", lambda: dd.cat([dd.zeros(0)], True), lambda: torch.cat([torch.zeros(0)], True)),
+        ("stack(a)", lambda: dd.stack(a[0]), lambda: torch.stack(a[1])),
+        ("stack([a, 1.0])", lambda: dd.stack([a[0], 1.0]), lambda: torch.stack([a[1], 1.0])),
+        ("stack([a, a], True)", lambda: dd.stack([a[0], a[0]], True), lambda: torch.stack([a[1], a[1]], True)),
+    ]:
+        ran = dc.both(d_call, t_call, shown, JOIN_ERRORS)
+        check.that(ran is None, f"the test is wrong: PyTorch accepts {shown}")
     for shown, call in [
         ("split(1)", lambda v: v.split(1)), ("split([1])", lambda v: v.split([1])), ("chunk(1)", lambda v: v.chunk(1)),
         ("unbind()", lambda v: v.unbind()), ("unbind(0)", lambda v: v.unbind(0)),

@@ -5,7 +5,7 @@ dyad and in PyTorch and compared exactly on shape, dtype, and values. Each resul
 be a new contiguous tensor that owns a storage of exactly its elements, on the device of
 `x`.
 
-`_positions_along`, which the next lesson calls by name, is tested directly before each
+`_positions_along`, which `dyad-scatter` calls by name, is tested directly before each
 `gather`, so that a failure names the part that went wrong. Its expected result is what
 PyTorch gathers from a tensor that holds its own storage positions:
 `arange(n).as_strided(shape, strides, offset).gather(dim, index)`.
@@ -61,7 +61,7 @@ RANGE = (
     "gather and index_select do not wrap a negative index: an element of index outside "
     "[0, size) raises, also when the cell it would reach lies inside the storage; gather "
     "raises RuntimeError, and index_select raises IndexError, except RuntimeError when x has "
-    "two or more axes and dim is axis 1 or x has no elements"
+    "two or more axes and either dim is axis 1 or x has no elements"
 )
 ONE = (
     "a 0-d x and a 0-d index each count as one axis of one element, and the result of "

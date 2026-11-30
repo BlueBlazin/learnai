@@ -2,7 +2,7 @@ Work on paper first, for `x` of shape `(3, 4)` with strides `(4, 1)` and `x.gath
 
 ---
 
-Compare with the positions of the previous lesson. There the index tensors had to be broadcast and placed among the axes of the result. Here the index already has the shape of the result, with one axis for each axis of `x`, so its term needs no reshaping. What is left to decide is the size of the term of every other axis. Ask which tensor's rows the result has: those of `x`, or those of `index`.
+Compare with the positions of Indexing with Tensors. There the index tensors had to be broadcast and placed among the axes of the result. Here the index already has the shape of the result, with one axis for each axis of `x`, so its term needs no reshaping. What is left to decide is the size of the term of every other axis. Ask which tensor's rows the result has: those of `x`, or those of `index`.
 
 ---
 

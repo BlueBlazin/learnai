@@ -1,14 +1,16 @@
 id = "dyad-scatter"
 title = "`scatter_` and `index_add_`"
 track = "dyad"
-order = 280
-difficulty = "easy"
-level = 1
+order = 245
+difficulty = "medium"
+level = 2
 frameworks = ["python"]
-judges = ["numeric"]
-tags = ["TODO(author)"]
+judges = ["numeric", "property", "cost"]
+tags = ["indexing", "scatter", "index-add", "accumulate", "from-scratch"]
 prerequisites = ["dyad-index-put"]
 requires = "cpu"
-entry = ["Tensor"]
+entry = ["Tensor", "_scatter"]
 time_limit_s = 10
 chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

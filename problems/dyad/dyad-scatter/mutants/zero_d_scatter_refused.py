@@ -1,0 +1,26 @@
+# BUG: _scatter does not reshape a 0-d index or 0-d src to shape (1,), so 0-d scatter calls fail where PyTorch treats them as one element.
+# ruff: noqa: F821
+def _scatter(kernel, t, dim, index, src):
+    _check_tensor(index, "scatter(): argument 'index'")
+    tensors = [t, index]
+    if isinstance(src, Tensor):
+        tensors.append(src)
+    elif kernel == "put_add":
+        raise TypeError(f"scatter_add_(): argument 'src' must be Tensor, not {type(src).__name__}")
+    else:
+        _check_number(src, t.dtype)
+    device = _common_device(*tensors)
+    dim = _normalize_dim(dim, t.ndim)
+    if isinstance(src, Tensor) and src.dtype is not t.dtype:
+        raise RuntimeError("scatter(): Expected self.dtype to be equal to src.dtype")
+    _check_no_internal_overlap(t)
+    _check_no_overlap(t, *tensors[1:])
+    if index.numel() > 0:
+        if not isinstance(src, Tensor):
+            src = tensor(src, dtype=t.dtype, device=device).expand(index.shape)
+        _check_scatter_shapes(t, dim, index, src)
+        positions = _positions_along(t, dim, index, "index")
+        src = src[tuple(slice(0, n) for n in index.shape)]
+        getattr(device, kernel)(t._storage.buffer, positions._operand(), src._operand())
+    t._storage._version += 1
+    return t

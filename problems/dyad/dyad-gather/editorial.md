@@ -8,7 +8,7 @@ As tensor arithmetic the first term is the index times a number, and each other 
 
 The invariant: `positions` has the shape of `index`, and its element at an index is the storage position of the element of `x` that the result has there. The coordinates $i_d$ are coordinates of the result, so they run over the axes of `index`.
 
-`index_select` is the other way to index along one axis: one list of numbers for the whole axis. That is `x[:, i]`, which the previous lesson built.
+`index_select` is the other way to index along one axis: one list of numbers for the whole axis. That is `x[:, i]`, which Indexing with Tensors built.
 
 ## Reference solution (Python)
 

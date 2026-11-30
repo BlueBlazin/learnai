@@ -2,6 +2,11 @@
 # ruff: noqa: F821
 class Tensor:
     def chunk(self, chunks, dim=0):
+        if not _is_int(chunks):
+            raise TypeError(
+                f"chunk(): argument 'chunks' must be int, not {type(chunks).__name__}"
+            )
+        chunks = operator.index(chunks)
         if self.ndim == 0:
             raise RuntimeError("chunk expects at least a 1-dimensional tensor")
         if chunks <= 0:
@@ -9,6 +14,6 @@ class Tensor:
         length = self.shape[_normalize_dim(dim, self.ndim)]
         if length == 0:
             return self.split([0] * chunks, dim)
-        count = min(chunks, length)
-        small, extra = divmod(length, count)
-        return self.split([small + 1] * extra + [small] * (count - extra), dim)
+        base, extra = divmod(length, chunks)
+        sizes = [base + (1 if i < extra else 0) for i in range(chunks) if base or i < extra]
+        return self.split(sizes, dim)

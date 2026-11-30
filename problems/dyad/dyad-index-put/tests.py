@@ -33,11 +33,13 @@ Which case is written for which mutant:
     put_ignores_src_strides, put_ignores_position_strides        put_kernels
     put_add_does_not_wrap, put_add_counts_in_bool                put_kernels
     put_add_overwrites, accumulate_ignored                       worked_example, repeated
+    accumulate_reads_then_writes                                 worked_example, repeated
     setitem_writes_a_copy, setitem_value_not_broadcast           worked_example, assignment
-    leading_ones_kept                                            assignment
+    leading_ones_kept                                            worked_example, assignment
     index_put_returns_none                                       worked_example, index_puts
-    index_put_drops_leading_ones, setitem_casts_a_tensor         errors
-    overlap_not_checked, shape_checked_after_writing             errors
+    index_put_drops_leading_ones, setitem_casts_a_tensor         worked_example, errors
+    number_not_checked, overlap_not_checked                      errors
+    version_raised_before_the_checks                             errors
     version_not_raised                                           versions_and_views
     writes_on_the_host                                           kernel_calls
 """

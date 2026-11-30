@@ -1,4 +1,4 @@
-After this lesson your library indexes along one axis. `x.gather(dim, index)` reads one element of `x` for each element of `index`, and `x.index_select(dim, index)` picks whole slices. Both run the `take` kernel of the previous lesson, on positions that take less work to compute. This lesson is in the computing group.
+After this lesson your library indexes along one axis. `x.gather(dim, index)` reads one element of `x` for each element of `index`, and `x.index_select(dim, index)` picks whole slices. Both run the `take` kernel from Indexing with Tensors, on positions that take less work to compute. This lesson is in the computing group.
 
 ## What is already in your file
 
@@ -61,7 +61,7 @@ An `index` with no elements is PyTorch's exception: the result is an empty tenso
 - `TypeError` for an `index` that is not a tensor,
 - `IndexError` for a `dim` out of range and for an `index` with two or more axes,
 - `RuntimeError` when the dtype of `index` is not int64, for an `index` on another device, and for a 0-d `self` with an `index` of another length than 1,
-- `IndexError` for an element outside `[0, self.shape[dim])`. PyTorch has one exception, which the tests follow: `RuntimeError` when `self` has two or more axes and `dim` is axis 1 or `self` has no elements. It runs those cases through other kernels.
+- `IndexError` for an element outside `[0, self.shape[dim])`. PyTorch has one exception, which the tests follow: `RuntimeError` when `self` has two or more axes and either `dim` is axis 1 or `self` has no elements. It runs those cases through other kernels.
 
 ## Example
 

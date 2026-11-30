@@ -31,5 +31,6 @@ core = [
     "dyad-index-masks",
     "dyad-gather",
     "dyad-index-put",
+    "dyad-scatter",
     "dyad-join-split",
 ]

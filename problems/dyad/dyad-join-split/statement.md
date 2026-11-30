@@ -4,7 +4,8 @@ After this lesson your library joins tensors and cuts them apart. `dd.cat` and `
 
 - Basic indexing: `x[:, a:b]` and `x[:, i]` are views. `unsqueeze(dim)` is a view with a new axis of size 1.
 - `zeros(shape, dtype=..., device=...)`, the kernel `copy(dst, src)`, which casts to the dtype of `dst`, and `_operand()`.
-- `result_type(*tensors)`, `_common_device(*tensors)`, and `_normalize_dim(dim, ndim)`.
+- `result_type(*tensors)`, `_common_device(*tensors)`, and the given `_normalize_dim(dim, ndim)`, `_is_int(value)`, and `_check_tensor_list(tensors, name)`.
+- Python's `operator.index`, already imported in the file, to extract an integer from an entry that `_is_int` accepts or from a list of split sizes.
 
 Search the file for the comment line `# ---- dyad-join-split ----`: the stubs sit under it in two places.
 
@@ -32,29 +33,29 @@ def cat(tensors, dim=0): ...
 def stack(tensors, dim=0): ...
 
 class Tensor:
-    def split(self, split_size_or_sections, dim=0): ...
+    def split(self, split_size, dim=0): ...
     def chunk(self, chunks, dim=0): ...
     def unbind(self, dim=0): ...
 ```
 
-In all five, `dim` may be negative, and a `dim` out of range raises `IndexError`.
+In all five, `dim` may be negative, a `dim` that `_is_int` refuses raises `TypeError`, and a `dim` out of range raises `IndexError`.
 
-**`cat(tensors, dim=0)`** joins the tensors of a list or a tuple along axis `dim`. They have the same number of axes, at least one, and the same sizes except on `dim`. The result has the sum of their sizes on `dim`, the dtype `result_type(*tensors)`, and their device. It is a new contiguous tensor that owns its storage, with `_version` 0, also when there is one input. Each input is copied into its block by one `copy` call.
+**`cat(tensors, dim=0)`** joins the tensors of a list or a tuple along axis `dim`. They have the same number of axes, at least one, and the same size on every axis other than `dim`. The result has the sum of their sizes on `dim`, the dtype `result_type(*tensors)`, and their device. It is a new contiguous tensor that owns its storage, with `_version` 0, also when there is one input. Each input is copied into its block by one `copy` call.
 
-PyTorch keeps one rule from the time when its only empty tensor had the shape `(0,)`: an input of that shape is left out, whatever the shapes of the others. It still counts for the dtype. When every input has that shape, the result has it too.
+PyTorch keeps one rule from the time when its only empty tensor had the shape `(0,)`: an input of that shape is left out, whatever the shapes of the others. It still counts for the dtype. When every input has that shape, the result has shape `(0,)` and `dim` is not checked against a range: `cat([e, e], 5)` returns shape `(0,)`.
 
-`cat` raises `ValueError` for an empty list, and `RuntimeError` for a 0-d tensor, for inputs that differ in the number of axes or in a size off `dim`, and for inputs on different devices.
+`cat` raises `TypeError` when `tensors` is not a list or a tuple of tensors (`_check_tensor_list`) or `dim` is not an int, `ValueError` for an empty list, and `RuntimeError` for a 0-d tensor, for inputs that differ in the number of axes or in any size off `dim`, and for inputs on different devices.
 
-**`stack(tensors, dim=0)`** joins tensors of one shape, 0-d included, along a new axis. The result has one axis more than the inputs, of size `len(tensors)` at `dim`, and input `i` is slice `i` along it. `dim` is in `[-(n + 1), n]` for inputs with `n` axes. The dtype, the device, and the copying are those of `cat`. It raises `RuntimeError` for an empty list and for inputs whose shapes differ.
+**`stack(tensors, dim=0)`** joins tensors of one shape, 0-d included, along a new axis. The result has one axis more than the inputs, of size `len(tensors)` at `dim`, and input `i` is slice `i` along it. `dim` is in `[-(n + 1), n]` for inputs with `n` axes. The dtype, the device, and the copying are those of `cat`. It raises `TypeError` for bad `tensors` or `dim`, and `RuntimeError` for an empty list and for inputs whose shapes differ.
 
-**`split(split_size_or_sections, dim=0)`** returns a tuple of views that cover axis `dim` in order.
+**`split(split_size, dim=0)`** returns a tuple of views that cover axis `dim` in order.
 
-- With an int `s`, every piece has size `s` on `dim`, except the last, which holds what is left. An axis of size 0 gives one empty piece.
-- With a list or a tuple of ints, piece `i` has the size given at `i`, and the sizes sum to the size of the axis.
+- With an int `s` (accepted by `_is_int`), every piece has size `s` on `dim`, except the last, which holds what is left. An axis of size 0 gives one empty piece.
+- With a list or a tuple of ints (each converted with `operator.index`), piece `i` has the size given at `i`, every entry is non-negative, and the sizes sum to the size of the axis.
 
-Each piece is a new tensor object over the storage of `self`, with the root as `_base`, also when one piece covers the whole axis. `split` raises `RuntimeError` for a 0-d tensor, for an int below 0, for 0 when the axis has elements, and for sizes with another sum.
+Each piece is a new tensor object over the storage of `self`, with the root as `_base`, also when one piece covers the whole axis. `split` raises `TypeError` when `split_size` is neither an int nor a list or tuple of ints, and `RuntimeError` for a 0-d tensor, for an int below 0, for 0 when the axis has elements, for a negative entry in a list, and for sizes with another sum.
 
-**`chunk(chunks, dim=0)`** returns the pieces of `split` with the size $\lceil n / \text{chunks} \rceil$, where `n` is the size of the axis. An axis of size 0 gives `chunks` empty pieces. It raises `RuntimeError` for a 0-d tensor and for `chunks` below 1.
+**`chunk(chunks, dim=0)`** returns the pieces of `split` with the size $\lceil n / \text{chunks} \rceil$, where `n` is the size of the axis. An axis of size 0 gives `chunks` empty pieces. It raises `TypeError` when `_is_int` refuses `chunks`, and `RuntimeError` for a 0-d tensor and for `chunks` below 1.
 
 **`unbind(dim=0)`** returns a tuple of `shape[dim]` views with axis `dim` removed: `x.unbind(1)[j]` is `x[:, j]`. A 0-d tensor raises `IndexError`.
 
@@ -89,7 +90,6 @@ With `x = dd.arange(14).view(7, 2)`:
 - A joined result is compared with PyTorch 2.15 exactly, on shape, dtype, and values, and must own a contiguous storage of exactly its elements. Each piece is compared on shape, strides, offset, values, shared storage, and `_base`.
 - The inputs have every dtype, are strided, expanded, and offset, and some have a size of 0.
 - On a device that counts calls, joining inputs that have elements makes one `copy` call per input, no other kernel call, and no single-element read or write. `split`, `chunk`, and `unbind` make no call to the device at all. The tests also run on a device with opaque buffers.
-- `tensors` is a list or a tuple of tensors. Sizes and `chunks` are ints, and a list of sizes holds no negative number. When every input of `cat` has the shape `(0,)`, `dim` is 0.
 - No NumPy and no PyTorch in your file.
 
 ## Why this matters
