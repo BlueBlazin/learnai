@@ -1138,9 +1138,10 @@ def test_the_dyad_chain_cuts_cleanly():
     """Cheap checks of libraries/dyad. Its own tests are run by test_dyad_library_tests."""
     chain = chains.load_chain(REPO_ROOT, "dyad")
     plan = chains.Plan(chain)
-    assert plan.errors == [] and len(chain.lessons) == 28
-    # Lesson 45 was cut out of lesson 50 after the first review of the re-cut chain.
-    assert [item.order for item in chain.lessons] == sorted([*range(10, 280, 10), 45])
+    assert plan.errors == [] and len(chain.lessons) == 30
+    # Lesson 45 was cut out of lesson 50 after the first review of the re-cut chain, and
+    # lessons 225 and 245 out of 220 and 240 after the review of lessons 200 to 250.
+    assert [item.order for item in chain.lessons] == sorted([*range(10, 280, 10), 45, 225, 245])
     assert plan.reference_text(chain.lessons[-1]) == chain.source()
     for item in chain.lessons:
         reference, starter = plan.reference_text(item), plan.starter_text(item)
@@ -1161,6 +1162,7 @@ def test_the_dyad_chain_cuts_cleanly():
         ("Tensor.__setitem__", "dyad-inplace"),
         ("Tensor.__setitem__", "dyad-index-put"),
         ("_binary_op", "dyad-comparisons"),
+        ("_split_index", "dyad-index-masks"),
         ("Tensor.to", "dyad-devices"),
     }
     views = plan.reference_text(by_id["dyad-index-views"])
@@ -1189,6 +1191,30 @@ def test_the_dyad_chain_cuts_cleanly():
     assert inplace.count("raise NotImplementedError  # dyad-inplace") == 2
     assert "storage.device.write(storage.buffer, target._offset, value)" in inplace
     assert "_copy_to(target, value)  # dyad-inplace" in plan.reference_text(by_id["dyad-inplace"])
+    # A mask or a list as an index is one line of `_split_index` until dyad-index-masks,
+    # whose starter keeps the function complete, and nothing of that lesson is in the
+    # file before it.
+    tensors = plan.reference_text(by_id["dyad-index-tensors"])
+    assert tensors.count("raise NotImplementedError  # dyad-index-masks") == 1
+    assert "_expand_masks" not in tensors and "_list_index" not in tensors
+    assert "nonzero()" not in tensors[tensors.index("def _split_index") :]
+    assert plan.handed(by_id["dyad-index-masks"]) == ["_split_index"]
+    assert plan.stubbed(by_id["dyad-index-masks"]) == ["_list_index", "_expand_masks"]
+    masks = plan.starter_text(by_id["dyad-index-masks"])
+    assert masks.count("raise NotImplementedError  # dyad-index-masks") == 1
+    assert "source = t[tuple(basic)]" in masks
+    assert "t, index = _expand_masks(t, index)  # dyad-index-masks" in plan.reference_text(
+        by_id["dyad-index-masks"]
+    )
+    # The writes along one axis are a lesson of their own, after the writes through
+    # index tensors, which keep the two kernels.
+    put = plan.reference_text(by_id["dyad-index-put"])
+    assert "def index_put_" in put and "def put_add" in put and "def _scatter" not in put
+    assert "def scatter_" not in put and "def index_add_" not in put
+    assert plan.stubbed(by_id["dyad-scatter"]) == [
+        "Tensor.scatter_", "Tensor.scatter_add_", "Tensor.index_add_", "_scatter",
+    ]  # fmt: skip
+    assert "noqa" not in chain.source()
     assert "Storage.__init__" in plan.stubbed(by_id["dyad-devices"])
     assert plan.handed(by_id["dyad-devices"]) == ["Tensor.to"]
     # A given wrapper is complete in the starter of its lesson, beside the stub it calls.

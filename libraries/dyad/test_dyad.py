@@ -158,7 +158,7 @@ def fresh(d):
 
 
 def kind(error):
-    for cls in (IndexError, ValueError, TypeError, RuntimeError):
+    for cls in (IndexError, ValueError, TypeError, NotImplementedError, RuntimeError):
         if isinstance(error, cls):
             return cls
     return Exception
@@ -184,6 +184,80 @@ def both(dyad_call, torch_call):
     if dyad_error is not None:
         raise AssertionError(f"dyad raised {dyad_error!r}, torch returned a result") from dyad_error
     return d, t
+
+
+def stub(call):
+    """Whether ``call`` runs into a hand-off line that a later lesson replaces.
+
+    Such a line is a bare ``raise NotImplementedError``. PyTorch's own
+    ``NotImplementedError`` carries a message, and so does dyad's copy of it.
+    """
+    try:
+        call()
+    except NotImplementedError as error:
+        return not error.args
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
+class Lib:
+    """One of the two libraries, for a table of calls that is run on both.
+
+    ``case(Lib(dd, device))`` and ``case(Lib(torch))`` build the same tensors and
+    make the same calls.
+    """
+
+    def __init__(self, module, device=None):
+        self.module, self.device = module, device
+
+    def cat(self, *args):
+        return self.module.cat(*args)
+
+    def stack(self, *args):
+        return self.module.stack(*args)
+
+    def tensor(self, data, dtype=None):
+        if self.module is dd:
+            return dd.tensor(data, dtype=dtype, device=self.device)
+        return torch.tensor(data, dtype=TORCH.get(dtype))
+
+    def zeros(self, *shape, dtype=dd.float32):
+        if self.module is dd:
+            return dd.zeros(*shape, dtype=dtype, device=self.device)
+        return torch.zeros(*shape, dtype=TORCH[dtype])
+
+    def grid(self, *shape, dtype=dd.float32):
+        """0, 1, 2, ... in row-major order."""
+        return self.tensor(nest(list(range(math.prod(shape))), shape), dtype)
+
+    def full(self, size, value, dtype=None):
+        if self.module is dd:
+            return dd.full(size, value, dtype=dtype, device=self.device)
+        return torch.full(size, value, dtype=TORCH.get(dtype))
+
+    def where(self, condition, a, b):
+        return self.module.where(condition, a, b)
+
+
+def assign(x, index, value):
+    """``x[index] = value``, as an expression that gives ``x``."""
+    x[index] = value
+    return x
+
+
+def same(case, device):
+    """Run ``case`` on both libraries. The results match, or both raise the same kind."""
+    result = both(lambda: case(Lib(dd, device)), lambda: case(Lib(torch)))
+    if result and isinstance(result[1], torch.Tensor):
+        check(*result)
+    elif result and isinstance(result[1], tuple):
+        assert len(result[0]) == len(result[1])
+        for piece, tpiece in zip(*result):
+            check(piece, tpiece)
+    elif result:
+        assert result[0] == result[1] or result[0] is result[1]
+    return result
 
 
 def maybe(rng, value, p=0.3):
@@ -382,7 +456,9 @@ class TestL01DeviceMemory:
     def test_allocate_gives_zeros(self, dtype, device):
         dev = dd._find_device(device)
         for n in (0, 1, 5):
-            assert dev.download(dev.allocate(n, dtype)) == torch.zeros(n, dtype=TORCH[dtype]).tolist()
+            assert (
+                dev.download(dev.allocate(n, dtype)) == torch.zeros(n, dtype=TORCH[dtype]).tolist()
+            )
         assert all(type(v) is dtype.python_type for v in dev.download(dev.allocate(3, dtype)))
 
     @pytest.mark.parametrize("dtype", DTYPES)
@@ -516,6 +592,17 @@ class TestL02StorageAndStrides:
 class TestL03FromNestedLists:
     lesson = "dyad-from-nested-lists"
 
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf"), 1e30, 2.5, -2.5])
+    def test_floats_into_int64(self, value):
+        """A float that int64 cannot hold raises RuntimeError. Any other is truncated."""
+        result = both(
+            lambda: dd.tensor([1, value], dtype=dd.int64),
+            lambda: torch.tensor([1, value], dtype=torch.int64),
+        )
+        assert (result is None) == (math.isnan(value) or abs(value) > 3)
+        if result:
+            check(*result, exact=True)
+
     @pytest.mark.parametrize(
         "data",
         [3, 2.5, True, [1, 2, 3], [1.5, 2, -3], [True, False], [True, 2], [[1, 2], [3, 4]]]
@@ -579,10 +666,13 @@ class TestL03FromNestedLists:
         for data in (2**63 - 1, -(2**63), [1.0, 2**64]):
             check(dd.tensor(data), torch.tensor(data))
         check(dd.tensor(2**63, dtype=dd.bool), torch.tensor(2**63, dtype=torch.bool))
-        assert both(
-            lambda: dd.tensor(2**63, dtype=dd.int64),
-            lambda: torch.tensor(2**63, dtype=torch.int64),
-        ) is None
+        assert (
+            both(
+                lambda: dd.tensor(2**63, dtype=dd.int64),
+                lambda: torch.tensor(2**63, dtype=torch.int64),
+            )
+            is None
+        )
 
     @pytest.mark.parametrize(
         "data", [[1.5, 2, -3], [[1.0, 2.0], [3.0, 4.0]], [1, 20], [True, False], 2.5, [[]]]
@@ -590,10 +680,16 @@ class TestL03FromNestedLists:
     def test_repr_follows_pytorch(self, data):
         assert repr(dd.tensor(data)) == repr(torch.tensor(data))
 
-
     @pytest.mark.parametrize(
         "data",
-        [[[], [1, 2]], [[], 3], [[], [[1]]], [[[]], [[1]]], [[[], []], [[1], [2]]], [[], [1], [2, 3]]]
+        [
+            [[], [1, 2]],
+            [[], 3],
+            [[], [[1]]],
+            [[[]], [[1]]],
+            [[[], []], [[1], [2]]],
+            [[], [1], [2, 3]],
+        ]
         + [[[], [[]]], [[[]], []]],
     )
     def test_ragged_data_after_an_empty_first_list_is_refused(self, data):
@@ -655,13 +751,31 @@ class TestL04IndexViews:
         if result:
             check_view(*result, d, t)
 
-    def test_a_python_bool_index_is_refused(self, device):
-        """PyTorch reads `x[True]` as a mask. dyad refuses it, so it never returns `x[1]`."""
+    def test_a_python_bool_index_is_a_mask(self, device):
+        """PyTorch reads `x[True]` as a 0-d mask, never as `x[1]`. Lesson dyad-index-masks
+        writes that path, and until then it is a hand-off line."""
         d, t = pair(random.Random(26), (3, 5), device=device)
         assert tuple(t[True].shape) == (1, 3, 5)
         for index in (True, False, (0, True), (True, 0)):
-            with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
-                d[index]
+            assert dd._has_tensor_index(dd._index_tuple(index))
+            if not stub(lambda: d[index]):
+                result = both(lambda: d[index], lambda: t[index])
+                check(*result)
+                assert result[0]._storage is not d._storage
+
+    def test_a_list_as_the_whole_index(self, device):
+        """A list that holds a slice, None, ..., a tensor, or a sequence is read as a tuple."""
+        d, t = pair(random.Random(28), (3, 5), device=device)
+        for index in ([slice(1, None), 2], [0, slice(None, None, 2)], [slice(None), slice(1, 3)]):
+            check_view(d[index], t[index], d, t)
+            assert dd._index_tuple(index) == tuple(index)
+        assert dd._index_tuple([0, 1]) == ([0, 1],) and dd._index_tuple(2) == (2,)
+        assert dd._index_tuple((0, 1)) == (0, 1) and dd._index_tuple([]) == ([],)
+        assert dd._index_tuple([[0, 1]]) == ([0, 1],) and dd._index_tuple([None, 0]) == (None, 0)
+        assert dd._index_tuple([0, ...]) == (0, ...) and dd._index_tuple([0, d]) == (0, d)
+        long = [0] * 30 + [slice(None)]  # 31 items: the rule holds below 32
+        assert dd._index_tuple(long) == tuple(long) and dd._index_tuple([*long, 0]) == ([*long, 0],)
+        assert both(lambda: d[["a"]], lambda: t[["a"]]) is None
 
     @pytest.mark.parametrize("index", ["a", (0, "a"), 1.5, (0, 1.5), {}, (0, 0, "a")])
     def test_error_types_of_other_items_follow_pytorch(self, index, device):
@@ -732,10 +846,42 @@ class TestL05WriteElement:
         d, t = pair(random.Random(26), (3, 5), device=device)
         before = d.tolist()
         for index in ((3, 0), (0, -6), (0, 0, 0), 1.5):
-            assert both(lambda: d.__setitem__(index, 1.0), lambda: t.__setitem__(index, 1.0)) is None
-        with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
-            d[0, True] = 1.0
+            assert (
+                both(lambda: d.__setitem__(index, 1.0), lambda: t.__setitem__(index, 1.0)) is None
+            )
         assert d._version == 0 and d.tolist() == before
+
+    def test_numbers_that_the_dtype_cannot_hold(self, device):
+        """PyTorch refuses a nan for int64 and 1e40 for float32, and reads no int beyond int64."""
+        nan, inf = float("nan"), float("inf")
+        for dtype, refused, taken in [
+            (dd.int64, [nan, inf, -inf, 1e30, 2**63, -(2**63) - 1], [2.7, -2.7, True, 2**63 - 1]),
+            (dd.float32, [1e40, -1e40, 3.5e38, 2**63, 2**70], [nan, inf, 3.4e38, 7, True]),
+            (dd.float64, [2**63], [nan, inf, 1e40, 1e300]),
+            (dd.bool, [2**63], [nan, inf, 1e40, 0.0, 3]),
+        ]:
+            d, t = pair(random.Random(29), (3,), dtype, device)
+            before = d.tolist()
+            for value in refused:
+                assert (
+                    both(lambda: d.__setitem__(1, value), lambda: t.__setitem__(1, value)) is None
+                )
+            for value in ([1.0], (1,), None, "a"):
+                with pytest.raises(TypeError):
+                    t[1] = value
+                with pytest.raises(TypeError):
+                    d[1] = value
+            assert d._version == 0 and d.tolist() == before
+            for value in taken:
+                d[1], t[1] = value, value
+                check(d, t, exact=True)
+
+    def test_a_python_bool_index_writes_through_a_mask(self, device):
+        """`x[0, True] = 1.0` is a write through an index tensor: lesson dyad-index-put."""
+        d, t = pair(random.Random(30), (3, 5), device=device)
+        if not stub(lambda: d.__setitem__((0, True), 1.0)):
+            t[0, True] = 1.0
+            check(d, t)
 
 
 class TestL06IndexNewaxis:
@@ -808,11 +954,11 @@ class TestL06IndexNewaxis:
         for data in ([1], True, 1.0, [[1]], [True]):
             assert dd._has_tensor_index((0, dd.tensor(data))) is True
 
-    def test_a_python_bool_index_is_refused(self, device):
-        d, _ = pair(random.Random(26), (3, 5), device=device)
+    def test_a_python_bool_index_is_a_mask(self, device):
+        d, t = pair(random.Random(26), (3, 5), device=device)
         for index in ((Ellipsis, False), (None, True)):
-            with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
-                d[index]
+            if not stub(lambda: d[index]):
+                check(*both(lambda: d[index], lambda: t[index]))
 
     @pytest.mark.parametrize("index", [(None, "a"), (Ellipsis, 1.5), (None, {})])
     def test_error_types_of_other_items_follow_pytorch(self, index, device):
@@ -839,6 +985,27 @@ class TestL06IndexNewaxis:
 
 class TestL07PermuteSqueeze:
     lesson = "dyad-permute-squeeze"
+
+    def test_a_dim_is_an_int(self, device):
+        """A bool, a float, or None as one dim raises TypeError. A 0-d int64 tensor is an int."""
+        d, t = pair(random.Random(35), (1, 3, 1), device=device)
+        one, tone = raw([1], (), dd.int64, device), torch.tensor(1)
+        for call in (
+            lambda x, k: x.squeeze(True),
+            lambda x, k: x.squeeze(0.0),
+            lambda x, k: x.transpose(0, True),
+            lambda x, k: x.transpose(1.0, 0),
+            lambda x, k: x.unsqueeze(True),
+            lambda x, k: x.unsqueeze(1.0),
+            lambda x, k: x.unsqueeze(None),
+        ):
+            assert both(lambda: call(d, one), lambda: call(t, tone)) is None
+            with pytest.raises(TypeError):
+                call(d, one)
+        check_view(d.squeeze((0, True)), t.squeeze((0, True)), d, t)
+        assert dd._is_int(3) and dd._is_int(one) and not dd._is_int(True) and not dd._is_int(1.0)
+        assert not dd._is_int(raw([1], (1,), dd.int64, device)) and not dd._is_int(None)
+        assert not dd._is_int(raw([True], (), dd.bool, device))
 
     def test_normalize_dim(self):
         assert dd._normalize_dim(0, 0) == dd._normalize_dim(-1, 0) == 0
@@ -941,7 +1108,9 @@ class TestL08StridedLoop:
             shape = [rng.randint(0, 3) for _ in range(rng.randint(0, 3))]
             strides = [rng.randint(0, 4) for _ in shape]
             offset = rng.randint(0, 4)
-            size = offset + sum(max(n - 1, 0) * s for n, s in zip(shape, strides)) + rng.randint(1, 3)
+            size = (
+                offset + sum(max(n - 1, 0) * s for n, s in zip(shape, strides)) + rng.randint(1, 3)
+            )
             flat = values(rng, size, dtype)
             storage = dd.Storage(dev, dtype, values=flat)
             t = torch.tensor(flat, dtype=TORCH[dtype])
@@ -1009,7 +1178,9 @@ class TestL09Factories:
         assert dd.arange(0, 1, 0.1).shape == (10,) and dd.arange(1, 1.3, 0.1).shape == (4,)
         rng = random.Random(44)
         for _ in range(300):
-            step = rng.choice([0.1, 0.2, 0.3, 0.7, 0.25, 0.01, 1.5, 2, 3, round(rng.uniform(0.01, 2), 2)])
+            step = rng.choice(
+                [0.1, 0.2, 0.3, 0.7, 0.25, 0.01, 1.5, 2, 3, round(rng.uniform(0.01, 2), 2)]
+            )
             start = rng.choice([0, 1, -3, round(rng.uniform(-5, 5), rng.randint(0, 2))])
             end = round(start + rng.randint(0, 40) * step, 2)
             if rng.random() < 0.3:
@@ -1031,14 +1202,24 @@ class TestL09Factories:
             check(d, torch.arange(*args, dtype=torch.int64), exact=True)
 
     def test_arange_has_no_bool(self, device):
-        # PyTorch raises NotImplementedError, which is a RuntimeError. dyad raises a plain
-        # RuntimeError: in the course a NotImplementedError is a stub.
+        # PyTorch raises NotImplementedError with a message, and so does dyad. A stub of
+        # the course is a NotImplementedError without one.
         for args in [(4,), (0,), (1, 3)]:
             with pytest.raises(NotImplementedError):
                 torch.arange(*args, dtype=torch.bool)
-            with pytest.raises(RuntimeError, match="not implemented for 'Bool'") as caught:
+            with pytest.raises(NotImplementedError, match="not implemented for 'Bool'") as caught:
                 dd.arange(*args, dtype=dd.bool, device=device)
-            assert not isinstance(caught.value, NotImplementedError)
+            assert caught.value.args
+
+    def test_full_refuses_a_value_the_dtype_cannot_hold(self, device):
+        nan, inf = float("nan"), float("inf")
+        for value, dtype in [
+            (nan, dd.int64), (inf, dd.int64), (1e30, dd.int64), (2.5, dd.int64), (2**63, dd.int64),
+            (2**63, None), (2**63, dd.float32), (2**70, dd.float32), (-(2**63) - 1, dd.int64),
+            (1e40, None), (1e40, dd.float32), (-1e40, dd.float32), (1e40, dd.float64),
+            (inf, dd.float32), (nan, dd.bool), ([1.0], dd.float32), (None, dd.float32),
+        ]:  # fmt: skip
+            same(lambda m: m.full((2,), value, dtype), device)
 
     def test_arange_step_needs_end(self):
         for call in [lambda m: m.arange(6, step=2), lambda m: m.arange(6, step=1)]:
@@ -1764,15 +1945,39 @@ class TestL16Comparisons:
             ):
                 result_ok(both(lambda: op(a, flag), lambda: op(ta, flag)))
                 result_ok(both(lambda: op(b, flag), lambda: op(tb, flag)))
-        # dyad has no bitwise operators on integers: an int operand raises (PyTorch computes).
-        for other in (1, 2.0, f, None):
-            for op in (lambda x, y: x & y, lambda x, y: x | y, lambda x, y: x ^ y):
-                with pytest.raises((RuntimeError, TypeError)):
-                    op(a, other)
-        with pytest.raises(RuntimeError):
-            _ = 1 & a
-        with pytest.raises(RuntimeError):
+
+    def test_bitwise_operators_on_integers(self, device):
+        """With an int64 operand `&`, `|`, `^`, and `~` are bitwise and the result is int64."""
+        rng = random.Random(96)
+        (a, ta), (i, ti) = pair(rng, (3, 5), dd.bool, device), pair(rng, (3, 5), dd.int64, device)
+        (j, tj), (f, tf) = (
+            strided_pair(rng, (3, 5), dd.int64, device),
+            pair(rng, (5,), device=device),
+        )
+        operators = [
+            lambda x, y: x & y,
+            lambda x, y: y & x,
+            lambda x, y: x | y,
+            lambda x, y: y | x,
+            lambda x, y: x ^ y,
+            lambda x, y: y ^ x,
+        ]
+        for op in operators:
+            for left, tleft in ((a, ta), (i, ti), (j, tj)):
+                for right, tright in ((i, ti), (j, tj), (a, ta), (1, 1), (0, 0), (3, 3), (-1, -1)):
+                    result_ok(both(lambda: op(left, right), lambda: op(tleft, tright)))
+            # A float operand: PyTorch raises NotImplementedError with a message.
+            for right, tright in ((2.0, 2.0), (f, tf)):
+                assert both(lambda: op(a, right), lambda: op(ta, tright)) is None
+                assert both(lambda: op(i, right), lambda: op(ti, tright)) is None
+            assert both(lambda: op(a, None), lambda: op(ta, None)) is None
+        for d, t in ((i, ti), (j, tj), (a, ta)):
+            result_ok((~d, ~t))
+        assert both(lambda: ~f, lambda: ~tf) is None
+        with pytest.raises(TypeError):
             _ = ~f
+        with pytest.raises(NotImplementedError, match="bitwise_and"):
+            _ = f & f
 
     def test_logical_methods_take_a_tensor(self, device):
         a, ta = pair(random.Random(96), (4,), device=device)
@@ -1800,6 +2005,37 @@ class TestL16Comparisons:
 
 class TestL17Masks:
     lesson = "dyad-masks"
+
+    def test_a_value_that_the_dtype_cannot_hold_is_refused(self, device):
+        nan, inf = float("nan"), float("inf")
+        for dtype, value in [
+            (dd.int64, nan), (dd.int64, inf), (dd.int64, 1e30), (dd.int64, 2.5), (dd.int64, 2**63),
+            (dd.int64, True), (dd.float32, 1e40), (dd.float32, 2**63), (dd.float32, nan),
+            (dd.float64, 1e40), (dd.bool, nan), (dd.bool, 2), (dd.float32, [1.0]),
+        ]:  # fmt: skip
+            same(
+                lambda m: m.grid(3, dtype=dtype).masked_fill(m.tensor([True, False, True]), value),
+                device,
+            )
+            if dtype is dd.int64 and isinstance(value, float):
+                same(
+                    lambda m: m.grid(3, dtype=dtype).masked_fill(
+                        m.tensor([True, False, True]), m.tensor(value)
+                    ),
+                    device,
+                )
+        for value, dtype in [
+            (1e40, dd.float32),
+            (1e40, dd.float64),
+            (2**63, dd.int64),
+            (nan, dd.int64),
+        ]:
+            same(
+                lambda m: m.where(m.tensor([True, False, True]), value, m.grid(3, dtype=dtype)),
+                device,
+            )
+        same(lambda m: m.where(m.tensor([True, False]), 2.5, 1), device)
+        same(lambda m: m.where(m.tensor([True, False]), 1e40, 1.0), device)
 
     def test_where(self, device):
         rng = random.Random(97)
@@ -1930,7 +2166,13 @@ class TestL18Overlap:
     def test_a_tensor_with_no_elements_is_dense(self, device):
         """PyTorch calls every tensor with no elements contiguous, and so dense."""
         storage = dd.zeros(20, device=device)._storage
-        for shape, strides in [((0, 3), (5, 1)), ((0, 3), (5, 2)), ((0, 3), (0, 0)), ((3, 0), (0, 5)), ((0,), (0,))]:
+        for shape, strides in [
+            ((0, 3), (5, 1)),
+            ((0, 3), (5, 2)),
+            ((0, 3), (0, 0)),
+            ((3, 0), (0, 5)),
+            ((0,), (0,)),
+        ]:
             d = dd.Tensor(storage, shape, strides)
             t = torch.zeros(20).as_strided(shape, strides)
             assert torch._debug_has_internal_overlap(t) == 0  # 0 is "no overlap"
@@ -1986,6 +2228,27 @@ class TestL18Overlap:
 
 class TestL19Inplace:
     lesson = "dyad-inplace"
+
+    def test_fill_refuses_a_number_the_dtype_cannot_hold(self, device):
+        nan, inf = float("nan"), float("inf")
+        for dtype, value in [
+            (dd.float32, 1e40), (dd.float32, -1e40), (dd.float32, 3.5e38), (dd.float32, 3.4028236e38),
+            (dd.float32, 3.4e38), (dd.float32, inf), (dd.float32, nan), (dd.float32, 2**63),
+            (dd.float32, 2**70), (dd.float64, 1e40), (dd.int64, nan), (dd.int64, inf),
+            (dd.int64, 1e30), (dd.int64, 2.5), (dd.int64, 2**63), (dd.int64, 2**70),
+            (dd.int64, -(2**63) - 1), (dd.bool, nan), (dd.bool, 1e40), (dd.float32, [1.0]),
+            (dd.float32, None),
+        ]:  # fmt: skip
+            same(lambda m: m.grid(2, 3, dtype=dtype).fill_(value), device)
+            if not isinstance(value, int) or abs(value) < 2**63:
+                # x[:] = value reads the number as x[0] = value does.
+                same(lambda m: assign(m.grid(2, 3, dtype=dtype), slice(None), value), device)
+        # The element of a tensor value is not checked against float32.
+        same(lambda m: m.zeros(2).fill_(m.tensor(1e40, dd.float64)), device)
+        d = dd.zeros(2, device=device)
+        with pytest.raises(RuntimeError):
+            d.fill_(1e40)
+        assert d._version == 0
 
     @pytest.mark.parametrize("name", INPLACE)
     def test_dtypes_layouts_and_versions(self, name, device):
@@ -2130,7 +2393,6 @@ class TestL19Inplace:
 
         def tfull(value, *shape):
             return torch.full(shape, value)
-
 
         def store(x, index, value):
             x[index] = value
@@ -2346,6 +2608,29 @@ def one_dim_reductions(op, dtype, device):
 class TestL20Reductions:
     lesson = "dyad-reductions"
 
+    def test_keepdim_without_dim_is_refused_also_when_false(self, device):
+        d, t = pair(random.Random(117), (2, 3), device=device)
+        for name in ("sum", "prod", "mean"):
+            for keepdim in (False, True):
+                call = lambda x: getattr(x, name)(keepdim=keepdim)
+                assert both(lambda: call(d), lambda: call(t)) is None
+                with pytest.raises(TypeError):
+                    call(d)
+        for name in ("amax", "amin", "all", "any"):
+            reduced_ok((getattr(d, name)(keepdim=False), getattr(t, name)(keepdim=False)))
+
+    def test_a_tensor_as_dim(self, device):
+        """`sum` takes any one-element integer tensor. `prod`, `all`, and `any` take only a
+        0-d int64 tensor, as PyTorch does."""
+        d, t = pair(random.Random(118), (2, 3), device=device)
+        for name in ("sum", "prod", "mean", "amax", "amin", "all", "any"):
+            for data in (1, [1], [[1]], True, 1.0, [0, 1]):
+                dim, tdim = dd.tensor(data, device=device), torch.tensor(data)
+                call = lambda x, k: getattr(x, name)(k)
+                reduced_ok(both(lambda: call(d, dim), lambda: call(t, tdim)))
+                call = lambda x, k: getattr(x, name)(dim=k, keepdim=True)
+                reduced_ok(both(lambda: call(d, dim), lambda: call(t, tdim)))
+
     @pytest.mark.parametrize("name", REDUCTIONS)
     @pytest.mark.parametrize("dtype", DTYPES)
     def test_dims_and_keepdim(self, name, dtype, device):
@@ -2414,12 +2699,22 @@ class TestL20Reductions:
                 getattr(d, name)(keepdim=True)
             reduced_ok((getattr(d, name)(), getattr(t, name)()))
         for name in ("sum", "mean", "amax", "amin", "all", "any"):
-            for args, kwargs in [((None,), {}), ((None, True), {}), ((), {"dim": None, "keepdim": True})]:
+            for args, kwargs in [
+                ((None,), {}),
+                ((None, True), {}),
+                ((), {"dim": None, "keepdim": True}),
+            ]:
                 result = getattr(d, name)(*args, **kwargs), getattr(t, name)(*args, **kwargs)
                 reduced_ok(result)
         for name in ("amax", "amin", "all", "any"):
             reduced_ok((getattr(d, name)(keepdim=True), getattr(t, name)(keepdim=True)))
-        for args, kwargs in [((None,), {}), ((None, True), {}), ((), {"dim": None}), (((),), {}), (([0],), {})]:
+        for args, kwargs in [
+            ((None,), {}),
+            ((None, True), {}),
+            ((), {"dim": None}),
+            (((),), {}),
+            (([0],), {}),
+        ]:
             assert both(lambda: d.prod(*args, **kwargs), lambda: t.prod(*args, **kwargs)) is None
             with pytest.raises(TypeError):
                 d.prod(*args, **kwargs)
@@ -2472,6 +2767,97 @@ class TestL20Reductions:
 
 class TestL21Argmax:
     lesson = "dyad-argmax"
+
+    def test_dim_arguments(self, device):
+        d, t = pair(random.Random(113), (2, 3), device=device)
+        for name in ("argmax", "argmin"):
+            for dim in (True, False, 1.0, (1,), [1], "a"):
+                call = lambda x: getattr(x, name)(dim)
+                assert both(lambda: call(d), lambda: call(t)) is None
+                with pytest.raises(TypeError):
+                    call(d)
+            for data in (1, [1], True, 1.0):
+                dim, tdim = dd.tensor(data, device=device), torch.tensor(data)
+                call = lambda x, k: getattr(x, name)(k)
+                reduced_ok(both(lambda: call(d, dim), lambda: call(t, tdim)))
+                call = lambda x, k: getattr(x, name)(k, True)
+                reduced_ok(both(lambda: call(d, dim), lambda: call(t, tdim)))
+            reduced_ok((getattr(d, name)(None), getattr(t, name)(None)))
+            reduced_ok((getattr(d, name)(None, True), getattr(t, name)(None, True)))
+
+    def test_bool_input_is_not_implemented(self, device):
+        d, t = pair(random.Random(113), (2, 3), dd.bool, device)
+        for name in ("argmax", "argmin"):
+            for args in ((), (1,), (None, True)):
+                call = lambda x: getattr(x, name)(*args)
+                assert both(lambda: call(d), lambda: call(t)) is None
+                with pytest.raises(
+                    NotImplementedError, match=rf"{name}\(\): does not support bool"
+                ):
+                    call(d)
+            assert both(lambda: getattr(d, name)(1.0), lambda: getattr(t, name)(1.0)) is None
+
+    @pytest.mark.parametrize("name", ["max", "min"])
+    def test_the_three_calls_of_max_and_min(self, name, device):
+        """No argument, one axis (first argument or `dim=`), or another tensor."""
+        rng = random.Random(119)
+        (d, t), (o, to) = pair(rng, (2, 3), device=device), pair(rng, (1, 3), device=device)
+        (z, tz), (ints, tints) = (
+            (dd.tensor(1, device=device), torch.tensor(1)),
+            pair(rng, (3,), dd.int64, device),
+        )
+        (flag, tflag), (wide, twide) = (
+            (dd.tensor(True, device=device), torch.tensor(True)),
+            pair(rng, (4,), device=device),
+        )
+        calls = [
+            lambda m, o, z: m(),
+            lambda m, o, z: m(None),
+            lambda m, o, z: m(dim=None),
+            lambda m, o, z: m(None, False),
+            lambda m, o, z: m(keepdim=False),
+            lambda m, o, z: m(keepdim=True),
+            lambda m, o, z: m(1),
+            lambda m, o, z: m(-2, True),
+            lambda m, o, z: m(dim=1),
+            lambda m, o, z: m(dim=0, keepdim=True),
+            lambda m, o, z: m(1, keepdim=True),
+            lambda m, o, z: m(o),
+            lambda m, o, z: m(other=o),
+            lambda m, o, z: m(o, True),
+            lambda m, o, z: m(o, keepdim=False),
+            lambda m, o, z: m(z),
+            lambda m, o, z: m(z, False),
+            lambda m, o, z: m(z, keepdim=True),
+            lambda m, o, z: m(dim=z),
+            lambda m, o, z: m(dim=o),
+            lambda m, o, z: m(2.0),
+            lambda m, o, z: m(True),
+            lambda m, o, z: m((1,)),
+            lambda m, o, z: m([1]),
+            lambda m, o, z: m(1, dim=1),
+            lambda m, o, z: m(dim=(1,)),
+            lambda m, o, z: m(2),
+            lambda m, o, z: m(dim=-3),
+        ]
+        for call in calls:
+            reduced_ok(
+                both(lambda: call(getattr(d, name), o, z), lambda: call(getattr(t, name), to, tz))
+            )
+        for other, tother in ((ints, tints), (flag, tflag), (wide, twide), (d, t)):
+            reduced_ok(both(lambda: getattr(d, name)(other), lambda: getattr(t, name)(tother)))
+        b, tb = pair(rng, (2, 3), dd.bool, device)
+        reduced_ok((getattr(b, name)(0), getattr(tb, name)(0)))
+
+    def test_isnan(self, device):
+        nan = float("nan")
+        data = [[1.0, nan, float("inf")], [nan, -0.0, 3.0]]
+        d, t = dd.tensor(data, device=device), torch.tensor(data)
+        for view, tview in ((d, t), (d.mT, t.mT), (d[:, ::2], t[:, ::2])):
+            result_ok((view.isnan(), tview.isnan()))
+        for dtype in (dd.int64, dd.bool, dd.float64):
+            d, t = pair(random.Random(120), (2, 3), dtype, device)
+            result_ok((d.isnan(), t.isnan()))
 
     @pytest.mark.parametrize("name", SINGLE_DIM)
     @pytest.mark.parametrize("dtype", DTYPES)
@@ -2542,6 +2928,31 @@ MATMUL_BAD += [((5, 2, 3), (4, 3, 2)), ((5, 2, 3), (4,)), ((), (3,)), ((3,), ())
 class TestL22Matmul:
     lesson = "dyad-matmul"
 
+    def test_an_operand_that_is_not_a_tensor(self, device):
+        d, t = pair(random.Random(124), (2, 3), device=device)
+        row = [1.0, 2.0, 3.0]
+        for call in (
+            lambda m, x: x.matmul(2),
+            lambda m, x: x.matmul(row),
+            lambda m, x: m.matmul(x, row),
+            lambda m, x: m.matmul(row, x),
+            lambda m, x: m.matmul(2, x),
+            lambda m, x: x @ 2,
+            lambda m, x: 2 @ x,
+            lambda m, x: x @ None,
+        ):
+            assert both(lambda: call(dd, d), lambda: call(torch, t)) is None
+            with pytest.raises(TypeError):
+                call(dd, d)
+        assert d.__matmul__(3) is NotImplemented and t.__matmul__(3) is NotImplemented
+        assert d.__matmul__(row) is NotImplemented
+
+    def test_bool_operands_are_not_implemented(self, device):
+        a, ta = pair(random.Random(125), (2, 3), dd.bool, device)
+        assert both(lambda: a @ a.mT, lambda: ta @ ta.mT) is None
+        with pytest.raises(NotImplementedError, match="bool"):
+            a @ a.mT
+
     def test_int64_overflow_wraps(self, device):
         data = [[2**62, 3], [5, -(2**62)]]
         d, t = dd.tensor(data, device=device), torch.tensor(data)
@@ -2589,20 +3000,21 @@ class TestL22Matmul:
         assert both(lambda: a @ [1.0, 2.0, 3.0], lambda: ta @ [1.0, 2.0, 3.0]) is None
 
 
-def index_tensor_pair(rng, shape, n, device):
+def index_tensor_pair(rng, shape, n, device, lists=True):
     data = nest([rng.randint(-n, n - 1) for _ in range(math.prod(shape))], shape)
-    if len(shape) == 1 and rng.random() < 0.25:
+    if lists and len(shape) == 1 and rng.random() < 0.25:
         return data, data  # a plain list is an index tensor too
     return dd.tensor(data, dtype=dd.int64, device=device), torch.tensor(data, dtype=torch.int64)
 
 
-def random_tensor_index(rng, shape, device):
+def random_tensor_index(rng, shape, device, masks=True):
     """A random index with int64 tensors or bool masks, mixed with basic items.
 
-    Returns the dyad index and the torch index.
+    Returns the dyad index and the torch index. With ``masks=False`` every index
+    tensor is an int64 tensor: no mask and no list, which lesson dyad-index-masks adds.
     """
     common = rng.choice([(), (2,), (3,), (2, 1), (1, 3), (2, 3)])
-    use_mask = rng.random() < 0.3
+    use_mask = masks and rng.random() < 0.3
     d_items, t_items, axis, tensors = [], [], 0, 0
     while axis < len(shape):
         n = shape[axis]
@@ -2611,7 +3023,7 @@ def random_tensor_index(rng, shape, device):
             sub = tuple(
                 1 if rng.random() < 0.3 else k for k in common[rng.randint(0, len(common)) :]
             )
-            d_ix, t_ix = index_tensor_pair(rng, sub, n, device)
+            d_ix, t_ix = index_tensor_pair(rng, sub, n, device, lists=masks)
             d_items.append(d_ix)
             t_items.append(t_ix)
             tensors += 1
@@ -2636,7 +3048,7 @@ def random_tensor_index(rng, shape, device):
             t_items.append(None)
         axis += 1
     if tensors == 0:
-        return random_tensor_index(rng, shape, device)
+        return random_tensor_index(rng, shape, device, masks)
     if rng.random() < 0.3:
         cut = rng.randint(1, len(d_items))
         if any(not isinstance(item, (int, slice, type(None))) for item in d_items[:cut]):
@@ -2669,10 +3081,6 @@ class TestL23IndexTensors:
         for data in (1.0, [1.0]):
             index, tindex = dd.tensor(data, device=device), torch.tensor(data)
             assert both(lambda: d[index], lambda: t[tindex]) is None
-        with pytest.raises(IndexError, match="0-d bool mask"):
-            d[dd.tensor(True, device=device)]
-        with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
-            d[True, [0, 1]]
 
     def test_result_axes(self, device):
         d, t = strided_pair(random.Random(130), (2, 3, 4), device=device)
@@ -2688,18 +3096,34 @@ class TestL23IndexTensors:
             ((slice(None), i, j), (slice(None), ti, tj)),  # adjacent: axes in place
             ((one,), (tone,)),
             ((0, slice(None), j), (0, slice(None), tj)),
-            ((slice(None), [0, 1]), (slice(None), [0, 1])),
-            (([0, 1], [1, 2]), ([0, 1], [1, 2])),
             ((Ellipsis, i), (Ellipsis, ti)),
+            ((i[:1], Ellipsis), (ti[:1], Ellipsis)),
+            ((i[:1], Ellipsis, j), (ti[:1], Ellipsis, tj)),
+            ((slice(None), i, Ellipsis, j), (slice(None), ti, Ellipsis, tj)),
+            ((slice(None), i, Ellipsis, Ellipsis, j), (slice(None), ti, Ellipsis, Ellipsis, tj)),
+            ((one, i, j), (tone, ti, tj)),
             ((None, i[:1]), (None, ti[:1])),
             ((i[:1], None, slice(None), j), (ti[:1], None, slice(None), tj)),
             ((slice(None), i, None, j), (slice(None), ti, None, tj)),
             ((i[:1], 0, j), (ti[:1], 0, tj)),
-            ((one, slice(None), [0, 1]), (tone, slice(None), [0, 1])),
-            ((slice(None), []), (slice(None), [])),
-            ((slice(None), [True, False, True]), (slice(None), [True, False, True])),
         ]:
             indexed_ok((d[index], t[tindex]), d, t)
+
+    def test_an_ellipsis_that_covers_no_axis_does_not_separate(self, device):
+        """`y[:, i, ..., k]` on three axes: `i` and `k` index adjacent axes, so the index
+        axes stay in place. With an axis under the `...` they come first."""
+        y, ty = pair(random.Random(126), (2, 3, 4), device=device)
+        i, ti = dd.tensor([0, 1], device=device), torch.tensor([0, 1])
+        k, tk = dd.tensor([[1], [2], [3]], device=device), torch.tensor([[1], [2], [3]])
+        got, want = y[:, i, ..., k], ty[:, ti, ..., tk]
+        assert got.shape == tuple(want.shape) == (2, 3, 2)
+        result_ok((got, want))
+        got, want = y[i, ..., k], ty[ti, ..., tk]
+        assert got.shape == tuple(want.shape) == (3, 2, 3)
+        result_ok((got, want))
+        flat, tflat = y[0], ty[0]
+        result_ok((flat[i, ..., k[:2, 0]], tflat[ti, ..., tk[:2, 0]]))
+        result_ok((flat[i, None, k[:2, 0]], tflat[ti, None, tk[:2, 0]]))
 
     def test_random_get(self, device):
         rng = random.Random(131)
@@ -2708,19 +3132,8 @@ class TestL23IndexTensors:
             d, t = strided_pair(
                 rng, rng.choice([(4,), (3, 5), (2, 3, 4), (1, 3, 4), (2, 3, 4, 5)]), dtype, device
             )
-            index, tindex = random_tensor_index(rng, d.shape, device)
+            index, tindex = random_tensor_index(rng, d.shape, device, masks=False)
             indexed_ok(both(lambda: d[index], lambda: t[tindex]), d, t)
-
-    def test_masks(self, device):
-        rng = random.Random(132)
-        d, t = strided_pair(rng, (2, 3, 4), device=device)
-        result_ok((d[d > 0], t[t > 0]))
-        result_ok((d[d > 99], t[t > 99]))
-        result_ok((d.mT[d.mT > 0], t.mT[t.mT > 0]))
-        row, trow = pair(rng, (3,), dd.bool, device)
-        result_ok((d[:, row], t[:, trow]))
-        result_ok((d[0][row, 1:], t[0][trow, 1:]))
-        assert both(lambda: d[row], lambda: t[trow]) is None
 
     def test_errors(self, device):
         d, t = pair(random.Random(133), (2, 3, 4), device=device)
@@ -2744,6 +3157,181 @@ class TestL23IndexTensors:
             ((pairs, pairs, pairs, pairs), (tpairs, tpairs, tpairs, tpairs)),
         ]:
             assert both(lambda: d[index], lambda: t[tindex]) is None
+
+    def test_masks_and_lists_belong_to_the_next_lesson(self, device):
+        d, t = pair(random.Random(127), (3, 4), device=device)
+        mask, tmask = pair(random.Random(128), (3,), dd.bool, device)
+        for index, tindex in [
+            (([0, 1],), ([0, 1],)),
+            ((slice(None), [0, 1]), (slice(None), [0, 1])),
+            (((0, 1),), ((0, 1),)),
+            ((mask,), (tmask,)),
+            ((True,), (True,)),
+            ((dd.tensor([0], device=device), mask), (torch.tensor([0]), tmask)),
+        ]:
+            assert any(map(dd._is_mask_or_list, index))
+            if not stub(lambda: d[index]):
+                result_ok(both(lambda: d[index], lambda: t[tindex]))
+        assert not dd._is_mask_or_list(dd.tensor([0], device=device))
+        assert not any(map(dd._is_mask_or_list, (0, None, Ellipsis, slice(None), 1.5)))
+
+    def test_an_index_tensor_on_another_device_is_refused(self):
+        """Every tensor of an operation is on one device. PyTorch makes one exception that
+        dyad does not: it moves an index tensor from the CPU to the device of the tensor."""
+        elsewhere = testing_devices.OpaqueDevice("elsewhere")
+        here, there = dd.zeros(3, 4), dd.zeros(3, 4, device=elsewhere)
+        index, far = dd.tensor([0, 1]), dd.tensor([0, 1], device=elsewhere)
+        for call in (
+            lambda: here[far],
+            lambda: here[:, far],
+            lambda: here[index, far],
+            lambda: there[index],
+            lambda: there[far, index],
+        ):
+            with pytest.raises(RuntimeError, match="same device"):
+                call()
+        assert there[far].shape == (2, 4) and there[far]._storage.device is elsewhere
+
+
+class TestL24IndexMasks:
+    lesson = "dyad-index-masks"
+
+    def test_lists_beside_other_items(self, device):
+        d, t = strided_pair(random.Random(130), (2, 3, 4), device=device)
+        one, tone = dd.tensor(1, device=device), torch.tensor(1)
+        for index, tindex in [
+            ((slice(None), [0, 1]), (slice(None), [0, 1])),
+            (([0, 1], [1, 2]), ([0, 1], [1, 2])),
+            ((one, slice(None), [0, 1]), (tone, slice(None), [0, 1])),
+            ((slice(None), []), (slice(None), [])),
+            ((slice(None), [True, False, True]), (slice(None), [True, False, True])),
+            (([1, 0], Ellipsis, [[1], [2], [3]]), ([1, 0], Ellipsis, [[1], [2], [3]])),
+            ((slice(None), [1, 0], Ellipsis, [[1], [2], [3]]),) * 2,
+        ]:
+            indexed_ok((d[index], t[tindex]), d, t)
+
+    def test_random_get(self, device):
+        rng = random.Random(146)
+        for _ in range(300):
+            dtype = rng.choice(DTYPES)
+            d, t = strided_pair(
+                rng, rng.choice([(4,), (3, 5), (2, 3, 4), (1, 3, 4), (2, 3, 4, 5)]), dtype, device
+            )
+            index, tindex = random_tensor_index(rng, d.shape, device)
+            indexed_ok(both(lambda: d[index], lambda: t[tindex]), d, t)
+
+    def test_masks(self, device):
+        rng = random.Random(132)
+        d, t = strided_pair(rng, (2, 3, 4), device=device)
+        result_ok((d[d > 0], t[t > 0]))
+        result_ok((d[d > 99], t[t > 99]))
+        result_ok((d.mT[d.mT > 0], t.mT[t.mT > 0]))
+        row, trow = pair(rng, (3,), dd.bool, device)
+        result_ok((d[:, row], t[:, trow]))
+        result_ok((d[0][row, 1:], t[0][trow, 1:]))
+        assert both(lambda: d[row], lambda: t[trow]) is None
+
+    def test_a_mask_has_the_sizes_of_the_axes_it_covers(self, device):
+        rng = random.Random(139)
+        d, t = strided_pair(rng, (2, 3, 4), device=device)
+        for shape, place in [
+            ((2,), 0), ((3,), 1), ((4,), 2), ((2, 3), 0), ((3, 4), 1), ((2, 3, 4), 0),
+            ((3,), 0), ((2,), 1), ((5,), 2), ((1,), 1), ((2, 4), 0), ((3, 3), 1), ((2, 3, 1), 0),
+            ((3, 4), 2), ((2, 3, 4, 1), 0), ((0,), 1),
+        ]:  # fmt: skip
+            mask, tmask = pair(rng, shape, dd.bool, device)
+            index, tindex = (slice(None),) * place + (mask,), (slice(None),) * place + (tmask,)
+            result_ok(both(lambda: d[index], lambda: t[tindex]))
+            index, tindex = (Ellipsis, mask), (Ellipsis, tmask)
+            result_ok(both(lambda: d[index], lambda: t[tindex]))
+            index, tindex = (Ellipsis, mask, 0), (Ellipsis, tmask, 0)
+            result_ok(both(lambda: d[index], lambda: t[tindex]))
+
+    def test_a_0d_mask_indexes_a_new_axis(self, device):
+        """A Python bool and a 0-d bool tensor: `x[True]` is `x[None]`, `x[False]` is empty."""
+        d, t = strided_pair(random.Random(143), (3, 4), device=device)
+        table = [
+            lambda m: (True,),
+            lambda m: (False,),
+            lambda m: (m.tensor(True),),
+            lambda m: (m.tensor(False),),
+            lambda m: (True, [0, 1]),
+            lambda m: ([0, 1], True),
+            lambda m: (0, True),
+            lambda m: (slice(None), True),
+            lambda m: (True, True),
+            lambda m: (True, False),
+            lambda m: (True, 0),
+            lambda m: (None, True),
+            lambda m: (Ellipsis, True),
+            lambda m: (True, Ellipsis),
+            lambda m: (Ellipsis, True, 0),
+            lambda m: (Ellipsis, False, slice(1, None)),
+            lambda m: ([0, 1], False),
+            lambda m: (m.tensor(True), [[0], [1]]),
+            lambda m: (0, 1, True),
+            lambda m: (0, 1, True, True),
+            lambda m: (0, 1, 2, True),
+            lambda m: (slice(None), True, [0, 1]),
+            lambda m: ([0, 1], slice(None), True),
+            lambda m: (True, slice(None), [0, 1]),
+            lambda m: ([0, 1], True, slice(None)),
+            lambda m: (m.tensor([True, False, True]), True),
+            lambda m: (True, m.tensor([True, False, True])),
+            lambda m: (slice(None), m.tensor(False), m.tensor([0, 3])),
+        ]
+        for make in table:
+            index, tindex = make(Lib(dd, device)), make(Lib(torch))
+            result_ok(both(lambda: d[index], lambda: t[tindex]))
+        result_ok((d[True], t[True]))
+        assert d[True].shape == (1, 3, 4) and d[False].shape == (0, 3, 4)
+
+    def test_a_list_is_cast_to_int64(self, device):
+        """PyTorch truncates a float in a list. A list of nothing but bools is a mask."""
+        nan, inf = float("nan"), float("inf")
+        d, t = strided_pair(random.Random(144), (3, 4), device=device)
+        for item in (
+            [1.0], [1.5], [2.7], [-1.0], [-0.5], [3.0], [0, 1.0], [True, 1], [1, True], [inf],
+            [nan], [], [True], [True, False, True], [False, False, False], [[0.0, 1.0], [2.9, 0]],
+        ):  # fmt: skip
+            for index in ((item,), (slice(None), item), (0, item), (item, item)):
+                result_ok(both(lambda: d[index], lambda: t[index]))
+        assert d[[1.5],].tolist() == d[[1],].tolist()
+        assert dd._list_index([1.5, True], d._storage.device).tolist() == [1, 1]
+        assert dd._list_index([], d._storage.device).dtype is dd.int64
+        assert dd._list_index([[True], [False]], d._storage.device).dtype is dd.bool
+
+    def test_a_list_as_the_whole_index(self, device):
+        """PyTorch 2.15 still reads a short list that holds a sequence, a slice, None, `...`,
+        or a tensor as a tuple of items. Any other list is one index tensor."""
+        d, t = strided_pair(random.Random(145), (3, 4), device=device)
+        table = [
+            lambda m: [0, 1],
+            lambda m: [[0, 1]],
+            lambda m: [[[0, 1]]],
+            lambda m: [[0, 1], [1, 2]],
+            lambda m: ([[0, 1]],),
+            lambda m: [slice(None), [0, 1]],
+            lambda m: [0, [1, 2]],
+            lambda m: [[0], [1, 2]],
+            lambda m: [None, [0, 1]],
+            lambda m: [Ellipsis, [0, 1]],
+            lambda m: [m.tensor(0), m.tensor(1)],
+            lambda m: [m.tensor([0, 1])],
+            lambda m: [m.tensor([0, 1]), 2],
+            lambda m: [[]],
+            lambda m: [[True, False, True]],
+            lambda m: [[0, 1], [1.0, 2]],
+            lambda m: [1.0],
+            lambda m: [[0]] * 31,
+            lambda m: [[0]] * 32,
+            lambda m: [0] * 32,
+            lambda m: [0, 1, 2, 0],
+        ]
+        for make in table:
+            index, tindex = make(Lib(dd, device)), make(Lib(torch))
+            result = both(lambda: d[index], lambda: t[tindex])
+            indexed_ok(result, d, t)
 
     def test_a_tuple_inside_the_index_is_an_index_tensor(self, device):
         """`x[(0, 1),]` picks rows 0 and 1, as `x[[0, 1],]` does; `x[0, 1]` is two integers."""
@@ -2770,8 +3358,37 @@ class TestL23IndexTensors:
         assert not dd._has_tensor_index((0, 1)) and not dd._has_tensor_index((slice(None), None))
         check_view(d[(0, 1)], t[(0, 1)], d, t)  # the index itself is a tuple: two integers
 
+    def test_device_calls(self):
+        """A mask is downloaded once, in `nonzero`. Its columns are index tensors like any
+        other, so each is checked against its axis with two reads. No element of x is read."""
+        counting = testing_devices.CountingDevice("counting-masks")
+        rng = random.Random(150)
+        x = raw(values(rng, 24, dd.float32), (2, 3, 4), device=counting)
+        mask = raw([rng.random() < 0.5 for _ in range(6)], (2, 3), dd.bool, counting)
+        row = raw([True, False, True], (3,), dd.bool, counting)
 
-class TestL24Gather:
+        def cost(call):
+            counting.reset()
+            call()
+            return {name: counting.calls[name] for name in ("take", "download", "read", "put")}
+
+        assert cost(lambda: x[mask]) == {"take": 1, "download": 1, "read": 4, "put": 0}
+        assert cost(lambda: x[:, row]) == {"take": 1, "download": 1, "read": 2, "put": 0}
+        assert cost(lambda: x[:, [0, 2]]) == {"take": 1, "download": 0, "read": 2, "put": 0}
+        assert cost(lambda: x[True]) == {"take": 1, "download": 1, "read": 2, "put": 0}
+
+    def test_a_mask_on_another_device_is_refused(self):
+        elsewhere = testing_devices.OpaqueDevice("elsewhere")
+        here, there = dd.zeros(3, 4), dd.zeros(3, 4, device=elsewhere)
+        row, far = dd.tensor([True, False, True]), dd.tensor([True, False, True], device=elsewhere)
+        for call in (lambda: here[far], lambda: there[row], lambda: there[far, dd.tensor([0, 1])]):
+            with pytest.raises(RuntimeError, match="same device"):
+                call()
+        assert there[far].shape == (2, 4) and there[[0, 2]]._storage.device is elsewhere
+        assert there[True].shape == (1, 3, 4) and there[True]._storage.device is elsewhere
+
+
+class TestL25Gather:
     lesson = "dyad-gather"
 
     def test_gather(self, device):
@@ -2826,21 +3443,140 @@ class TestL24Gather:
                 data, dtype=TORCH[dtype]
             )
 
-        (grid, tgrid), (far, tfar), (one, tone) = tensors([[0, 1], [2, 0]]), tensors([3]), tensors(1)
+        (grid, tgrid), (far, tfar), (one, tone) = (
+            tensors([[0, 1], [2, 0]]),
+            tensors([3]),
+            tensors(1),
+        )
         result_ok((d.index_select(0, one), t.index_select(0, tone)))
         assert both(lambda: d.index_select(1, grid), lambda: t.index_select(1, tgrid)) is None
         assert both(lambda: d.index_select(1, far), lambda: t.index_select(1, tfar)) is None
         assert both(lambda: d.index_select(2, one), lambda: t.index_select(2, tone)) is None
 
+    def test_a_0d_tensor_counts_as_one_element(self, device):
+        table = [
+            lambda m: m.tensor(5.0).gather(0, m.tensor(0)),
+            lambda m: m.tensor(5.0).gather(0, m.tensor([0])),
+            lambda m: m.tensor(5.0).gather(0, m.tensor([0, 0, 0])),
+            lambda m: m.tensor(5.0).gather(0, m.tensor([[0]])),
+            lambda m: m.tensor(5.0).gather(-1, m.tensor(0)),
+            lambda m: m.tensor(5.0).gather(1, m.tensor(0)),
+            lambda m: m.tensor(5.0).gather(0, m.tensor(1)),
+            lambda m: m.tensor(5.0).gather(0, m.tensor(-1)),
+            lambda m: m.tensor(5.0).gather(0, m.tensor([], dd.int64)),
+            lambda m: m.tensor([5.0, 6.0]).gather(0, m.tensor(1)),
+            lambda m: m.tensor([5.0, 6.0]).gather(0, m.tensor(2)),
+            lambda m: m.grid(2, 3).gather(0, m.tensor(1)),
+            lambda m: m.grid(2, 3).gather(0, m.tensor([1])),
+            lambda m: m.grid(2, 3)[1, 2].gather(0, m.tensor([0, 0])),
+            lambda m: m.tensor(5.0).index_select(0, m.tensor(0)),
+            lambda m: m.tensor(5.0).index_select(0, m.tensor([0])),
+            lambda m: m.tensor(5.0).index_select(0, m.tensor([0, 0])),
+            lambda m: m.tensor(5.0).index_select(0, m.tensor([1])),
+            lambda m: m.tensor(5.0).index_select(0, m.tensor([-1])),
+            lambda m: m.tensor(5.0).index_select(-1, m.tensor([0])),
+            lambda m: m.tensor(5.0).index_select(1, m.tensor([0])),
+            lambda m: m.tensor(5.0).index_select(0, m.tensor([], dd.int64)),
+            lambda m: m.tensor(5.0).index_select(0, m.tensor([0.0])),
+            lambda m: m.grid(3, 4).index_select(1, m.tensor(2)),
+            lambda m: m.grid(3, 4).index_select(1, m.tensor(9)),
+            lambda m: m.grid(3, 4).index_select(0, m.tensor(9)),
+        ]
+        for case in table:
+            result_ok(same(case, device))
 
-class TestL25IndexPut:
+    def test_an_index_with_no_elements_skips_the_checks(self, device):
+        """PyTorch looks at `dim` and at nothing else of an empty index in `gather`."""
+        table = [
+            lambda m: m.grid(3, 4).gather(0, m.zeros(0, dtype=dd.int64)),
+            lambda m: m.grid(3, 4).gather(0, m.zeros(0)),
+            lambda m: m.grid(3, 4).gather(0, m.zeros(0, 5, dtype=dd.int64)),
+            lambda m: m.grid(3, 4).gather(0, m.zeros(5, 0, dtype=dd.int64)),
+            lambda m: m.grid(3, 4).gather(1, m.zeros(0, 5, dtype=dd.int64)),
+            lambda m: m.grid(3, 4).gather(0, m.zeros(2, 0, 7, dtype=dd.int64)),
+            lambda m: m.grid(3, 4).gather(0, m.zeros(0, 5)),
+            lambda m: m.grid(3, 4).gather(0, m.zeros(0, 5, dtype=dd.bool)),
+            lambda m: m.grid(3, 4).gather(5, m.zeros(0, dtype=dd.int64)),
+            lambda m: m.grid(3, 4).gather(-3, m.zeros(0, dtype=dd.int64)),
+            lambda m: m.grid(3, 4, dtype=dd.int64).gather(-1, m.zeros(0, dtype=dd.int64)),
+            lambda m: m.grid(3, 4).index_select(0, m.zeros(0, dtype=dd.int64)),
+            lambda m: m.grid(3, 4).index_select(1, m.zeros(0, dtype=dd.int64)),
+            lambda m: m.grid(3, 4).index_select(0, m.zeros(0)),
+        ]
+        for case in table:
+            result_ok(same(case, device))
+
+    def test_index_select_out_of_range(self, device):
+        """PyTorch raises IndexError, except on axis 1 of a tensor with two or more axes
+        and on a tensor with no elements, where another kernel raises RuntimeError."""
+        rng = random.Random(147)
+        for shape in [(4,), (3, 4), (2, 3, 4), (1, 4), (3, 1), (2, 3, 4, 5), (0, 4), (3, 0), (0,)]:
+            for dtype in (dd.float32, dd.int64, dd.bool):
+                made = (
+                    layouts(rng, shape, dtype, device)
+                    if 0 not in shape
+                    else [
+                        (
+                            dd.zeros(shape, dtype=dtype, device=device),
+                            torch.zeros(shape, dtype=TORCH[dtype]),
+                        )
+                    ]
+                )
+                for d, t in made:
+                    for dim in range(-len(shape), len(shape)):
+                        for bad in ([9], [-1], [0, 9], 9):
+                            index, tindex = dd.tensor(bad, device=device), torch.tensor(bad)
+                            call = lambda x, i: x.index_select(dim, i)
+                            assert both(lambda: call(d, index), lambda: call(t, tindex)) is None
+
+    def test_arguments_of_the_wrong_type(self, device):
+        table = [
+            lambda m: m.grid(3, 4).gather(0, [[0]]),
+            lambda m: m.grid(3, 4).gather(0, 1),
+            lambda m: m.grid(3, 4).gather(None, m.tensor([[0]])),
+            lambda m: m.grid(3, 4).gather(True, m.tensor([[0]])),
+            lambda m: m.grid(3, 4).gather(0.0, m.tensor([[0]])),
+            lambda m: m.grid(3, 4).gather(m.tensor(1), m.tensor([[0]])),
+            lambda m: m.grid(3, 4).gather(m.tensor([1]), m.tensor([[0]])),
+            lambda m: m.grid(3, 4).index_select(0, 1),
+            lambda m: m.grid(3, 4).index_select(0, [0]),
+            lambda m: m.grid(3, 4).index_select(True, m.tensor([0])),
+            lambda m: m.grid(3, 4).index_select(m.tensor(1), m.tensor([0])),
+            lambda m: m.grid(3, 4).index_select(0, m.tensor([True])),
+            lambda m: m.grid(3, 4).index_select(0, m.tensor([[0]])),
+            lambda m: m.grid(3, 4).gather(0, m.zeros(1, 1)),
+            lambda m: m.grid(3, 4).gather(0, m.tensor([[True]])),
+        ]
+        for case in table:
+            result_ok(same(case, device))
+
+    def test_an_index_on_another_device_is_refused(self):
+        """Also for one axis, where no other axis has positions to add to the index."""
+        elsewhere = testing_devices.OpaqueDevice("elsewhere")
+        here, there = dd.tensor([5.0, 6.0, 7.0]), dd.tensor([5.0, 6.0, 7.0], device=elsewhere)
+        index, far = dd.tensor([2, 0]), dd.tensor([2, 0], device=elsewhere)
+        for call in (
+            lambda: here.gather(0, far),
+            lambda: there.gather(0, index),
+            lambda: here.index_select(0, far),
+            lambda: there.index_select(0, index),
+            lambda: dd.zeros(2, 3).gather(1, dd.zeros(2, 0, dtype=dd.int64, device=elsewhere)),
+        ):
+            with pytest.raises(RuntimeError, match="same device"):
+                call()
+        assert there.gather(0, far).tolist() == [7.0, 5.0]
+        assert there.gather(0, far)._storage.device is elsewhere
+
+
+class TestL26IndexPut:
     lesson = "dyad-index-put"
 
-    def test_a_python_bool_index_is_refused(self, device):
-        d, _ = pair(random.Random(129), (3, 5), device=device)
-        with pytest.raises(IndexError, match="Python bool index is not supported in dyad"):
-            d[[0, 1], True] = 1.0
-        assert d._version == 0
+    def test_a_python_bool_index_writes_through_a_0d_mask(self, device):
+        for index in (([0, 1], True), (True,), (False,), (0, True), (slice(None), True, [0, 1])):
+            d, t = pair(random.Random(129), (3, 5), device=device)
+            d[index], t[index] = 1.5, 1.5
+            check(d, t)
+            assert d._version == 1
 
     def test_random_set(self, device):
         rng = random.Random(134)
@@ -2892,11 +3628,312 @@ class TestL25IndexPut:
                 cast, tcast = pair(rng, (), other, device)
                 assert both(lambda: store(d, index, cast), lambda: store(t, tindex, tcast)) is None
 
-    def test_repeated_index_keeps_the_last_write(self, device):
-        d, t = dd.zeros(3, device=device), torch.zeros(3)
+    def test_a_repeated_index_keeps_one_of_the_values(self, device):
+        """PyTorch documents the result as undefined: some one of the values written to
+        the cell stays. Which one is not part of the contract of `put`."""
+        d = dd.zeros(3, device=device)
         d[dd.tensor([0, 0, 1], device=device)] = dd.tensor([1.0, 2.0, 3.0], device=device)
-        t[torch.tensor([0, 0, 1])] = torch.tensor([1.0, 2.0, 3.0])
+        assert d[0].item() in (1.0, 2.0) and d.tolist()[1:] == [3.0, 0.0]
+        d = dd.zeros(2, 2, device=device)
+        d.index_put_(
+            (dd.tensor([1, 1, 1], device=device),), dd.tensor([[4.0], [5.0], [6.0]], device=device)
+        )
+        assert d[1, 0].item() in (4.0, 5.0, 6.0) and d[1, 0].item() == d[1, 1].item()
+        assert d[0].tolist() == [0.0, 0.0] and d._version == 1
+
+    def test_the_put_kernels(self):
+        """`put` and `put_add` walk two views of one shape and use each position as it is."""
+        device = dd._find_device("python")
+        buffer = device.upload([0.0] * 6, dd.float32)
+        positions = device.upload([9, 5, 9, 1, 9, 1], dd.int64)
+        values = device.upload([1.0, 2.0, 3.0, 4.0], dd.float32)
+        where, what = dd.View(positions, 1, (2,), (2,)), dd.View(values, 3, (2,), (-2,))
+        device.put(buffer, where, what)
+        assert device.download(buffer) == [0.0, 2.0, 0.0, 0.0, 0.0, 4.0]
+        device.put_add(
+            buffer, dd.View(positions, 3, (2, 1), (2, 1)), dd.View(values, 0, (2, 1), (0, 1))
+        )
+        assert device.download(buffer) == [0.0, 4.0, 0.0, 0.0, 0.0, 4.0]
+        flags = device.upload([False, True, False], dd.bool)
+        ones = device.upload([True, True, False], dd.bool)
+        device.put_add(flags, dd.View(positions, 3, (3,), (0,)), dd.View(ones, 0, (3,), (1,)))
+        assert device.download(flags) == [False, True, False]
+        device.put_add(
+            flags,
+            dd.View(device.upload([0, 0, 2], dd.int64), 0, (3,), (1,)),
+            dd.View(ones, 0, (3,), (1,)),
+        )
+        assert device.download(flags) == [True, True, False]
+
+    def test_a_value_loses_its_leading_axes_of_size_1(self, device):
+        """`x[index] = value` drops every leading axis of size 1 from a tensor value.
+        `index_put_` does not: there the value broadcasts as it is."""
+        for shape in [
+            (1, 2, 4),
+            (1, 1, 2, 4),
+            (1, 1, 1, 4),
+            (1, 1, 1),
+            (2, 1, 2, 4),
+            (1, 3, 4),
+            (1, 4),
+            (2, 1),
+            (4,),
+        ]:
+            same(lambda m: assign(m.grid(3, 4), m.tensor([0, 1]), m.grid(*shape)), device)
+            same(lambda m: m.grid(3, 4).index_put_((m.tensor([0, 1]),), m.grid(*shape)), device)
+            same(
+                lambda m: assign(m.grid(3, 4), (slice(None), m.tensor([0, 1, 3])), m.grid(*shape)),
+                device,
+            )
+
+    def test_values_of_the_wrong_type(self, device):
+        nan, inf = float("nan"), float("inf")
+        index = [0, 1]
+        table = [
+            lambda m: assign(m.grid(3, 4), index, [1.0, 2.0, 3.0, 4.0]),
+            lambda m: assign(m.grid(3, 4), index, (1.0, 2.0, 3.0, 4.0)),
+            lambda m: assign(m.grid(3, 4), index, None),
+            lambda m: assign(m.grid(3, 4), index, "a"),
+            lambda m: assign(m.grid(3, 4), index, m.grid(4, dtype=dd.int64)),
+            lambda m: assign(m.grid(3, 4), index, m.grid(4, dtype=dd.float64)),
+            lambda m: assign(m.grid(3, 4), index, m.tensor(True)),
+            lambda m: assign(m.grid(3, 4), index, True),
+            lambda m: assign(m.grid(3, 4), index, 7),
+            lambda m: assign(m.grid(3, 4), index, 1e40),
+            lambda m: assign(m.grid(3, 4), index, inf),
+            lambda m: assign(m.grid(3, 4), index, 2**63),
+            lambda m: assign(m.grid(3, 4, dtype=dd.int64), index, 2.5),
+            lambda m: assign(m.grid(3, 4, dtype=dd.int64), index, -2.5),
+            lambda m: assign(m.grid(3, 4, dtype=dd.int64), index, m.tensor(2.5)),
+            lambda m: assign(m.grid(3, 4, dtype=dd.int64), index, nan),
+            lambda m: assign(m.grid(3, 4, dtype=dd.int64), index, inf),
+            lambda m: assign(m.grid(3, 4, dtype=dd.int64), index, 1e30),
+            lambda m: assign(m.grid(3, 4, dtype=dd.int64), index, 2**63),
+            lambda m: assign(m.grid(3, 4, dtype=dd.float64), index, 1e40),
+            lambda m: assign(m.grid(3, 4, dtype=dd.bool), index, 2),
+            lambda m: assign(m.grid(3, 4, dtype=dd.bool), index, nan),
+        ]
+        for case in table:
+            same(case, device)
+        d = dd.zeros(3, 4, dtype=dd.int64, device=device)
+        with pytest.raises(RuntimeError):
+            d[[0, 1]] = nan
+        with pytest.raises(TypeError):
+            d[[0, 1]] = [1, 2, 3, 4]
+        assert d._version == 0
+
+    def test_a_tensor_that_shares_storage_with_the_target_is_refused(self, device):
+        """PyTorch refuses a value, or an int64 index tensor, that overlaps the target when
+        both are dense. A stepped view on either side passes."""
+        i01 = [0, 1]
+        table = [
+            lambda m, x: assign(x, m.tensor(i01), x[2]),
+            lambda m, x: assign(x, m.tensor(i01), x[2].clone()),
+            lambda m, x: assign(x, m.tensor([0, 1, 2]), x),
+            lambda m, x: assign(x, m.tensor([0, 1, 2]), x[:]),
+            lambda m, x: assign(x, m.tensor([0]), x[0]),
+            lambda m, x: assign(x, (slice(None), m.tensor(i01)), x[:, 2:]),
+            lambda m, x: assign(x[::2], m.tensor([0]), x[1]),
+            lambda m, x: assign(x[:, ::2], m.tensor([0]), x[1, ::2]),
+            lambda m, x: assign(x[:2], m.tensor([0]), x[2]),
+            lambda m, x: assign(x, m.tensor([0]), x[2].expand(1, 4)),
+            lambda m, x: assign(x, m.tensor([0]), x[2, :1]),
+            lambda m, x: assign(x, m.tensor(i01), x[2, 0]),
+            lambda m, x: x.index_put_((m.tensor(i01),), x[2]),
+            lambda m, x: x.index_put_((m.tensor(i01),), x[2], accumulate=True),
+            lambda m, x: x.index_put_((m.tensor(i01),), x[2].clone(), accumulate=True),
+        ]
+        for case in table:
+            for dtype in (dd.float32, dd.int64):
+                root = Lib(dd, device).grid(3, 4, dtype=dtype), Lib(torch).grid(3, 4, dtype=dtype)
+                result = both(
+                    lambda: case(Lib(dd, device), root[0]), lambda: case(Lib(torch), root[1])
+                )
+                check(*root)
+                assert (root[0]._version == 0) == (result is None)
+        # An int64 index tensor over the storage of an int64 target.
+        ints = [
+            lambda m, x: assign(x, x[:2], 9),
+            lambda m, x: assign(x, x[::2], 9),
+            lambda m, x: x.index_put_((x,), m.tensor([7] * 6)),
+            lambda m, x: x.index_put_((x.clone(),), m.tensor([7] * 6)),
+            lambda m, x: x[x],
+        ]
+        for case in ints:
+            root = Lib(dd, device).grid(6, dtype=dd.int64), Lib(torch).grid(6, dtype=dd.int64)
+            both(lambda: case(Lib(dd, device), root[0]), lambda: case(Lib(torch), root[1]))
+            check(*root)
+        # A mask over the storage of a bool target is read before anything is written.
+        same(lambda m: assign(x := m.tensor([True, False, True]), x, False), device)
+
+    def test_index_put(self, device):
+        rng = random.Random(148)
+        for accumulate in (False, True):
+            for shape in [(5,), (4, 3), (2, 5, 3)]:
+                for dtype in DTYPES:
+                    for count in range(1, len(shape) + 1):
+                        d, t = strided_pair(rng, shape, dtype, device)
+                        places = list(itertools.product(*map(range, shape[:count])))
+                        common = rng.choice(
+                            [
+                                c
+                                for c in [(2,), (3,), (2, 1), (1, 3), (2, 2)]
+                                if math.prod(c) <= len(places)
+                            ]
+                        )
+                        cells = math.prod(common)
+                        columns = (
+                            [[rng.randrange(-n, n) for _ in range(cells)] for n in shape[:count]]
+                            if accumulate
+                            else list(zip(*rng.sample(places, cells)))
+                        )
+                        indices = [dd.tensor(nest(list(c), common), device=device) for c in columns]
+                        tindices = [torch.tensor(nest(list(c), common)) for c in columns]
+                        target = common + tuple(shape[count:])
+                        for value_shape in (target, target[1:], (1,) * len(target), ()):
+                            value, tvalue = strided_pair(rng, value_shape, dtype, device)
+                            version = d._version
+                            got = d.index_put_(tuple(indices), value, accumulate=accumulate)
+                            assert got is d and d._version == version + 1
+                            check(d, t.index_put_(tuple(tindices), tvalue, accumulate=accumulate))
+                        check(
+                            d.index_put_(indices, value, accumulate),
+                            t.index_put_(tindices, tvalue, accumulate),
+                        )
+
+    def test_index_put_accumulates(self, device):
+        """A cell that the index names several times takes every one of its values."""
+        table = [
+            lambda m: m.zeros(3, 4).index_put_(
+                (m.tensor([0, 0]), m.tensor([1, 1])), m.tensor([5.0, 6.0]), True
+            ),
+            lambda m: m.zeros(3, 4).index_put_(
+                (m.tensor([0, 0]), m.tensor([1, 1])), m.tensor([5.0, 6.0]), accumulate=True
+            ),
+            lambda m: m.grid(3, 4).index_put_((m.tensor([0, 0]),), m.tensor(1.0), accumulate=True),
+            lambda m: m.grid(3, 4).index_put_((m.tensor([0, 0, 0]),), m.grid(4), accumulate=True),
+            lambda m: m.grid(3, 4).index_put_((m.tensor([0, 0]),), m.grid(1, 4), accumulate=True),
+            lambda m: m.grid(3, 4).mT.index_put_(
+                (m.tensor([0, 0, 3]),), m.tensor([1.0, 2.0, 3.0]), accumulate=True
+            ),
+            lambda m: m.tensor([2**62, 1]).index_put_(
+                (m.tensor([0, 0]),), m.tensor([2**62, 2**62]), accumulate=True
+            ),
+            lambda m: m.zeros(3, dtype=dd.bool).index_put_(
+                (m.tensor([0, 0, 1]),), m.tensor([True, True, True]), accumulate=True
+            ),
+            lambda m: m.zeros(3, dtype=dd.bool).index_put_(
+                (m.tensor([0, 0, 1]),), m.tensor([False, False, True]), accumulate=True
+            ),
+            lambda m: m.tensor([True, False, False]).index_put_(
+                (m.tensor([0, 0, 1]),), m.tensor([False, False, True]), accumulate=True
+            ),
+            lambda m: m.zeros(3, dtype=dd.bool).index_put_(
+                (m.tensor([0] * 300),), m.tensor(True), accumulate=True
+            ),
+            lambda m: (
+                m.zeros(3, dtype=dd.bool)
+                .index_put_((m.tensor([0] * 300),), m.tensor(True), accumulate=True)
+                .long()
+                .sum()
+            ),
+            lambda m: m.grid(3, 4).index_put_((m.grid(3, 4) > 5,), m.tensor(1.0), accumulate=True),
+            lambda m: m.zeros(1, 4).expand(3, 4).index_put_((m.tensor([0, 1]),), m.grid(4)),
+            lambda m: (
+                m.zeros(1, 4)
+                .expand(3, 4)
+                .index_put_((m.tensor([0, 1]),), m.grid(4) + 1, accumulate=True)
+            ),
+        ]
+        for case in table:
+            same(case, device)
+        d = dd.zeros(3, 4, device=device)
+        d.index_put_(
+            (dd.tensor([0, 0], device=device), dd.tensor([1, 1], device=device)),
+            dd.tensor([5.0, 6.0], device=device),
+            accumulate=True,
+        )
+        assert d[0, 1].item() == 11.0 and d.sum().item() == 11.0
+
+    def test_index_put_arguments(self, device):
+        i01 = [0, 1]
+        table = [
+            lambda m: m.grid(3, 4).index_put_(m.tensor(i01), m.grid(4)),
+            lambda m: m.grid(3, 4).index_put_((i01,), m.grid(4)),
+            lambda m: m.grid(3, 4).index_put_((0,), m.grid(4)),
+            lambda m: m.grid(3, 4).index_put_((slice(None), m.tensor(i01)), m.grid(2)),
+            lambda m: m.grid(3, 4).index_put_((None, m.tensor(i01)), m.grid(2)),
+            lambda m: m.grid(3, 4).index_put_((m.tensor(i01),), 1.0),
+            lambda m: m.grid(3, 4).index_put_((m.tensor(i01),), [1.0]),
+            lambda m: m.grid(3, 4).index_put_((m.tensor(i01),), m.grid(4), accumulate=1),
+            lambda m: m.grid(3, 4).index_put_((m.tensor(i01),), m.grid(4), accumulate=None),
+            lambda m: m.grid(3, 4).index_put_(indices=(m.tensor(i01),), values=m.grid(4)),
+            lambda m: m.grid(3, 4).index_put_((), m.grid(3, 4)),
+            lambda m: m.grid(3, 4).index_put_([], m.grid(3, 4), accumulate=True),
+            lambda m: m.grid(3, 4).index_put_((m.tensor(1),), m.grid(4)),
+            lambda m: m.grid(3, 4).index_put_((m.tensor(1), m.tensor(2)), m.tensor(9.0)),
+            lambda m: m.grid(3, 4).index_put_(
+                (m.tensor(1), m.tensor(2)), m.tensor(9.0), accumulate=True
+            ),
+            lambda m: m.grid(3, 4).index_put_((m.tensor(True),), m.tensor(9.0)),
+            lambda m: m.grid(3, 4).index_put_((m.tensor(False),), m.tensor(9.0)),
+            lambda m: m.grid(3, 4).index_put_((m.grid(3, 4) > 5,), m.tensor(0.0)),
+            lambda m: m.grid(3, 4).index_put_((m.tensor([True, False, True]),), m.grid(4)),
+            lambda m: m.grid(3, 4).index_put_((m.tensor([True, False]),), m.grid(4)),
+            lambda m: m.grid(3, 4).index_put_((m.tensor([-1]),), m.grid(4)),
+            lambda m: m.grid(3, 4).index_put_((m.tensor([3]),), m.grid(4)),
+            lambda m: m.grid(3, 4).index_put_((m.tensor([-4]),), m.grid(4), accumulate=True),
+            lambda m: m.grid(3, 4).index_put_((m.tensor([0.0]),), m.grid(4)),
+            lambda m: m.grid(3, 4).index_put_((m.tensor(i01),) * 3, m.tensor(1.0)),
+            lambda m: m.grid(3, 4).index_put_((m.tensor(i01),), m.grid(4, dtype=dd.int64)),
+            lambda m: m.grid(3, 4).index_put_((m.tensor(i01),), m.grid(4, dtype=dd.float64)),
+            lambda m: m.grid(3, 4).index_put_(
+                (m.tensor(i01),), m.grid(4, dtype=dd.int64), accumulate=True
+            ),
+            lambda m: m.grid(3, 4).index_put_((m.tensor(i01), m.tensor([0, 1, 2])), m.tensor(1.0)),
+            lambda m: m.grid(3, 4).index_put_((m.tensor(i01),), m.grid(1, 1, 4)),
+            lambda m: m.grid(3, 4).index_put_((m.tensor(i01),), m.grid(1, 1, 4), accumulate=True),
+            lambda m: m.grid(3, 4).index_put_((m.tensor(i01),), m.grid(3)),
+            lambda m: m.grid(3, 4).index_put_((m.tensor([], dd.int64),), m.grid(4)),
+            lambda m: m.grid(3, 4).index_put_((m.tensor([], dd.int64),), m.grid(7)),
+            lambda m: m.grid(3, 4).index_put_((m.tensor([], dd.int64),), m.grid(4))._version,
+            lambda m: m.grid(3, 4).index_put_((m.tensor(i01),), m.grid(4))._version,
+        ]
+        for case in table:
+            same(case, device)
+        d = dd.zeros(3, 4, device=device)
+        for call in (
+            lambda: d.index_put_((dd.tensor([3], device=device),), dd.ones(4, device=device)),
+            lambda: d.index_put_((dd.tensor([0], device=device),), dd.ones(3, device=device)),
+            lambda: d.index_put_((dd.tensor([0], device=device),), d[1]),
+        ):
+            with pytest.raises((IndexError, RuntimeError)):
+                call()
+        assert d._version == 0 and d.sum().item() == 0.0
+
+    def test_a_tuple_inside_the_index_is_an_index_tensor(self, device):
+        rng = random.Random(127)
+        for index, value_shape in [
+            (((0, 1),), (4,)),
+            (((0, 2), (1, 3)), ()),
+            ((slice(None), (0, 1)), (3, 2)),
+            (((True, False, True),), (2, 4)),
+            (((),), ()),
+        ]:
+            d, t = strided_pair(rng, (3, 4), device=device)
+            value, tvalue = pair(rng, value_shape, device=device)
+            d[index], t[index] = value, tvalue
+            check(d, t)
+            d[index], t[index] = 2.5, 2.5
+            check(d, t)
+            assert d._version == 2
+        d, t = pair(rng, (3, 4), device=device)
+        d[(0, 1)], t[(0, 1)] = 9.0, 9.0  # the index itself is a tuple: one element
         check(d, t)
+
+
+class TestL27Scatter:
+    lesson = "dyad-scatter"
 
     @pytest.mark.parametrize("method", ["scatter_", "scatter_add_"])
     def test_scatter(self, method, device):
@@ -2954,10 +3991,13 @@ class TestL25IndexPut:
                 is None
             )
 
-    def test_put_add_wraps_int64(self, device):
+    def test_index_add_wraps_int64(self, device):
         d, t = dd.tensor([2**62, 1], device=device), torch.tensor([2**62, 1])
         index, tindex = dd.tensor([0, 0, 1], device=device), torch.tensor([0, 0, 1])
-        source, tsource = dd.tensor([2**62, 2**62, 7], device=device), torch.tensor([2**62, 2**62, 7])
+        source, tsource = (
+            dd.tensor([2**62, 2**62, 7], device=device),
+            torch.tensor([2**62, 2**62, 7]),
+        )
         check(d.index_add_(0, index, source), t.index_add_(0, tindex, tsource), exact=True)
 
     def test_scatter_add_accumulates(self, device):
@@ -3025,29 +4065,344 @@ class TestL25IndexPut:
         ):
             assert both(lambda: call(d, index, src), lambda: call(t, tindex, tsrc)) is None
 
-    def test_a_tuple_inside_the_index_is_an_index_tensor(self, device):
-        rng = random.Random(127)
-        for index, value_shape in [
-            (((0, 1),), (4,)),
-            (((0, 2), (1, 3)), ()),
-            ((slice(None), (0, 1)), (3, 2)),
-            (((True, False, True),), (2, 4)),
-            (((),), ()),
-        ]:
-            d, t = strided_pair(rng, (3, 4), device=device)
-            value, tvalue = pair(rng, value_shape, device=device)
-            d[index], t[index] = value, tvalue
-            check(d, t)
-            d[index], t[index] = 2.5, 2.5
-            check(d, t)
-            assert d._version == 2
-        d, t = pair(rng, (3, 4), device=device)
-        d[(0, 1)], t[(0, 1)] = 9.0, 9.0  # the index itself is a tuple: one element
-        check(d, t)
+    def test_sums_into_a_bool_tensor_are_logical_or(self, device):
+        """A bool cell that takes several true values stays 1: `to(int64)` and `sum` see 1."""
+        many = [0] * 300 + [1]
+        table = [
+            lambda m: m.zeros(3, dtype=dd.bool).index_add_(
+                0, m.tensor([0, 0, 1]), m.tensor([True, True, True])
+            ),
+            lambda m: m.zeros(3, dtype=dd.bool).index_add_(
+                0, m.tensor([0, 0, 1]), m.tensor([False, False, True])
+            ),
+            lambda m: m.tensor([True, False, False]).index_add_(
+                0, m.tensor([0, 1]), m.tensor([False, False])
+            ),
+            lambda m: m.zeros(3, dtype=dd.bool).scatter_add_(
+                0, m.tensor([0, 0, 1]), m.tensor([True, True, True])
+            ),
+            lambda m: m.zeros(3, dtype=dd.bool).scatter_add_(
+                0, m.tensor([0, 0, 1]), m.tensor([False, False, True])
+            ),
+            lambda m: m.zeros(3, dtype=dd.bool).scatter_(
+                0, m.tensor([0, 2]), m.tensor([True, True])
+            ),
+            lambda m: m.zeros(3, dtype=dd.bool).scatter_(0, m.tensor([0, 2]), 5),
+            lambda m: m.zeros(3, dtype=dd.bool).scatter_add_(
+                0, m.tensor(many), m.tensor([True] * 301)
+            ),
+            lambda m: (
+                m.zeros(3, dtype=dd.bool)
+                .scatter_add_(0, m.tensor(many), m.tensor([True] * 301))
+                .long()
+            ),
+            lambda m: (
+                m.zeros(3, dtype=dd.bool)
+                .index_add_(0, m.tensor(many), m.tensor([True] * 301))
+                .sum()
+            ),
+            lambda m: (
+                m.zeros(3, dtype=dd.bool).index_add_(0, m.tensor(many), m.tensor([True] * 301))
+                == m.tensor([True, True, False])
+            ),
+        ]
+        for case in table:
+            same(case, device)
+
+    def test_a_tensor_that_shares_storage_with_the_target_is_refused(self, device):
+        rows = [[0, 1, 2, 0]]
+        table = [
+            lambda m, x: x.scatter_(0, m.tensor(rows), x),
+            lambda m, x: x.scatter_(0, m.tensor(rows), x[1:]),
+            lambda m, x: x.scatter_(0, m.tensor(rows), x[1:].clone()),
+            lambda m, x: x[:2].scatter_(0, m.tensor([[0, 1, 1, 0]]), x[2:]),
+            lambda m, x: x[::2].scatter_(0, m.tensor([[0, 1, 1, 0]]), x[1:]),
+            lambda m, x: x.scatter_add_(0, m.tensor(rows), x),
+            lambda m, x: x.scatter_add_(0, m.tensor(rows), x[1:]),
+            lambda m, x: x.index_add_(0, m.tensor([0, 1]), x[:2]),
+            lambda m, x: x.index_add_(0, m.tensor([0, 1, 2]), x),
+            lambda m, x: x[:2].index_add_(0, m.tensor([0, 1]), x[1:]),
+            lambda m, x: x[::2].index_add_(0, m.tensor([0, 1]), x[1:]),
+            lambda m, x: x.index_add_(0, m.tensor([0, 1]), x[1:].clone()),
+        ]
+        for case in table:
+            for dtype in (dd.float32, dd.int64):
+                root = Lib(dd, device).grid(3, 4, dtype=dtype), Lib(torch).grid(3, 4, dtype=dtype)
+                result = both(
+                    lambda: case(Lib(dd, device), root[0]), lambda: case(Lib(torch), root[1])
+                )
+                check(*root)
+                assert (root[0]._version == 0) == (result is None)
+        ints = [
+            lambda m, x: x.scatter_(0, x, 7),
+            lambda m, x: x.scatter_(0, x[:3], x[3:]),
+            lambda m, x: x.scatter_add_(0, x, m.tensor([1] * 6)),
+            lambda m, x: x.index_add_(0, x, m.tensor([1] * 6)),
+            lambda m, x: x.gather(0, x),
+            lambda m, x: m.grid(3, dtype=dd.int64).scatter_(0, x[:3], x[:3]),
+            lambda m, x: m.grid(3, dtype=dd.int64).scatter_(0, x[:2], x[1:3]),
+        ]
+        for case in ints:
+            root = Lib(dd, device).grid(6, dtype=dd.int64), Lib(torch).grid(6, dtype=dd.int64)
+            result = both(lambda: case(Lib(dd, device), root[0]), lambda: case(Lib(torch), root[1]))
+            check(*root)
+            if result:
+                check(*result)
+
+    def test_a_0d_tensor_counts_as_one_element(self, device):
+        table = [
+            lambda m: m.tensor(5.0).scatter_(0, m.tensor(0), m.tensor(9.0)),
+            lambda m: m.tensor(5.0).scatter_(0, m.tensor(0), 9.0),
+            lambda m: m.tensor(5.0).scatter_(0, m.tensor([0]), m.tensor([9.0])),
+            lambda m: m.tensor(5.0).scatter_(-1, m.tensor([0]), m.tensor([9.0, 8.0])),
+            lambda m: m.tensor(5.0).scatter_(0, m.tensor(0), m.tensor([9.0])),
+            lambda m: m.tensor(5.0).scatter_(0, m.tensor([0]), m.tensor(9.0)),
+            lambda m: m.tensor(5.0).scatter_(0, m.tensor(1), 9.0),
+            lambda m: m.tensor(5.0).scatter_(1, m.tensor(0), 9.0),
+            lambda m: m.tensor(5.0).scatter_(0, m.tensor([0, 0]), m.tensor(9.0)),
+            lambda m: m.tensor(5.0).scatter_(0, m.tensor([[0]]), m.tensor(9.0)),
+            lambda m: m.tensor(5.0).scatter_add_(0, m.tensor(0), m.tensor(9.0)),
+            lambda m: m.tensor(5.0).scatter_add_(0, m.tensor([0, 0]), m.tensor([9.0, 8.0])),
+            lambda m: m.tensor([5.0, 6.0]).scatter_(0, m.tensor(1), m.tensor(9.0)),
+            lambda m: m.tensor([5.0, 6.0]).scatter_(0, m.tensor(1), m.tensor([9.0])),
+            lambda m: m.tensor([5.0, 6.0]).scatter_(0, m.tensor([1]), m.tensor(9.0)),
+            lambda m: m.tensor([5.0, 6.0]).scatter_(0, m.tensor(1), 7.0),
+            lambda m: m.tensor([5.0, 6.0]).scatter_add_(0, m.tensor(1), m.tensor(9.0)),
+            lambda m: m.zeros(2, 3).scatter_(0, m.tensor(1), m.tensor(9.0)),
+            lambda m: m.zeros(3).scatter_(0, m.tensor([0]), m.tensor([[1.0]])),
+            lambda m: m.tensor(5.0).index_add_(0, m.tensor(0), m.tensor(9.0)),
+            lambda m: m.tensor(5.0).index_add_(-1, m.tensor([0]), m.tensor(9.0)),
+            lambda m: m.tensor(5.0).index_add_(0, m.tensor([0]), m.tensor([9.0])),
+            lambda m: m.tensor(5.0).index_add_(0, m.tensor(0), m.tensor([9.0])),
+            lambda m: m.tensor(5.0).index_add_(0, m.tensor([0, 0]), m.tensor([9.0, 8.0])),
+            lambda m: m.tensor(5.0).index_add_(0, m.tensor([0, 0]), m.tensor(9.0)),
+            lambda m: m.tensor(5.0).index_add_(0, m.tensor([1]), m.tensor(9.0)),
+            lambda m: m.tensor(5.0).index_add_(1, m.tensor([0]), m.tensor(9.0)),
+            lambda m: m.tensor([5.0, 6.0]).index_add_(0, m.tensor(1), m.tensor(9.0)),
+            lambda m: m.tensor([5.0, 6.0]).index_add_(0, m.tensor(1), m.tensor([9.0])),
+            lambda m: m.tensor([5.0, 6.0]).index_add_(0, m.tensor([1]), m.tensor(9.0)),
+            lambda m: m.tensor([5.0, 6.0]).index_add_(0, m.tensor([1, 0]), m.tensor(9.0)),
+            lambda m: m.zeros(2, 3).index_add_(0, m.tensor(1), m.grid(3)),
+            lambda m: m.zeros(2, 3).index_add_(0, m.tensor(1), m.grid(1, 3)),
+            lambda m: m.zeros(2, 3).index_add_(0, m.tensor([1]), m.grid(3)),
+            lambda m: m.zeros(2, 3).index_add_(1, m.tensor(1), m.grid(2)),
+            lambda m: m.zeros(2, 3).index_add_(1, m.tensor(1), m.grid(2, 1)),
+        ]
+        for case in table:
+            same(case, device)
+
+    def test_an_index_with_no_elements_skips_the_checks(self, device):
+        """PyTorch skips the dtype, the number of axes, and the sizes of an empty index
+        in the scatters. `index_add_` keeps every check."""
+        none = dd.int64
+        table = [
+            lambda m: m.grid(3, 4).scatter_(0, m.zeros(0, dtype=none), m.zeros(0)),
+            lambda m: m.grid(3, 4).scatter_(0, m.zeros(0, dtype=none), m.zeros(3, 4)),
+            lambda m: m.grid(3, 4).scatter_(0, m.zeros(0, 5, dtype=none), m.zeros(1)),
+            lambda m: m.grid(3, 4).scatter_(0, m.zeros(0), m.zeros(3, 4)),
+            lambda m: m.grid(3, 4).scatter_(0, m.zeros(0, dtype=none), m.zeros(3, 4, dtype=none)),
+            lambda m: m.grid(3, 4).scatter_(0, m.zeros(0, dtype=none), 2.0),
+            lambda m: m.grid(3, 4).scatter_(5, m.zeros(0, dtype=none), m.zeros(3, 4)),
+            lambda m: m.grid(3, 4).scatter_add_(0, m.zeros(0, dtype=none), m.zeros(0)),
+            lambda m: m.grid(3, 4).scatter_add_(0, m.zeros(0, 5, 2, dtype=none), m.zeros(1)),
+            lambda m: m.grid(3, 4).scatter_add_(0, m.zeros(0), m.zeros(3, 4)),
+            lambda m: m.grid(3, 4).scatter_add_(
+                0, m.zeros(0, dtype=none), m.zeros(3, 4, dtype=none)
+            ),
+            lambda m: m.zeros(1).expand(3).scatter_(0, m.zeros(0, dtype=none), m.zeros(3)),
+            lambda m: m.grid(3, 4).scatter_(0, m.zeros(0, dtype=none), m.zeros(0))._version,
+            lambda m: m.grid(3, 4).index_add_(0, m.zeros(0, dtype=none), m.zeros(0, 4)),
+            lambda m: m.grid(3, 4).index_add_(0, m.zeros(0), m.zeros(0, 4)),
+            lambda m: m.grid(3, 4).index_add_(0, m.zeros(0, dtype=none), m.zeros(0, 5)),
+            lambda m: m.grid(3, 4).index_add_(0, m.zeros(0, dtype=none), m.zeros(0)),
+            lambda m: m.grid(3, 4).index_add_(0, m.zeros(0, dtype=none), m.zeros(2, 4)),
+            lambda m: m.grid(3, 4).index_add_(0, m.zeros(0, dtype=none), m.zeros(0, 4, dtype=none)),
+            lambda m: m.grid(3, 4).index_add_(1, m.zeros(0, dtype=none), m.zeros(3, 0))._version,
+        ]
+        for case in table:
+            same(case, device)
+
+    def test_scatter_arguments(self, device):
+        nan = float("nan")
+        idx = dd.int64
+        table = [
+            lambda m: m.zeros(3).scatter_add_(0, m.tensor([0]), 1.0),
+            lambda m: m.zeros(3).scatter_add_(0, m.tensor([0]), True),
+            lambda m: m.zeros(3).scatter_(0, m.tensor([0]), True),
+            lambda m: m.zeros(3).scatter_(0, m.tensor([0]), [1.0]),
+            lambda m: m.zeros(3).scatter_(0, m.tensor([0]), None),
+            lambda m: m.zeros(3).scatter_(0, [0], 1.0),
+            lambda m: m.zeros(3).scatter_(0.0, m.tensor([0]), 1.0),
+            lambda m: m.zeros(3).scatter_(True, m.tensor([0]), 1.0),
+            lambda m: m.zeros(3).scatter_(m.tensor(0), m.tensor([0]), 1.0),
+            lambda m: m.zeros(3).scatter_(0, m.tensor([0]), 1e40),
+            lambda m: m.zeros(3, dtype=idx).scatter_(0, m.tensor([0]), nan),
+            lambda m: m.zeros(3, dtype=idx).scatter_(0, m.tensor([0]), 2.5),
+            lambda m: m.zeros(3, 4).scatter_add_(0, m.zeros(2, 2, dtype=idx), m.grid(3)),
+            lambda m: m.zeros(3, 4).scatter_add_(0, m.zeros(2, 2, dtype=idx), m.grid(1)),
+            lambda m: m.zeros(3, 4).scatter_(0, m.zeros(2, 2, dtype=idx), m.grid(3)),
+            lambda m: m.zeros(3, 4).scatter_(0, m.zeros(1, 1, dtype=idx), m.tensor(1.0)),
+            lambda m: m.zeros(3, 4).scatter_(0, m.zeros(2, 2, dtype=idx), m.tensor(1.0)),
+            lambda m: m.zeros(3, 4).scatter_(0, m.zeros(2, 2, dtype=idx), m.grid(2, 2, 2)),
+            lambda m: m.zeros(3, 4).scatter_(0, m.zeros(2, 2, 1, dtype=idx), m.grid(2, 2, 1)),
+            lambda m: m.zeros(3, 4).scatter_(0, m.zeros(2, dtype=idx), m.grid(2)),
+            lambda m: m.zeros(3, 4).scatter_(0, m.zeros(2, 5, dtype=idx), m.grid(2, 5)),
+            lambda m: m.zeros(3, 4).scatter_(1, m.zeros(4, 2, dtype=idx), m.grid(4, 2)),
+            lambda m: m.zeros(3, 4).scatter_(0, m.zeros(7, 4, dtype=idx), m.grid(7, 4)),
+            lambda m: m.zeros(3, 4).scatter_(0, m.zeros(2, 2, dtype=idx), m.grid(2, 1)),
+            lambda m: m.zeros(3, 4).scatter_(0, m.zeros(2, 2, dtype=idx), m.grid(1, 2)),
+            lambda m: m.zeros(3, 4).scatter_(0, m.zeros(2, 2), m.grid(2, 2)),
+            lambda m: m.zeros(3, 4).scatter_(0, m.zeros(2, 2, dtype=dd.bool), m.grid(2, 2)),
+            lambda m: m.zeros(3, 4).scatter_(0, m.tensor([[3]]), m.grid(1, 1)),
+            lambda m: m.zeros(3, 4).scatter_(0, m.tensor([[-1]]), m.grid(1, 1)),
+            lambda m: m.zeros(3, 4).scatter_(0, m.tensor([[2, 0]]), m.grid(2, 3, dtype=idx)),
+        ]
+        for case in table:
+            same(case, device)
+
+    def test_index_add_arguments(self, device):
+        """`source` has exactly the shape of `self` off `dim`: nothing broadcasts."""
+        idx = dd.int64
+        table = [
+            lambda m: m.zeros(3, 4).index_add_(0, m.tensor([1]), m.tensor([[1.0]])),
+            lambda m: m.zeros(3, 4).index_add_(0, m.tensor([1]), m.grid(1, 4)),
+            lambda m: m.zeros(3, 4).index_add_(0, m.tensor([1]), m.grid(1, 5)),
+            lambda m: m.zeros(3, 4).index_add_(0, m.tensor([1]), m.grid(1, 3)),
+            lambda m: m.zeros(3, 4).index_add_(1, m.tensor([1]), m.grid(1, 1)),
+            lambda m: m.zeros(3, 4).index_add_(1, m.tensor([1, 1]), m.grid(1, 2)),
+            lambda m: m.zeros(3, 4).index_add_(0, m.tensor([1, 2]), m.grid(1, 4)),
+            lambda m: m.zeros(3, 4).index_add_(0, m.tensor([1]), m.grid(2, 4)),
+            lambda m: m.zeros(3, 4).index_add_(0, m.tensor([1]), m.grid(1, 4, 1)),
+            lambda m: m.zeros(3, 4).index_add_(0, m.tensor([1]), m.grid(4)),
+            lambda m: m.zeros(3, 4).index_add_(0, m.tensor([1]), 2.0),
+            lambda m: m.zeros(3, 4).index_add_(0, [1], m.grid(1, 4)),
+            lambda m: m.zeros(3, 4).index_add_(0, m.tensor([[1]]), m.grid(1, 4)),
+            lambda m: m.zeros(3, 4).index_add_(0, m.tensor([[0, 1]]), m.grid(2, 4)),
+            lambda m: m.zeros(3, 4).index_add_(0, m.tensor([1.0]), m.grid(1, 4)),
+            lambda m: m.zeros(3, 4).index_add_(0, m.tensor([True]), m.grid(1, 4)),
+            lambda m: m.zeros(3, 4).index_add_(0, m.tensor([1]), m.grid(1, 4, dtype=idx)),
+            lambda m: m.zeros(3, 4).index_add_(2, m.tensor([0]), m.grid(1, 4)),
+            lambda m: m.zeros(3, 4).index_add_(True, m.tensor([0]), m.grid(1, 4)),
+            lambda m: m.zeros(3, 4).index_add_(m.tensor(-2), m.tensor([0]), m.grid(1, 4)),
+        ]
+        for case in table:
+            same(case, device)
+        d = dd.zeros(3, 4, device=device)
+        with pytest.raises(RuntimeError, match="source tensor shape must match"):
+            d.index_add_(0, dd.tensor([1], device=device), dd.tensor([[1.0]], device=device))
+        assert d._version == 0 and d.sum().item() == 0.0
+
+    def test_index_add_out_of_range(self, device):
+        """PyTorch's kernels disagree on the error: RuntimeError when `dim` is the first or
+        the last of two or more axes, IndexError otherwise."""
+        rng = random.Random(149)
+        for shape in [(3,), (3, 4), (2, 3, 4), (2, 3, 4, 5), (1, 4), (3, 1)]:
+            for dim in range(-len(shape), len(shape)):
+                part = list(shape)
+                part[dim] = 1
+                for bad in (99, -1):
+                    for d, t in layouts(rng, shape, device=device):
+                        for source, tsource in layouts(rng, part, device=device):
+                            index, tindex = dd.tensor([bad], device=device), torch.tensor([bad])
+                            before = d.tolist()
+                            assert (
+                                both(
+                                    lambda: d.index_add_(dim, index, source),
+                                    lambda: t.index_add_(dim, tindex, tsource),
+                                )
+                                is None
+                            )
+                            assert d.tolist() == before and d._version == 0
+        same(lambda m: m.tensor(5.0).index_add_(0, m.tensor([1]), m.tensor(9.0)), device)
 
 
-class TestL26JoinSplit:
+class TestL28JoinSplit:
     lesson = "dyad-join-split"
+
+    def test_cat_of_nothing_but_empty_1d_tensors(self, device):
+        """A tensor of shape (0,) is left out. When nothing is left, `dim` is not checked."""
+        table = [
+            lambda m: m.cat([m.zeros(0), m.zeros(0)], 1),
+            lambda m: m.cat([m.zeros(0)], 5),
+            lambda m: m.cat([m.zeros(0), m.zeros(0)], -1),
+            lambda m: m.cat([m.zeros(0), m.zeros(0)], -5),
+            lambda m: m.cat((m.zeros(0, dtype=dd.int64), m.zeros(0)), 1),
+            lambda m: m.cat([m.zeros(0, dtype=dd.bool), m.zeros(0, dtype=dd.int64)], 3),
+            lambda m: m.cat([m.zeros(0), m.zeros(2, 3)], 1),
+            lambda m: m.cat([m.zeros(0), m.zeros(2, 3)], 2),
+            lambda m: m.cat([m.zeros(0), m.zeros(3)], 1),
+            lambda m: m.cat([m.zeros(3), m.zeros(0)], 1),
+            lambda m: m.cat([m.zeros(0, 3), m.zeros(0, 3)], 5),
+            lambda m: m.cat([m.zeros(0), m.zeros(0, 3)], 1),
+            lambda m: m.cat([m.zeros(0), m.tensor(1.0)]),
+            lambda m: m.cat([m.zeros(0), m.zeros(0)], 1.0),
+            lambda m: m.cat([m.zeros(0), m.zeros(0)], None),
+            lambda m: m.cat([m.zeros(0), m.zeros(0)], True),
+        ]
+        for case in table:
+            result_ok(same(case, device))
+
+    def test_split_sizes(self, device):
+        table = [
+            lambda m: m.grid(7).split([8, -1]),
+            lambda m: m.grid(7).split([-1, 8]),
+            lambda m: m.grid(7).split([7, 0]),
+            lambda m: m.grid(7).split([3, 4.0]),
+            lambda m: m.grid(4).split([3, True]),
+            lambda m: m.grid(7).split(True),
+            lambda m: m.grid(7).split(2.0),
+            lambda m: m.grid(7).split(m.tensor(2)),
+            lambda m: m.grid(7).split(m.tensor([3, 4])),
+            lambda m: m.grid(7).split([m.tensor(3), m.tensor(4)]),
+            lambda m: m.grid(7).split(split_size=2),
+            lambda m: m.grid(7).split(split_size_or_sections=2),
+            lambda m: m.grid(7).split(2, dim=0),
+            lambda m: m.grid(7).split(2, 0.0),
+            lambda m: m.grid(7).split(2, True),
+            lambda m: m.grid(7).split(2, m.tensor(0)),
+            lambda m: m.grid(7).split(None),
+            lambda m: m.grid(7).split("a"),
+            lambda m: m.grid(7).split((3, 4)),
+            lambda m: m.grid(7).split(-1),
+            lambda m: m.grid(7).split(0),
+            lambda m: m.grid(7).split([]),
+            lambda m: m.tensor(1.0).split(1),
+            lambda m: m.grid(7).chunk(2.0),
+            lambda m: m.grid(7).chunk(True),
+            lambda m: m.grid(7).chunk(m.tensor(2)),
+            lambda m: m.grid(7).chunk(2, True),
+            lambda m: m.grid(7).chunk(2, m.tensor(0)),
+            lambda m: m.grid(7).unbind(True),
+            lambda m: m.grid(7).unbind(0.0),
+            lambda m: m.grid(7).unbind(m.tensor(0)),
+        ]
+        for case in table:
+            same(case, device)
+
+    def test_arguments_of_the_wrong_type(self, device):
+        table = [
+            lambda m: m.cat(m.grid(2, 3)),
+            lambda m: m.cat(t for t in [m.grid(2, 3), m.grid(2, 3)]),
+            lambda m: m.cat([m.grid(2, 3), 1.0]),
+            lambda m: m.cat([m.grid(2, 3), [[1.0, 2.0, 3.0]]]),
+            lambda m: m.cat([m.grid(2, 3), None]),
+            lambda m: m.cat(None),
+            lambda m: m.cat({1: m.grid(2, 3)}),
+            lambda m: m.cat((m.grid(2, 3), m.grid(2, 3))),
+            lambda m: m.cat([m.grid(2, 3), m.grid(2, 3)], 0.0),
+            lambda m: m.cat([m.grid(2, 3), m.grid(2, 3)], True),
+            lambda m: m.cat([m.grid(2, 3), m.grid(2, 3)], m.tensor(0)),
+            lambda m: m.cat([m.grid(2, 3), m.grid(2, 3)], m.tensor([0])),
+            lambda m: m.stack(m.grid(2, 3)),
+            lambda m: m.stack(t for t in [m.grid(2, 3), m.grid(2, 3)]),
+            lambda m: m.stack([m.grid(2, 3), 1.0]),
+            lambda m: m.stack([m.grid(2, 3), m.grid(2, 3)], 0.0),
+            lambda m: m.stack([m.grid(2, 3), m.grid(2, 3)], True),
+            lambda m: m.stack([m.grid(2, 3), m.grid(2, 3)], m.tensor(1)),
+            lambda m: m.stack((m.grid(2, 3), m.grid(2, 3))),
+        ]
+        for case in table:
+            result_ok(same(case, device))
 
     def test_cat_and_stack(self, device):
         rng = random.Random(140)
@@ -3130,7 +4485,7 @@ class TestL26JoinSplit:
                 assert len(d.split(1)) == len(d.unbind()) == shape[0]
 
 
-class TestL27Devices:
+class TestL29Devices:
     lesson = "dyad-devices"
 
     def test_registry(self):
@@ -3371,7 +4726,7 @@ def rnn_inputs(seed, B, T, D, H, vocab, scale=1.0):
     return weights, tokens, targets, normal(B, H)
 
 
-class TestL28ForwardPass:
+class TestL30ForwardPass:
     lesson = "dyad-forward-pass"
 
     @pytest.mark.parametrize("dtype", DTYPES)
@@ -3382,7 +4737,9 @@ class TestL28ForwardPass:
             axes = range(-len(shape), len(shape))
             dims = [*axes, *itertools.combinations(axes, 2), tuple(range(len(shape))), (), 0, -1]
             for dim, keepdim in itertools.product(dims, (False, True)):
-                result_ok(both(lambda: d.logsumexp(dim, keepdim), lambda: t.logsumexp(dim, keepdim)))
+                result_ok(
+                    both(lambda: d.logsumexp(dim, keepdim), lambda: t.logsumexp(dim, keepdim))
+                )
         assert both(lambda: d.logsumexp(), lambda: t.logsumexp()) is None
 
     def test_logsumexp_does_not_overflow(self, device):
@@ -3390,7 +4747,10 @@ class TestL28ForwardPass:
         data = [[1000.0, 1000.0, 999.0], [-1000.0, -1001.0, -1000.0], [-inf, -inf, -inf]]
         data += [[inf, 1.0, -inf], [nan, 1.0, 2.0], [-inf, 0.0, 700.0], [89.0, 88.0, 0.0]]
         for dtype in FLOATS:
-            d, t = dd.tensor(data, dtype=dtype, device=device), torch.tensor(data, dtype=TORCH[dtype])
+            d, t = (
+                dd.tensor(data, dtype=dtype, device=device),
+                torch.tensor(data, dtype=TORCH[dtype]),
+            )
             for dim in (0, 1, (0, 1)):
                 result_ok((d.logsumexp(dim), t.logsumexp(dim)))
                 result_ok((d.logsumexp(dim, keepdim=True), t.logsumexp(dim, keepdim=True)))
@@ -3466,10 +4826,12 @@ LESSONS = {
         TestL21Argmax,
         TestL22Matmul,
         TestL23IndexTensors,
-        TestL24Gather,
-        TestL25IndexPut,
-        TestL26JoinSplit,
-        TestL27Devices,
-        TestL28ForwardPass,
+        TestL24IndexMasks,
+        TestL25Gather,
+        TestL26IndexPut,
+        TestL27Scatter,
+        TestL28JoinSplit,
+        TestL29Devices,
+        TestL30ForwardPass,
     )
 }

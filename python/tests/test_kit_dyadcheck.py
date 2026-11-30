@@ -256,9 +256,43 @@ def test_both_fails_when_only_one_raises_or_the_kinds_differ(dd):
     assert error.message.startswith("p: expected RuntimeError, got IndexError; ")
     error = failure(lambda: dc.both(lambda: raises(ValueError), lambda: t, "p"))
     assert error.message.startswith("p: expected a result, got ValueError; ")
+
+
+def test_a_stub_is_told_from_the_not_implemented_error_of_pytorch(dd):
+    """A stub is `raise NotImplementedError` with no message. PyTorch's own
+    NotImplementedError has one, and a library may raise it as PyTorch does."""
+    d, t = dc.pair(dd, [[True, False]], "bool")
+
+    def stub():
+        raise NotImplementedError
+
+    def raises(kind):
+        raise kind("argmax(): does not support bool input")
+
+    assert dc.is_stub(NotImplementedError()) and not dc.is_stub(NotImplementedError("no"))
+    assert not dc.is_stub(RuntimeError()) and dc.error_kind(NotImplementedError("no")) is RuntimeError
     # A stub is never the right error, although NotImplementedError is a RuntimeError.
     with pytest.raises(NotImplementedError):
-        dc.both(lambda: raises(NotImplementedError), lambda: t.permute(0, 0), "p")
+        dc.both(stub, lambda: t.argmax(), "argmax()")
+    with pytest.raises(NotImplementedError):
+        dc.check_raises(stub, lambda: t.permute(0, 0), "permute(0, 0)")
+    with pytest.raises(NotImplementedError):
+        dc.both(stub, lambda: t, "x")
+    # With a message it is an error like any other, and of the kind RuntimeError.
+    with pytest.raises(NotImplementedError, match="does not support bool"):
+        t.argmax()
+    assert dc.both(lambda: raises(NotImplementedError), lambda: t.argmax(), "argmax()") is None
+    assert dc.both(lambda: raises(RuntimeError), lambda: t.argmax(), "argmax()") is None
+    assert dc.both(lambda: raises(NotImplementedError), lambda: t.permute(0, 0), "p") is None
+    assert dc.both(lambda: d.argmax(), lambda: t.argmax(), "argmax()") is None
+    dc.check_raises(lambda: d @ d.mT, lambda: t @ t.mT, "x @ x.mT")
+    error = failure(lambda: dc.both(lambda: raises(TypeError), lambda: t.argmax(), "argmax()"))
+    assert error.message.startswith("argmax(): expected RuntimeError, got TypeError; ")
+    error = failure(lambda: dc.both(lambda: raises(NotImplementedError), lambda: t, "x"))
+    assert error.message.startswith("x: expected a result, got NotImplementedError; ")
+    assert "dyad raises NotImplementedError: argmax(): does not support bool input" in error.detail
+    error = failure(lambda: dc.both(lambda: raises(NotImplementedError), lambda: t[5], "x[5]"))
+    assert error.message.startswith("x[5]: expected IndexError, got NotImplementedError; ")
 
 
 def test_the_testing_devices_are_built_on_the_library_under_test(dd):

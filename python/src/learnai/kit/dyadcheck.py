@@ -213,16 +213,18 @@ def _difference(got: Any, want: Any, tol: float, at: tuple[int, ...] = ()) -> tu
 def contiguity(x: Any) -> bool | None:
     """``x.is_contiguous()``, or None when the library does not have the method yet.
 
-    "Not yet" is a missing method and also one that raises ``NotImplementedError``:
-    the stub of the lesson that writes ``is_contiguous``. The cases of the lessons
-    before it then compare everything but contiguity, as they did before the stub was
-    put into the file.
+    "Not yet" is a missing method and also one that is a stub (``is_stub``): the stub
+    of the lesson that writes ``is_contiguous``. The cases of the lessons before it
+    then compare everything but contiguity, as they did before the stub was put into
+    the file.
     """
     if not hasattr(x, "is_contiguous"):
         return None
     try:
         return bool(x.is_contiguous())
-    except NotImplementedError:
+    except NotImplementedError as error:
+        if not is_stub(error):
+            raise
         return None
 
 
@@ -267,8 +269,14 @@ def _check_values(d: Any, t: Any, what: str, tol: float, rule: str | None) -> No
     state = f"{what}\n  dyad   {describe(d)}\n  torch  {describe(t)}\n"
     try:
         got = d.tolist()
-    except NotImplementedError:
-        raise
+    except NotImplementedError as error:
+        if is_stub(error):
+            raise
+        raise CheckFailure(
+            f"values after {what}: reading them raised NotImplementedError: {error}; "
+            f"{rule or RULES['values']}",
+            state,
+        ) from error
     except Exception as error:  # a wrong layout reads outside the storage
         raise CheckFailure(
             f"values after {what}: reading them raised {type(error).__name__}: {error}; "
@@ -404,8 +412,25 @@ def check_fresh(d: Any, what: str = "the operation", rule: str | None = None) ->
 _KINDS = (IndexError, ValueError, TypeError, RuntimeError)
 
 
+def is_stub(error: BaseException) -> bool:
+    """Whether ``error`` is the stub of a function not written yet.
+
+    A stub is ``raise NotImplementedError`` with nothing after it: the generated
+    starters and the hand-off lines of a chain have no other form. PyTorch raises
+    ``NotImplementedError`` too, always with a message (``argmax(): does not support
+    bool input``), and a library that raises what PyTorch raises gives a message as
+    well. So a ``NotImplementedError`` with no arguments is a stub, and one with a
+    message is an error like any other.
+    """
+    return isinstance(error, NotImplementedError) and not error.args
+
+
 def error_kind(error: BaseException) -> type:
-    """The class errors are compared by: Index, Value, Type, or RuntimeError; else Exception."""
+    """The class errors are compared by: Index, Value, Type, or RuntimeError; else Exception.
+
+    ``NotImplementedError`` is a ``RuntimeError`` in Python, and it is compared as
+    one: where PyTorch raises either, the library may raise either.
+    """
     for cls in _KINDS:
         if isinstance(error, cls):
             return cls
@@ -421,7 +446,10 @@ def both(
     """Run both calls. Return ``(d, t)``, or None when both raise the same kind of error.
 
     Fails when only one of them raises, or when they raise different kinds
-    (``error_kind``). A ``NotImplementedError`` from the library is never an answer.
+    (``error_kind``). A stub in the library (``is_stub``: a ``NotImplementedError``
+    with no message) is never an answer and is raised as it is. A
+    ``NotImplementedError`` with a message is an error like any other: it matches a
+    ``RuntimeError`` of PyTorch, of which PyTorch's own ``NotImplementedError`` is one.
     """
     torch_error = dyad_error = None
     d = t = None
@@ -431,9 +459,9 @@ def both(
         torch_error = error
     try:
         d = dyad_call()
-    except NotImplementedError:
-        raise
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:
+        if is_stub(error):
+            raise
         dyad_error = error
     because = rule or RULES["error"]
     if torch_error is not None:

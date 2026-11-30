@@ -78,11 +78,14 @@ class Device:
     A buffer is whatever the device wants it to be. It holds ``n`` elements of one
     dtype and it knows that dtype. Nothing outside the device looks inside a buffer.
 
-    Every ``View`` passed to one kernel call has the same shape. The front end has
-    already broadcast the operands (with stride 0) and cast them to the dtype the
-    operation computes in. A kernel never allocates and never returns a value. It
-    writes into the destination it was given. An int64 result outside the range of
-    int64 wraps around, as in C: a kernel does not raise for it.
+    Every ``View`` passed to one call of an elementwise kernel (``fill``, ``copy``,
+    ``unary``, ``binary``, ``where``, ``reduce``) has the same shape. The front end
+    has already broadcast the operands (with stride 0) and cast them to the dtype
+    the operation computes in. ``matmul`` takes three shapes that fit a matrix
+    product. ``take``, ``put``, and ``put_add`` take a whole buffer and two views
+    of one shape. A kernel never allocates and never returns a value. It writes
+    into the destination it was given. An int64 result outside the range of int64
+    wraps around, as in C: a kernel does not raise for it.
     """
 
     name = "device"
@@ -130,7 +133,10 @@ class Device:
         raise NotImplementedError
 
     def unary(self, op, dst, src):
-        """Set ``dst[i] = op(src[i])``. ``op`` is a key of ``UNARY_FUNCTIONS``."""
+        """Set ``dst[i] = op(src[i])``. ``op`` is a key of ``UNARY_FUNCTIONS``.
+
+        ``dst`` has the dtype of ``src``, or bool for ``isnan``.
+        """
         raise NotImplementedError
 
     def binary(self, op, dst, a, b):
@@ -164,11 +170,18 @@ class Device:
         raise NotImplementedError
 
     def put(self, dst_buffer, positions, src):
-        """Set ``dst_buffer[positions[i]] = src[i]``. For a repeated position the last wins."""
+        """Set ``dst_buffer[positions[i]] = src[i]``.
+
+        When a position repeats, its cell ends up holding one of the values written
+        to it. Which one is not specified: a device may write in any order.
+        """
         raise NotImplementedError
 
     def put_add(self, dst_buffer, positions, src):
-        """Add ``src[i]`` to ``dst_buffer[positions[i]]``. Repeated positions accumulate."""
+        """Add ``src[i]`` to ``dst_buffer[positions[i]]``. Repeated positions accumulate.
+
+        In a bool buffer the sum is a logical or.
+        """
         raise NotImplementedError
 
 
@@ -333,17 +346,74 @@ def _format_tensor(t):
 
 
 def _has_tensor_index(index):
-    """Whether an index tuple holds a list, a tuple, or an index tensor.
+    """Whether an index tuple holds a list, a tuple, a Python bool, or an index tensor.
 
     A list or a tuple inside the index is read as an index tensor, as in PyTorch:
-    ``x[(0, 1),]`` picks rows 0 and 1, while ``x[0, 1]`` is two integers. Every
-    tensor is an index tensor except a 0-d int64 tensor, which acts as an integer.
+    ``x[(0, 1),]`` picks rows 0 and 1, while ``x[0, 1]`` is two integers. A Python
+    bool is read as a 0-d bool mask. Every tensor is an index tensor except a 0-d
+    int64 tensor, which acts as an integer.
     """
     return any(
-        isinstance(item, (list, tuple))
+        isinstance(item, (list, tuple, builtins.bool))
         or (isinstance(item, Tensor) and not (item.ndim == 0 and item.dtype is int64))
         for item in index
     )
+
+
+def _index_tuple(index):
+    """The ``index`` of ``x[index]`` as a tuple of items, by PyTorch's rule.
+
+    A tuple is its items. A list is one item, an index tensor, unless it has fewer
+    than 32 items and one of them is a tensor, a list, a tuple, a string, a slice,
+    ``None``, or ``...``. Such a list is read as the tuple of its items, so
+    ``x[[0, [1, 2]]]`` is ``x[0, [1, 2]]`` and ``x[[[0, 1]]]`` is ``x[[0, 1],]``.
+    Anything else is one item.
+    """
+    if isinstance(index, tuple):
+        return index
+    if isinstance(index, list) and len(index) < 32:
+        for item in index:
+            if item is None or item is Ellipsis:
+                return tuple(index)
+            if isinstance(item, (Tensor, list, tuple, str, slice)):
+                return tuple(index)
+    return (index,)
+
+
+# ---- dyad-write-element (given) ----
+
+# The largest finite float32.
+_FLOAT32_MAX = (2.0 - 2.0**-23) * 2.0**127
+
+
+def _check_number(value, dtype, unpack=False):
+    """Raise where PyTorch refuses to store the Python number ``value`` as ``dtype``.
+
+    ``value`` must be a bool, an int, or a float: anything else raises
+    ``TypeError``. A float raises ``RuntimeError`` when ``dtype`` is int64 and the
+    float is a nan, an infinity, or outside the range of int64, and when ``dtype``
+    is float32 and the float is finite and beyond the largest float32. An int
+    outside the range of int64 raises ``ValueError`` with ``unpack``, which is how
+    ``x[index] = value`` reads a number. Without ``unpack`` (``fill_``, ``full``,
+    ``masked_fill``) it raises ``OverflowError`` when it is outside ``[0, 2**64)``
+    and ``RuntimeError`` when ``dtype`` is int64. Every other number passes: a
+    float is truncated toward zero for int64, and any nonzero number is true for
+    bool. Returns ``None``.
+    """
+    if not isinstance(value, (int, float)):
+        raise TypeError(f"can't assign a {type(value).__name__} to a {dtype.name} tensor")
+    if isinstance(value, float):
+        if dtype is int64 and not -(2.0**63) <= value < 2.0**63:
+            raise RuntimeError("value cannot be converted to type int64 without overflow")
+        if dtype is float32 and math.isfinite(value) and abs(value) > _FLOAT32_MAX:
+            raise RuntimeError("value cannot be converted to type float32 without overflow")
+    elif not -(2**63) <= value < 2**63:
+        if unpack:
+            raise ValueError("Overflow when unpacking long long")
+        if not 0 <= value < 2**64:
+            raise OverflowError("int too big to convert")
+        if dtype is int64:
+            raise RuntimeError("value cannot be converted to type int64 without overflow")
 
 
 # ---- dyad-storage-and-strides ----
@@ -490,20 +560,20 @@ class Tensor:
     def __getitem__(self, index):
         """Basic indexing: ``self[index]`` as a view of the same storage.
 
-        ``index`` is one item or a tuple of items: integers and slices with a step of
-        1 or more. Raises ``IndexError`` for an integer out of range, for more items
-        than axes, and for a float or any other object that is not an integer, and
-        ``ValueError`` for a step below 1. Two items differ from that: a string raises
-        ``TypeError``, as in PyTorch, and a Python bool raises ``IndexError`` (PyTorch
-        reads it as a mask, which dyad does not support).
+        ``index`` is one item or a tuple of items, as ``_index_tuple`` reads it:
+        integers and slices with a step of 1 or more. Raises ``IndexError`` for an
+        integer out of range, for more items than axes, and for a float or any other
+        object that is not an integer, and ``ValueError`` for a step below 1. A
+        string raises ``TypeError``, as in PyTorch.
 
         Two kinds of index belong to later lessons. Each is one line of this function,
         ``raise NotImplementedError`` until its lesson replaces it with a call of the
-        method it adds: an index that holds a list, a tuple, or a tensor other than a
-        0-d int64 tensor (lesson dyad-index-tensors), and an index that holds ``None``
-        or ``...`` (lesson dyad-index-newaxis). They are tested first, in that order.
+        method it adds: an index that holds a list, a tuple, a Python bool, or a
+        tensor other than a 0-d int64 tensor (lesson dyad-index-tensors), and an index
+        that holds ``None`` or ``...`` (lesson dyad-index-newaxis). They are tested
+        first, in that order.
         """
-        index = index if isinstance(index, tuple) else (index,)
+        index = _index_tuple(index)
         if _has_tensor_index(index):
             raise NotImplementedError  # dyad-index-tensors
         if any(item is None or item is Ellipsis for item in index):
@@ -520,10 +590,6 @@ class Tensor:
                 shape.append(len(range(start, stop, step)))
                 strides.append(self._strides[d] * step)
             else:
-                if isinstance(item, builtins.bool):
-                    raise IndexError(
-                        "a Python bool index is not supported in dyad (PyTorch reads it as a mask)"
-                    )
                 if isinstance(item, str):
                     raise TypeError("new(): invalid data type 'str'")
                 try:
@@ -554,17 +620,20 @@ class Tensor:
     def __setitem__(self, index, value):
         """``self[index] = value``: write through the view that ``index`` selects.
 
-        When ``self[index]`` is a 0-d view and ``value`` is a Python number, the number
-        is cast to the dtype and written to the storage at the view's offset, and the
-        storage's ``_version`` goes up by 1. An index that ``self[index]`` refuses
-        raises the same error here, and nothing is written.
+        ``index`` is read by ``_index_tuple``. When ``self[index]`` is a 0-d view and
+        ``value`` is a Python number, the number is cast to the dtype and written to
+        the storage at the view's offset, and the storage's ``_version`` goes up by
+        1. An index that ``self[index]`` refuses raises the same error here, and a
+        ``value`` that is not a tensor raises what ``_check_number(value, dtype,
+        unpack=True)`` raises. Nothing is written then.
 
         Three other paths belong to later lessons. Each is one line of this function,
         ``raise NotImplementedError`` until its lesson replaces it: an index that holds
-        a list, a tuple, or a tensor other than a 0-d int64 tensor (lesson
-        dyad-index-put), which is tested before anything else; a tensor ``value``
-        (lesson dyad-inplace copies it into the view); and a number for a view that
-        has axes (lesson dyad-inplace fills the view).
+        a list, a tuple, a Python bool, or a tensor other than a 0-d int64 tensor
+        (lesson dyad-index-put), which is tested before anything else; a tensor
+        ``value`` (lesson dyad-inplace copies it into the view); and a number for a
+        view that has axes (lesson dyad-inplace fills the view), which is tested after
+        ``_check_number``.
         """
         raise NotImplementedError
 
@@ -626,12 +695,17 @@ def tensor(data, dtype=None, device=None):
     gives float32. An empty list gives float32. With ``dtype``, every value is cast to
     it. ``device`` is ``None``, a registered name, or a ``Device``. The result owns a
     new storage of exactly its elements, with contiguous strides and offset 0. Ragged
-    nesting raises ``ValueError`` or ``TypeError``. An int outside the range of int64
-    raises ``ValueError`` when the dtype is int64.
+    nesting raises ``ValueError`` or ``TypeError``. When the dtype is int64, an int
+    outside the range of int64 raises ``ValueError``, and a float that is a nan, an
+    infinity, or outside that range raises ``RuntimeError``.
     """
     shape, flat = _flatten_nested(data)
     if dtype is None:
         dtype = max(map(_scalar_dtype, flat), key=lambda d: d.category, default=float32)
     if dtype is int64 and any(isinstance(v, int) and not -(2**63) <= v < 2**63 for v in flat):
         raise ValueError("Overflow when unpacking long long")
+    if dtype is int64 and any(
+        isinstance(v, float) and not -(2.0**63) <= v < 2.0**63 for v in flat
+    ):
+        raise RuntimeError("value cannot be converted to type int64 without overflow")
     return Tensor(Storage(_find_device(device), dtype, values=flat), shape)

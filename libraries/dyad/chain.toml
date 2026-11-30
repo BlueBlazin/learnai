@@ -33,17 +33,22 @@
 # Where a wrapper is the mirror of a piece and shows its whole body (`min` for `max`,
 # `any` for `all`, `argmin` for `argmax`), both stay pieces.
 #
-# Hand-off lines. Four functions hand off to a later lesson in simple statements that
+# Hand-off lines. Five functions hand off to a later lesson in simple statements that
 # end with that lesson's id as a comment (`return self._getitem_tensors(index)
 # # dyad-index-tensors`):
 #
 #   Tensor.__getitem__   to dyad-index-newaxis (an index with `None` or `...`) and to
-#                        dyad-index-tensors (an index with a list, a tuple, or a tensor)
+#                        dyad-index-tensors (an index with a list, a tuple, a Python
+#                        bool, or a tensor)
 #   Tensor.__setitem__   (of dyad-write-element) to dyad-inplace (a tensor value, which
 #                        goes to `_copy_to`; a number into a view that has axes) and
-#                        to dyad-index-put (an index with a list or a tensor)
+#                        to dyad-index-put (an index with a list, a tuple, a Python
+#                        bool, or a tensor)
 #   _binary_op           to dyad-comparisons (the dtype rule of the comparisons and of
 #                        the logical operators: two lines)
+#   _split_index         (of dyad-index-tensors) to dyad-index-masks (an index with a
+#                        bool mask, a Python bool, a list, or a tuple, which
+#                        `_expand_masks` rewrites into int64 index tensors)
 #   Tensor.to            to dyad-devices
 #
 # In the reference and starter of every lesson before the marked one, such a line is
@@ -67,13 +72,48 @@
 #   _scalar_dtype               dyad-from-nested-lists, used by dyad-factories, dyad-dtypes
 #   Tensor._make_view           dyad-index-views, used by every lesson that makes views
 #   strided_positions           dyad-strided-loop, used by the kernels of every later lesson
-#   _check_no_internal_overlap  dyad-overlap, used by dyad-inplace, dyad-index-put
-#   _check_no_partial_overlap   dyad-overlap, used by dyad-inplace
+#   _check_no_internal_overlap  dyad-overlap, used by dyad-inplace, dyad-scatter
+#   _check_no_partial_overlap   dyad-overlap, used by dyad-inplace, and by the given
+#                               `_check_no_overlap` of dyad-index-put
+#   _is_non_overlapping_and_dense  dyad-overlap, used by the given `_check_no_overlap`
+#   _reduction_dims             dyad-reductions, used by dyad-argmax (through `amax`)
+#   _arg_reduce                 dyad-argmax, used by `max` and `min` of the same lesson
 #   _checked_index              dyad-index-tensors, used by dyad-gather
 #   _axis_positions             dyad-index-tensors, used by dyad-gather
-#   _split_index                dyad-index-tensors, used by dyad-index-put
+#   _split_index                dyad-index-tensors, extended by dyad-index-masks, used
+#                               by dyad-index-put
 #   _index_positions            dyad-index-tensors, used by dyad-index-put
-#   _positions_along            dyad-gather, used by dyad-index-put
+#   _positions_along            dyad-gather, used by dyad-scatter
+#   _index_put                  dyad-index-put, used by `_setitem_tensors` and
+#                               `index_put_` of the same lesson
+#   _copy_to                    dyad-inplace, called by `Tensor.__setitem__` (a
+#                               hand-off line of dyad-write-element)
+#
+# Given helpers that several lessons call (complete in every starter from their lesson
+# on, so a learner's file has them unchanged):
+#
+#   _index_tuple        dyad-index-views: reads the index of `x[index]` as a tuple, by
+#                       PyTorch's rule for a list as the whole index
+#   _has_tensor_index   dyad-index-views: whether an index goes to the tensor path
+#   _check_number       dyad-write-element: the Python numbers PyTorch refuses to store
+#                       in a dtype; used by `__setitem__`, `full`, `where`,
+#                       `masked_fill`, `fill_`, `_setitem_tensors`, `_scatter`
+#   _is_int, _normalize_dim   dyad-permute-squeeze: what counts as an int argument (a
+#                       Python int that is not a bool, or a 0-d int64 tensor)
+#   _wrap_int64, _BITWISE     dyad-elementwise
+#   _NO_DIM             dyad-reductions: "this argument was not passed", the default of
+#                       `dim` and `keepdim` in `sum`, `prod`, `mean`, and of the
+#                       arguments of `max` and `min`
+#   Tensor.isnan        dyad-argmax
+#   _check_tensor       dyad-matmul: TypeError for an argument that is not a tensor;
+#                       used by every later lesson that takes a tensor argument
+#   _is_mask_or_list    dyad-index-tensors: the index items that dyad-index-masks owns
+#   _check_tensor_list  dyad-index-put: TypeError unless a list or tuple of tensors;
+#                       used by `index_put_`, `cat`, `stack`
+#   _check_no_overlap   dyad-index-put: PyTorch's overlap test for a write through
+#                       index tensors; used by dyad-scatter too
+#   _check_scatter_shapes, _check_index_add   dyad-scatter: PyTorch's checks of the
+#                       shapes of a scatter and of the arguments of `index_add_`
 
 id = "dyad"
 module = "dyad"
@@ -125,7 +165,7 @@ pieces = [
 ]
 extends = []
 given = [
-    "_has_tensor_index",
+    "_has_tensor_index", "_index_tuple",
 ]
 
 [[lesson]]
@@ -136,7 +176,9 @@ pieces = [
     "Tensor._version", "Tensor.__setitem__",
 ]
 extends = []
-given = []
+given = [
+    "_FLOAT32_MAX", "_check_number",
+]
 
 [[lesson]]
 id = "dyad-index-newaxis"
@@ -159,7 +201,7 @@ pieces = [
 ]
 extends = []
 given = [
-    "_normalize_dim", "_unpack",
+    "_is_int", "_normalize_dim", "_unpack",
 ]
 
 [[lesson]]
@@ -247,7 +289,7 @@ pieces = [
 extends = []
 given = [
     "_div", "_pow", "_exp", "_log", "_sqrt", "_maximum", "_minimum", "_wrap_int64", "UNARY_FUNCTIONS",
-    "BINARY_FUNCTIONS", "_COMPARISONS", "_LOGICAL", "_common_device", "_is_bool", "maximum",
+    "BINARY_FUNCTIONS", "_COMPARISONS", "_LOGICAL", "_BITWISE", "_common_device", "_is_bool", "maximum",
     "minimum", "Tensor.__radd__", "Tensor.__mul__", "Tensor.__rmul__", "Tensor.__truediv__",
     "Tensor.__rtruediv__", "Tensor.__rpow__", "Tensor.abs", "Tensor.log", "Tensor.sqrt",
     "Tensor.tanh", "Tensor.maximum", "Tensor.minimum",
@@ -329,7 +371,7 @@ pieces = [
 ]
 extends = []
 given = [
-    "MaxResult", "MinResult",
+    "MaxResult", "MinResult", "Tensor.isnan",
 ]
 
 [[lesson]]
@@ -340,7 +382,9 @@ pieces = [
     "matmul", "PythonDevice.matmul", "Tensor.matmul", "Tensor.__matmul__",
 ]
 extends = []
-given = []
+given = [
+    "_check_tensor",
+]
 
 [[lesson]]
 id = "dyad-index-tensors"
@@ -352,6 +396,20 @@ pieces = [
 ]
 extends = [
     "Tensor.__getitem__",
+]
+given = [
+    "_is_mask_or_list",
+]
+
+[[lesson]]
+id = "dyad-index-masks"
+order = 225
+title = "Masks and Lists as Indices"
+pieces = [
+    "_list_index", "_expand_masks",
+]
+extends = [
+    "_split_index",
 ]
 given = []
 
@@ -370,13 +428,27 @@ id = "dyad-index-put"
 order = 240
 title = "Writing with Index Tensors"
 pieces = [
-    "_scatter", "PythonDevice.put", "PythonDevice.put_add", "Tensor._setitem_tensors",
-    "Tensor.scatter_", "Tensor.scatter_add_", "Tensor.index_add_",
+    "PythonDevice.put", "PythonDevice.put_add", "_index_put", "Tensor._setitem_tensors",
+    "Tensor.index_put_",
 ]
 extends = [
     "Tensor.__setitem__",
 ]
-given = []
+given = [
+    "_check_tensor_list", "_check_no_overlap",
+]
+
+[[lesson]]
+id = "dyad-scatter"
+order = 245
+title = "`scatter_` and `index_add_`"
+pieces = [
+    "_scatter", "Tensor.scatter_", "Tensor.scatter_add_", "Tensor.index_add_",
+]
+extends = []
+given = [
+    "_check_scatter_shapes", "_check_index_add",
+]
 
 [[lesson]]
 id = "dyad-join-split"

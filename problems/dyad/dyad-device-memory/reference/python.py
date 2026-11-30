@@ -76,11 +76,14 @@ class Device:
     A buffer is whatever the device wants it to be. It holds ``n`` elements of one
     dtype and it knows that dtype. Nothing outside the device looks inside a buffer.
 
-    Every ``View`` passed to one kernel call has the same shape. The front end has
-    already broadcast the operands (with stride 0) and cast them to the dtype the
-    operation computes in. A kernel never allocates and never returns a value. It
-    writes into the destination it was given. An int64 result outside the range of
-    int64 wraps around, as in C: a kernel does not raise for it.
+    Every ``View`` passed to one call of an elementwise kernel (``fill``, ``copy``,
+    ``unary``, ``binary``, ``where``, ``reduce``) has the same shape. The front end
+    has already broadcast the operands (with stride 0) and cast them to the dtype
+    the operation computes in. ``matmul`` takes three shapes that fit a matrix
+    product. ``take``, ``put``, and ``put_add`` take a whole buffer and two views
+    of one shape. A kernel never allocates and never returns a value. It writes
+    into the destination it was given. An int64 result outside the range of int64
+    wraps around, as in C: a kernel does not raise for it.
     """
 
     name = "device"
@@ -128,7 +131,10 @@ class Device:
         raise NotImplementedError
 
     def unary(self, op, dst, src):
-        """Set ``dst[i] = op(src[i])``. ``op`` is a key of ``UNARY_FUNCTIONS``."""
+        """Set ``dst[i] = op(src[i])``. ``op`` is a key of ``UNARY_FUNCTIONS``.
+
+        ``dst`` has the dtype of ``src``, or bool for ``isnan``.
+        """
         raise NotImplementedError
 
     def binary(self, op, dst, a, b):
@@ -162,11 +168,18 @@ class Device:
         raise NotImplementedError
 
     def put(self, dst_buffer, positions, src):
-        """Set ``dst_buffer[positions[i]] = src[i]``. For a repeated position the last wins."""
+        """Set ``dst_buffer[positions[i]] = src[i]``.
+
+        When a position repeats, its cell ends up holding one of the values written
+        to it. Which one is not specified: a device may write in any order.
+        """
         raise NotImplementedError
 
     def put_add(self, dst_buffer, positions, src):
-        """Add ``src[i]`` to ``dst_buffer[positions[i]]``. Repeated positions accumulate."""
+        """Add ``src[i]`` to ``dst_buffer[positions[i]]``. Repeated positions accumulate.
+
+        In a bool buffer the sum is a logical or.
+        """
         raise NotImplementedError
 
 

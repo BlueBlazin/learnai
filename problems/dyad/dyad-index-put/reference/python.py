@@ -79,11 +79,14 @@ class Device:
     A buffer is whatever the device wants it to be. It holds ``n`` elements of one
     dtype and it knows that dtype. Nothing outside the device looks inside a buffer.
 
-    Every ``View`` passed to one kernel call has the same shape. The front end has
-    already broadcast the operands (with stride 0) and cast them to the dtype the
-    operation computes in. A kernel never allocates and never returns a value. It
-    writes into the destination it was given. An int64 result outside the range of
-    int64 wraps around, as in C: a kernel does not raise for it.
+    Every ``View`` passed to one call of an elementwise kernel (``fill``, ``copy``,
+    ``unary``, ``binary``, ``where``, ``reduce``) has the same shape. The front end
+    has already broadcast the operands (with stride 0) and cast them to the dtype
+    the operation computes in. ``matmul`` takes three shapes that fit a matrix
+    product. ``take``, ``put``, and ``put_add`` take a whole buffer and two views
+    of one shape. A kernel never allocates and never returns a value. It writes
+    into the destination it was given. An int64 result outside the range of int64
+    wraps around, as in C: a kernel does not raise for it.
     """
 
     name = "device"
@@ -131,7 +134,10 @@ class Device:
         raise NotImplementedError
 
     def unary(self, op, dst, src):
-        """Set ``dst[i] = op(src[i])``. ``op`` is a key of ``UNARY_FUNCTIONS``."""
+        """Set ``dst[i] = op(src[i])``. ``op`` is a key of ``UNARY_FUNCTIONS``.
+
+        ``dst`` has the dtype of ``src``, or bool for ``isnan``.
+        """
         raise NotImplementedError
 
     def binary(self, op, dst, a, b):
@@ -165,11 +171,18 @@ class Device:
         raise NotImplementedError
 
     def put(self, dst_buffer, positions, src):
-        """Set ``dst_buffer[positions[i]] = src[i]``. For a repeated position the last wins."""
+        """Set ``dst_buffer[positions[i]] = src[i]``.
+
+        When a position repeats, its cell ends up holding one of the values written
+        to it. Which one is not specified: a device may write in any order.
+        """
         raise NotImplementedError
 
     def put_add(self, dst_buffer, positions, src):
-        """Add ``src[i]`` to ``dst_buffer[positions[i]]``. Repeated positions accumulate."""
+        """Add ``src[i]`` to ``dst_buffer[positions[i]]``. Repeated positions accumulate.
+
+        In a bool buffer the sum is a logical or.
+        """
         raise NotImplementedError
 
 
@@ -264,6 +277,8 @@ UNARY_FUNCTIONS = {
     "sqrt": _sqrt,
     "tanh": math.tanh,
     "logical_not": operator.not_,
+    "bitwise_not": operator.invert,
+    "isnan": math.isnan,
 }
 
 BINARY_FUNCTIONS = {
@@ -283,10 +298,21 @@ BINARY_FUNCTIONS = {
     "logical_and": operator.and_,
     "logical_or": operator.or_,
     "logical_xor": operator.xor,
+    "bitwise_and": operator.and_,
+    "bitwise_or": operator.or_,
+    "bitwise_xor": operator.xor,
 }
 
 _COMPARISONS = ("eq", "ne", "lt", "le", "gt", "ge")
 _LOGICAL = ("logical_and", "logical_or", "logical_xor")
+# What ``&``, ``|``, ``^``, and ``~`` compute on integers, by the name of what they
+# compute on bools.
+_BITWISE = {
+    "logical_and": "bitwise_and",
+    "logical_or": "bitwise_or",
+    "logical_xor": "bitwise_xor",
+    "logical_not": "bitwise_not",
+}
 
 # ---- dyad-strided-loop ----
 
@@ -493,7 +519,7 @@ class PythonDevice(Device):
         Each is walked by its own offset and strides, in row-major order of the
         index. An element of ``positions`` is a position in ``dst_buffer``, used as
         it is. Only the cells that ``positions`` names change. When a position
-        repeats, the value written last stays.
+        repeats, its cell ends up with one of the values written to it.
         """
         index, data = positions.buffer, src.buffer
         for pp, ps in zip(strided_positions(positions), strided_positions(src)):
@@ -503,13 +529,15 @@ class PythonDevice(Device):
         """See ``Device.put_add``. Like ``put``, but each value is added to its cell.
 
         A position that repeats takes every one of its values. An int64 sum outside
-        the range of int64 wraps around.
+        the range of int64 wraps around. In a bool buffer the sum is a logical or:
+        a cell is true when it was true or a true value was added to it.
         """
         index, data = positions.buffer, src.buffer
+        is_bool = dst_buffer.typecode == bool.typecode
         for pp, ps in zip(strided_positions(positions), strided_positions(src)):
             value = dst_buffer[index[pp]] + data[ps]
             try:
-                dst_buffer[index[pp]] = value
+                dst_buffer[index[pp]] = value > 0 if is_bool else value
             except OverflowError:  # an int64 result out of range wraps around
                 dst_buffer[index[pp]] = _wrap_int64(value)
 
@@ -623,29 +651,101 @@ def _format_tensor(t):
 
 
 def _has_tensor_index(index):
-    """Whether an index tuple holds a list, a tuple, or an index tensor.
+    """Whether an index tuple holds a list, a tuple, a Python bool, or an index tensor.
 
     A list or a tuple inside the index is read as an index tensor, as in PyTorch:
-    ``x[(0, 1),]`` picks rows 0 and 1, while ``x[0, 1]`` is two integers. Every
-    tensor is an index tensor except a 0-d int64 tensor, which acts as an integer.
+    ``x[(0, 1),]`` picks rows 0 and 1, while ``x[0, 1]`` is two integers. A Python
+    bool is read as a 0-d bool mask. Every tensor is an index tensor except a 0-d
+    int64 tensor, which acts as an integer.
     """
     return any(
-        isinstance(item, (list, tuple))
+        isinstance(item, (list, tuple, builtins.bool))
         or (isinstance(item, Tensor) and not (item.ndim == 0 and item.dtype is int64))
         for item in index
     )
 
 
+def _index_tuple(index):
+    """The ``index`` of ``x[index]`` as a tuple of items, by PyTorch's rule.
+
+    A tuple is its items. A list is one item, an index tensor, unless it has fewer
+    than 32 items and one of them is a tensor, a list, a tuple, a string, a slice,
+    ``None``, or ``...``. Such a list is read as the tuple of its items, so
+    ``x[[0, [1, 2]]]`` is ``x[0, [1, 2]]`` and ``x[[[0, 1]]]`` is ``x[[0, 1],]``.
+    Anything else is one item.
+    """
+    if isinstance(index, tuple):
+        return index
+    if isinstance(index, list) and len(index) < 32:
+        for item in index:
+            if item is None or item is Ellipsis:
+                return tuple(index)
+            if isinstance(item, (Tensor, list, tuple, str, slice)):
+                return tuple(index)
+    return (index,)
+
+
+# ---- dyad-write-element (given) ----
+
+# The largest finite float32.
+_FLOAT32_MAX = (2.0 - 2.0**-23) * 2.0**127
+
+
+def _check_number(value, dtype, unpack=False):
+    """Raise where PyTorch refuses to store the Python number ``value`` as ``dtype``.
+
+    ``value`` must be a bool, an int, or a float: anything else raises
+    ``TypeError``. A float raises ``RuntimeError`` when ``dtype`` is int64 and the
+    float is a nan, an infinity, or outside the range of int64, and when ``dtype``
+    is float32 and the float is finite and beyond the largest float32. An int
+    outside the range of int64 raises ``ValueError`` with ``unpack``, which is how
+    ``x[index] = value`` reads a number. Without ``unpack`` (``fill_``, ``full``,
+    ``masked_fill``) it raises ``OverflowError`` when it is outside ``[0, 2**64)``
+    and ``RuntimeError`` when ``dtype`` is int64. Every other number passes: a
+    float is truncated toward zero for int64, and any nonzero number is true for
+    bool. Returns ``None``.
+    """
+    if not isinstance(value, (int, float)):
+        raise TypeError(f"can't assign a {type(value).__name__} to a {dtype.name} tensor")
+    if isinstance(value, float):
+        if dtype is int64 and not -(2.0**63) <= value < 2.0**63:
+            raise RuntimeError("value cannot be converted to type int64 without overflow")
+        if dtype is float32 and math.isfinite(value) and abs(value) > _FLOAT32_MAX:
+            raise RuntimeError("value cannot be converted to type float32 without overflow")
+    elif not -(2**63) <= value < 2**63:
+        if unpack:
+            raise ValueError("Overflow when unpacking long long")
+        if not 0 <= value < 2**64:
+            raise OverflowError("int too big to convert")
+        if dtype is int64:
+            raise RuntimeError("value cannot be converted to type int64 without overflow")
+
+
 # ---- dyad-permute-squeeze (given) ----
+
+
+def _is_int(value):
+    """Whether PyTorch reads ``value`` as one int argument, such as a ``dim``.
+
+    True for a Python int that is not a bool and for a 0-d int64 tensor.
+    """
+    if isinstance(value, Tensor):
+        return value.ndim == 0 and value.dtype is int64
+    return isinstance(value, int) and not isinstance(value, builtins.bool)
 
 
 def _normalize_dim(dim, ndim):
     """Wrap a negative ``dim`` and raise PyTorch's error when it is out of range.
 
-    With ``ndim`` 0 it accepts 0 and -1 and returns 0, as most PyTorch methods do
-    for a 0-d tensor (``squeeze``, ``transpose``, ``sum``). ``size(dim)`` and
-    ``stride(dim)`` are exceptions in PyTorch, which is why they do not call this.
+    Returns a Python int. With ``ndim`` 0 it accepts 0 and -1 and returns 0, as most
+    PyTorch methods do for a 0-d tensor (``squeeze``, ``transpose``, ``sum``).
+    ``size(dim)`` and ``stride(dim)`` are exceptions in PyTorch, which is why they do
+    not call this. A ``dim`` that ``_is_int`` refuses (a bool, a float, ``None``, a
+    tensor with axes) raises ``TypeError``.
     """
+    if not _is_int(dim):
+        raise TypeError(f"argument 'dim' must be int, not {type(dim).__name__}")
+    dim = operator.index(dim)
     limit = max(ndim, 1)
     if not -limit <= dim < limit:
         raise IndexError(
@@ -658,7 +758,7 @@ def _normalize_dim(dim, ndim):
 def _unpack(args):
     """Accept sizes or dims as separate arguments or as one sequence: ``f(2, 3)``, ``f((2, 3))``.
 
-    Returns a tuple of ints. As in PyTorch, an entry that is a float or anything
+    Returns a tuple of Python ints. As in PyTorch, an entry that is a float or anything
     else that is not an integer raises ``TypeError``, and so does a call with no
     arguments. A one-element integer tensor counts as an integer. A bool raises
     ``TypeError`` as the first entry and counts as 0 or 1 after it, which is what
@@ -673,7 +773,7 @@ def _unpack(args):
         try:
             if position == 0 and isinstance(value, builtins.bool):
                 raise TypeError
-            values.append(operator.index(value))
+            values.append(int(operator.index(value)))
         except TypeError:
             raise TypeError(
                 f"must be tuple of ints, but found element of type {type(value).__name__} "
@@ -684,8 +784,10 @@ def _unpack(args):
 
 # ---- dyad-reductions (given) ----
 
-# The default of ``dim`` in ``sum``, ``prod``, and ``mean``, so that a call without
-# ``dim`` can be told from ``dim=None``. Both reduce every axis.
+# The value of an argument that was not passed. It is the default of ``dim`` in
+# ``sum``, ``prod``, and ``mean``, so that a call without ``dim`` can be told from
+# ``dim=None`` (both reduce every axis), and the default of their ``keepdim``, which
+# PyTorch takes only together with ``dim``. ``max`` and ``min`` use it the same way.
 _NO_DIM = object()
 
 
@@ -833,20 +935,20 @@ class Tensor:
     def __getitem__(self, index):
         """Basic indexing: ``self[index]`` as a view of the same storage.
 
-        ``index`` is one item or a tuple of items: integers and slices with a step of
-        1 or more. Raises ``IndexError`` for an integer out of range, for more items
-        than axes, and for a float or any other object that is not an integer, and
-        ``ValueError`` for a step below 1. Two items differ from that: a string raises
-        ``TypeError``, as in PyTorch, and a Python bool raises ``IndexError`` (PyTorch
-        reads it as a mask, which dyad does not support).
+        ``index`` is one item or a tuple of items, as ``_index_tuple`` reads it:
+        integers and slices with a step of 1 or more. Raises ``IndexError`` for an
+        integer out of range, for more items than axes, and for a float or any other
+        object that is not an integer, and ``ValueError`` for a step below 1. A
+        string raises ``TypeError``, as in PyTorch.
 
         Two kinds of index belong to later lessons. Each is one line of this function,
         ``raise NotImplementedError`` until its lesson replaces it with a call of the
-        method it adds: an index that holds a list, a tuple, or a tensor other than a
-        0-d int64 tensor (lesson dyad-index-tensors), and an index that holds ``None``
-        or ``...`` (lesson dyad-index-newaxis). They are tested first, in that order.
+        method it adds: an index that holds a list, a tuple, a Python bool, or a
+        tensor other than a 0-d int64 tensor (lesson dyad-index-tensors), and an index
+        that holds ``None`` or ``...`` (lesson dyad-index-newaxis). They are tested
+        first, in that order.
         """
-        index = index if isinstance(index, tuple) else (index,)
+        index = _index_tuple(index)
         if _has_tensor_index(index):
             return self._getitem_tensors(index)  # dyad-index-tensors
         if any(item is None or item is Ellipsis for item in index):
@@ -863,10 +965,6 @@ class Tensor:
                 shape.append(len(range(start, stop, step)))
                 strides.append(self._strides[d] * step)
             else:
-                if isinstance(item, builtins.bool):
-                    raise IndexError(
-                        "a Python bool index is not supported in dyad (PyTorch reads it as a mask)"
-                    )
                 if isinstance(item, str):
                     raise TypeError("new(): invalid data type 'str'")
                 try:
@@ -897,24 +995,28 @@ class Tensor:
     def __setitem__(self, index, value):
         """``self[index] = value``: write through the view that ``index`` selects.
 
-        When ``self[index]`` is a 0-d view and ``value`` is a Python number, the number
-        is cast to the dtype and written to the storage at the view's offset, and the
-        storage's ``_version`` goes up by 1. An index that ``self[index]`` refuses
-        raises the same error here, and nothing is written.
+        ``index`` is read by ``_index_tuple``. When ``self[index]`` is a 0-d view and
+        ``value`` is a Python number, the number is cast to the dtype and written to
+        the storage at the view's offset, and the storage's ``_version`` goes up by
+        1. An index that ``self[index]`` refuses raises the same error here, and a
+        ``value`` that is not a tensor raises what ``_check_number(value, dtype,
+        unpack=True)`` raises. Nothing is written then.
 
         Three other paths belong to later lessons. Each is one line of this function,
         ``raise NotImplementedError`` until its lesson replaces it: an index that holds
-        a list, a tuple, or a tensor other than a 0-d int64 tensor (lesson
-        dyad-index-put), which is tested before anything else; a tensor ``value``
-        (lesson dyad-inplace copies it into the view); and a number for a view that
-        has axes (lesson dyad-inplace fills the view).
+        a list, a tuple, a Python bool, or a tensor other than a 0-d int64 tensor
+        (lesson dyad-index-put), which is tested before anything else; a tensor
+        ``value`` (lesson dyad-inplace copies it into the view); and a number for a
+        view that has axes (lesson dyad-inplace fills the view), which is tested after
+        ``_check_number``.
         """
-        index = index if isinstance(index, tuple) else (index,)
+        index = _index_tuple(index)
         if _has_tensor_index(index):
             return self._setitem_tensors(index, value)  # dyad-index-put
         target = self[index]
         if isinstance(value, Tensor):
             return _copy_to(target, value)  # dyad-inplace
+        _check_number(value, self.dtype, unpack=True)
         if target.ndim > 0:
             return target.fill_(value)  # dyad-inplace
         storage = self._storage
@@ -1029,7 +1131,7 @@ class Tensor:
         return self.transpose(-2, -1)
 
     def squeeze(self, dim=None):
-        """Drop axes of size 1: all of them, or those among ``dim`` (an int or a tuple).
+        """Drop axes of size 1: all of them, or those among ``dim``, which ``_unpack`` reads.
 
         Returns a view. A named axis whose size is not 1 is kept, without an error.
         Negative values count from the end. Out of range raises ``IndexError``, and an
@@ -1038,8 +1140,7 @@ class Tensor:
         if dim is None:
             chosen = range(self.ndim)
         else:
-            dims = dim if isinstance(dim, (tuple, list)) else (dim,)
-            chosen = [_normalize_dim(d, self.ndim) for d in dims]
+            chosen = [_normalize_dim(d, self.ndim) for d in _unpack((dim,))]
             if len(set(chosen)) != len(chosen):
                 raise RuntimeError("dim appears multiple times in the list of dims")
         keep = [d for d in range(self.ndim) if not (d in chosen and self.shape[d] == 1)]
@@ -1381,9 +1482,13 @@ class Tensor:
         return _binary_op("pow", self, exponent)
 
     def __neg__(self):
-        """``-self``, through ``_unary_op``. A bool tensor raises ``RuntimeError``."""
+        """``-self``, through ``_unary_op``.
+
+        A bool tensor raises ``NotImplementedError`` with a message, as in PyTorch.
+        It is a kind of ``RuntimeError``.
+        """
         if self.dtype is bool:
-            raise RuntimeError(
+            raise NotImplementedError(
                 "Negation, the `-` operator, on a bool tensor is not supported. If you are "
                 "trying to invert a mask, use the `~` or `logical_not()` operator instead."
             )
@@ -1415,7 +1520,7 @@ class Tensor:
 
     def abs(self):
         if self.dtype is bool:
-            raise RuntimeError("abs is not implemented for bool tensors")
+            raise NotImplementedError("abs is not implemented for bool tensors")
         return _unary_op("abs", self)
 
     def log(self):
@@ -1461,7 +1566,7 @@ class Tensor:
         return _unary_op("logical_not", self.to(bool))
 
     def __and__(self, other):
-        """``self & other`` for a bool tensor and a bool tensor or a Python bool, through ``_mask_op``."""
+        """``self & other``, through ``_mask_op``: logical on bools, bitwise on integers."""
         return _mask_op("logical_and", self, other)
 
     # ---- dyad-comparisons (given) ----
@@ -1515,9 +1620,11 @@ class Tensor:
         """A new tensor with ``value`` where ``mask`` is true and the elements of ``self`` elsewhere.
 
         ``mask`` is a bool tensor, broadcast with ``self``: another dtype raises
-        ``RuntimeError``. ``value`` is a Python scalar or a 0-d tensor: a tensor with
-        one or more axes raises ``RuntimeError``. It is cast to the dtype of ``self``,
-        which is the dtype of the result. ``self`` does not change.
+        ``RuntimeError``. ``value`` is a Python scalar or a 0-d tensor, whose element
+        is used: a tensor with one or more axes raises ``RuntimeError``. It is cast
+        to the dtype of ``self``, which is the dtype of the result, and a number that
+        ``_check_number(value, self.dtype)`` refuses raises as it does there.
+        ``self`` does not change.
         """
         if mask.dtype is not bool:
             raise RuntimeError(
@@ -1530,6 +1637,7 @@ class Tensor:
                     f"with {value.ndim} dimension(s)."
                 )
             value = value.item()
+        _check_number(value, self.dtype)
         value = tensor(value, dtype=self.dtype, device=self._storage.device)
         return where(mask, value, self)
 
@@ -1565,13 +1673,15 @@ class Tensor:
         """Set every element to ``value``, cast to the dtype of ``self``. Returns ``self``.
 
         ``value`` is a Python bool, int, or float, or a 0-d tensor, whose element is
-        used. A tensor with one or more axes raises ``RuntimeError``, and so does a
-        float that an int64 ``self`` cannot hold: a nan, an infinity, or a value
-        outside the range of int64. One call of the device's ``fill`` kernel writes,
-        and then the storage's ``_version`` goes up by 1. With a number no overlap
-        check is made: a tensor with a stride of 0 is filled like any other. With a
-        tensor ``value``, ``_check_no_internal_overlap(self)`` is made first, because
-        PyTorch's ``fill_`` with a tensor is a ``copy_`` of it.
+        used. A tensor with one or more axes raises ``RuntimeError``. A number that
+        ``_check_number(value, self.dtype)`` refuses raises as it does there: a nan
+        for an int64 ``self``, ``1e40`` for a float32 ``self``. The element of a
+        tensor is checked only for an int64 ``self``. One call of the device's
+        ``fill`` kernel writes, and then the storage's ``_version`` goes up by 1.
+        With a number no overlap check is made: a tensor with a stride of 0 is
+        filled like any other. With a tensor ``value``,
+        ``_check_no_internal_overlap(self)`` is made first, because PyTorch's
+        ``fill_`` with a tensor is a ``copy_`` of it.
         """
         if isinstance(value, Tensor):
             if value.ndim != 0:
@@ -1581,8 +1691,10 @@ class Tensor:
                 )
             _check_no_internal_overlap(self)
             value = value.item()
-        if self.dtype is int64 and isinstance(value, float) and not -(2.0**63) <= value < 2.0**63:
-            raise RuntimeError("value cannot be converted to type int64_t without overflow")
+            if self.dtype is int64:
+                _check_number(value, int64)
+        else:
+            _check_number(value, self.dtype)
         # PyTorch allows fill_ with a number on an expanded tensor: every write stores the
         # same value.
         self._storage.device.fill(self._operand(), value)
@@ -1638,7 +1750,7 @@ class Tensor:
 
     # ---- dyad-reductions ----
 
-    def sum(self, dim=_NO_DIM, keepdim=False):
+    def sum(self, dim=_NO_DIM, keepdim=_NO_DIM):
         """The sum over ``dim``, through ``_reduce``, which defines ``dim`` and ``keepdim``.
 
         A floating-point tensor keeps its dtype. A bool or int64 tensor is summed in
@@ -1647,25 +1759,27 @@ class Tensor:
         source = self if self.dtype.is_floating_point else self.to(int64)
         return _reduce("add", source, dim, keepdim, initial=0)
 
-    def prod(self, dim=_NO_DIM, keepdim=False):
-        """The product over the one axis ``dim``, an int, or over every axis without ``dim``.
+    def prod(self, dim=_NO_DIM, keepdim=_NO_DIM):
+        """The product over the one axis ``dim``, or over every axis without ``dim``.
 
-        The dtype rule is that of ``sum``. The product of no elements is 1. A ``dim``
-        that is ``None``, a tuple, or a list raises ``TypeError``, as in PyTorch.
+        The dtype rule is that of ``sum``. The product of no elements is 1. ``dim``
+        is an int as ``_is_int`` reads it: ``None``, a bool, a tuple, a list, and a
+        tensor with axes raise ``TypeError``, as in PyTorch.
         """
-        if dim is None or isinstance(dim, (tuple, list)):
-            raise TypeError("prod() takes one dim, an int")
+        if dim is not _NO_DIM and not _is_int(dim):
+            raise TypeError(f"prod(): argument 'dim' must be int, not {type(dim).__name__}")
         source = self if self.dtype.is_floating_point else self.to(int64)
         return _reduce("mul", source, dim, keepdim, initial=1)
 
-    def mean(self, dim=_NO_DIM, keepdim=False):
+    def mean(self, dim=_NO_DIM, keepdim=_NO_DIM):
         """The mean over ``dim``: the sum divided by the number of elements folded into one.
 
         ``dim`` and ``keepdim`` are those of ``sum``. A tensor that is not floating
-        point raises ``RuntimeError``. The mean of no elements is nan.
+        point raises ``NotImplementedError`` with a message, as in PyTorch (a kind
+        of ``RuntimeError``). The mean of no elements is nan.
         """
         if not self.dtype.is_floating_point:
-            raise RuntimeError(
+            raise NotImplementedError(
                 "mean(): could not infer output dtype. Input dtype must be either a floating "
                 f"point or complex dtype. Got: {self.dtype.name}"
             )
@@ -1685,8 +1799,12 @@ class Tensor:
 
         ``dim`` and ``keepdim`` are those of ``_reduce``, with one exception: an empty
         tuple or list reduces nothing, and the result is ``self != 0`` whatever
-        ``keepdim`` is. A nan is nonzero. Over no elements the answer is ``True``.
+        ``keepdim`` is. A tensor as ``dim`` must be 0-d and int64: any other tensor
+        raises ``TypeError``. A nan is nonzero. Over no elements the answer is
+        ``True``.
         """
+        if isinstance(dim, Tensor) and not _is_int(dim):
+            raise TypeError("all(): a tensor as 'dim' must be a 0-d int64 tensor")
         if isinstance(dim, (tuple, list)) and not dim:
             return self != 0  # unlike sum, all and any over an empty tuple reduce nothing
         return _reduce("logical_and", self.to(bool), dim, keepdim, initial=True)
@@ -1694,9 +1812,11 @@ class Tensor:
     def any(self, dim=None, keepdim=False):
         """Whether some element over ``dim`` is nonzero, as a bool tensor.
 
-        ``dim`` and ``keepdim`` are those of ``all``, the empty tuple included. Over no
-        elements the answer is ``False``.
+        ``dim`` and ``keepdim`` are those of ``all``, the empty tuple and the
+        ``TypeError`` included. Over no elements the answer is ``False``.
         """
+        if isinstance(dim, Tensor) and not _is_int(dim):
+            raise TypeError("any(): a tensor as 'dim' must be a 0-d int64 tensor")
         if isinstance(dim, (tuple, list)) and not dim:
             return self != 0
         return _reduce("logical_or", self.to(bool), dim, keepdim, initial=False)
@@ -1712,47 +1832,77 @@ class Tensor:
         """The index of the largest element along the one axis ``dim``, as an int64 tensor.
 
         The result and the errors are those of ``_arg_reduce("maximum", self, dim,
-        keepdim)``, after the checks of ``_check_arg_reduce``: a ``dim`` that is
-        neither ``None`` nor an int raises ``TypeError``, and a bool tensor raises
-        ``RuntimeError``.
+        keepdim)``, after the checks of ``_check_arg_reduce("argmax", self, dim)``:
+        a ``dim`` that is neither ``None`` nor an int raises ``TypeError``, and a
+        bool tensor raises ``NotImplementedError`` with a message.
         """
-        _check_arg_reduce(self, dim)
+        _check_arg_reduce("argmax", self, dim)
         return _arg_reduce("maximum", self, dim, keepdim)
 
     def argmin(self, dim=None, keepdim=False):
         """The index of the smallest element along the one axis ``dim``: ``argmax`` with
-        ``"minimum"``, the same checks included."""
-        _check_arg_reduce(self, dim)
+        ``"argmin"`` and ``"minimum"``, the same checks included."""
+        _check_arg_reduce("argmin", self, dim)
         return _arg_reduce("minimum", self, dim, keepdim)
 
-    def max(self, dim=None, keepdim=False):
-        """The largest element, or the largest along the one axis ``dim`` and where it is.
+    def max(self, other=_NO_DIM, keepdim=_NO_DIM, *, dim=_NO_DIM):
+        """The largest element, the largest along one axis and where it is, or the
+        elementwise maximum with another tensor: PyTorch's three calls.
 
-        Called with no argument it is ``amax()``. With an int ``dim`` it returns
+        ``max()`` is ``amax()``. ``max(other)`` with a tensor and nothing else is
+        ``maximum(self, other)``. Every other call names one axis, as the first
+        argument or as ``dim=``, with or without ``keepdim``, and returns
         ``MaxResult(values, indices)``: ``values`` is ``amax(dim, keepdim)`` and
         ``indices`` is what ``_arg_reduce("maximum", self, dim, keepdim)`` gives. A
-        bool tensor is accepted. ``keepdim=True`` without ``dim`` raises
-        ``TypeError``, and so does a ``dim`` that is a tuple, a list, or a float.
+        bool tensor is accepted. The axis is an int as ``_is_int`` reads it, so
+        ``max(t, False)`` with a 0-d int64 tensor ``t`` reduces along an axis, while
+        ``max(t)`` is the elementwise maximum.
+
+        Raises ``TypeError`` for ``keepdim`` without an axis, for an axis given both
+        ways, and for an axis that is ``None``, a bool, a float, a tuple, a list, or
+        a tensor that is not 0-d int64.
         """
-        if dim is None and not keepdim:
+        if other is _NO_DIM and keepdim is _NO_DIM and dim is _NO_DIM:
             return self.amax()
-        if not isinstance(dim, int):
-            raise TypeError("max() takes one dim, an int")
+        if isinstance(other, Tensor) and keepdim is _NO_DIM and dim is _NO_DIM:
+            return maximum(self, other)
+        if (other is _NO_DIM) == (dim is _NO_DIM):
+            raise TypeError("max() takes one dim: as the first argument or as dim=")
+        dim = other if dim is _NO_DIM else dim
+        if not _is_int(dim):
+            raise TypeError(f"max(): argument 'dim' must be int, not {type(dim).__name__}")
+        keepdim = False if keepdim is _NO_DIM else keepdim
         return MaxResult(self.amax(dim, keepdim), _arg_reduce("maximum", self, dim, keepdim))
 
-    def min(self, dim=None, keepdim=False):
-        """The smallest element, or the smallest along the one axis ``dim`` and where it is:
-        ``max`` with ``amin``, ``"minimum"``, and ``MinResult``."""
-        if dim is None and not keepdim:
+    def min(self, other=_NO_DIM, keepdim=_NO_DIM, *, dim=_NO_DIM):
+        """The smallest element, the smallest along one axis and where it is, or the
+        elementwise minimum with another tensor: ``max`` with ``amin``, ``minimum``,
+        ``"minimum"``, and ``MinResult``."""
+        if other is _NO_DIM and keepdim is _NO_DIM and dim is _NO_DIM:
             return self.amin()
-        if not isinstance(dim, int):
-            raise TypeError("min() takes one dim, an int")
+        if isinstance(other, Tensor) and keepdim is _NO_DIM and dim is _NO_DIM:
+            return minimum(self, other)
+        if (other is _NO_DIM) == (dim is _NO_DIM):
+            raise TypeError("min() takes one dim: as the first argument or as dim=")
+        dim = other if dim is _NO_DIM else dim
+        if not _is_int(dim):
+            raise TypeError(f"min(): argument 'dim' must be int, not {type(dim).__name__}")
+        keepdim = False if keepdim is _NO_DIM else keepdim
         return MinResult(self.amin(dim, keepdim), _arg_reduce("minimum", self, dim, keepdim))
+
+    # ---- dyad-argmax (given) ----
+
+    def isnan(self):
+        """Whether each element is a nan, as a new bool tensor: one ``unary`` kernel call."""
+        device = self._storage.device
+        out = zeros(self.shape, dtype=bool, device=device)
+        device.unary("isnan", out._operand(), self._operand())
+        return out
 
     # ---- dyad-matmul ----
 
     def matmul(self, other):
-        """``dd.matmul(self, other)``, for a tensor ``other``."""
+        """``dd.matmul(self, other)``. Anything but a tensor as ``other`` raises ``TypeError``."""
         return matmul(self, other)
 
     def __matmul__(self, other):
@@ -1768,12 +1918,14 @@ class Tensor:
     def _getitem_tensors(self, index):
         """``self[index]`` for a tuple ``index`` in which some item is an index tensor.
 
-        An index tensor is an int64 tensor that is not 0-d, a bool mask, or a list or
-        a tuple, which is made into a tensor. The other items are integers, slices,
-        ``None``, and ``...``. Returns a new contiguous tensor that owns its storage,
-        with the dtype and device of ``self`` and the shape of ``_index_positions``
-        of what ``_split_index`` returns. Its elements are gathered by one call of
-        the device's ``take`` kernel. Errors are those of the two helpers.
+        An index tensor is an int64 tensor that is not 0-d. A bool mask, a Python
+        bool, a list, and a tuple are index tensors too, and ``_split_index`` hands
+        them to lesson dyad-index-masks. The other items are integers, slices,
+        ``None``, and ``...``. Returns a new contiguous tensor that owns its
+        storage, with the dtype and device of ``self`` and the shape of
+        ``_index_positions`` of what ``_split_index`` returns. Its elements are
+        gathered by one call of the device's ``take`` kernel. Errors are those of
+        the two helpers.
         """
         device = self._storage.device
         source, indices = _split_index(self, index)
@@ -1793,15 +1945,21 @@ class Tensor:
         coordinate is the element's own. It is a new contiguous tensor that owns its
         storage, filled by one call of the ``take`` kernel with
         ``_positions_along(self, dim, index, "index")``. ``dim`` may be negative.
+        An ``index`` with no elements gives a result with no elements whatever its
+        dtype and its other sizes are: only ``dim`` and the device are checked.
 
-        Raises ``IndexError`` for a ``dim`` out of range, and ``RuntimeError`` where
-        ``_positions_along`` does and for an ``index`` on another device.
+        Raises ``TypeError`` for an ``index`` that is not a tensor
+        (``_check_tensor``), ``IndexError`` for a ``dim`` out of range, and
+        ``RuntimeError`` where ``_positions_along`` does and for an ``index`` on
+        another device.
         """
+        _check_tensor(index, "gather(): argument 'index'")
         device = _common_device(self, index)
         dim = _normalize_dim(dim, self.ndim)
-        positions = _positions_along(self, dim, index, "index")
         out = zeros(index.shape, dtype=self.dtype, device=device)
-        device.take(out._operand(), self._storage.buffer, positions._operand())
+        if index.numel() > 0:
+            positions = _positions_along(self, dim, index, "index")
+            device.take(out._operand(), self._storage.buffer, positions._operand())
         return out
 
     def index_select(self, dim, index):
@@ -1811,17 +1969,35 @@ class Tensor:
         is ``self`` with ``len(index)`` slices on axis ``dim``: slice ``i`` of the
         result is slice ``index[i]`` of ``self``, so ``x.index_select(1, i)`` holds
         the elements of ``x[:, i]``. It is a new contiguous tensor that owns its
-        storage, never a view. ``dim`` may be negative.
+        storage, never a view. ``dim`` may be negative. A 0-d ``self`` counts as
+        one element: ``index`` must then hold exactly one 0, and the result is 0-d.
 
-        Raises ``IndexError`` for a ``dim`` out of range and for an ``index`` with two
-        or more axes, and ``RuntimeError`` when the dtype of ``index`` is not int64
-        or an element is outside ``[0, self.shape[dim])``: a negative element does
-        not wrap here.
+        Raises ``TypeError`` for an ``index`` that is not a tensor
+        (``_check_tensor``), ``IndexError`` for a ``dim`` out of range and for an
+        ``index`` with two or more axes, and
+        ``RuntimeError`` when the dtype of ``index`` is not int64, for an ``index``
+        on another device, and for a 0-d ``self`` with an ``index`` of another
+        length than 1. An element outside ``[0, self.shape[dim])`` (a negative
+        element does not wrap here) raises ``IndexError``, with one exception that
+        PyTorch has: ``RuntimeError`` when ``self`` has two or more axes and ``dim``
+        is axis 1 or ``self`` has no elements.
         """
+        _check_tensor(index, "index_select(): argument 'index'")
+        _common_device(self, index)
         dim = _normalize_dim(dim, self.ndim)
         if index.ndim > 1:
             raise IndexError("index_select(): Index is supposed to be a vector")
-        index = _checked_index(index.reshape(-1), self.shape[dim], dim, RuntimeError)
+        if index.dtype is not int64:
+            raise RuntimeError("index_select(): Expected dtype int64 for index")
+        index = index.reshape(-1)
+        if self.ndim == 0:
+            if index.numel() != 1:
+                raise RuntimeError("index_select(): Index to scalar can have only 1 value")
+            _checked_index(index, 1, 0, IndexError)
+            return self.clone()
+        # PyTorch runs axis 1 and a tensor with no elements through kernels of their own.
+        special = self.ndim > 1 and (dim == 1 or self.numel() == 0)
+        index = _checked_index(index, self.shape[dim], dim, RuntimeError if special else IndexError)
         return self[(slice(None),) * dim + (index,)]
 
     # ---- dyad-index-put ----
@@ -1829,105 +2005,45 @@ class Tensor:
     def _setitem_tensors(self, index, value):
         """``self[index] = value`` for a tuple ``index`` in which some item is an index tensor.
 
-        The cells written are the ones ``self[index]`` reads: the positions that
-        ``_index_positions`` gives for what ``_split_index`` returns. ``value`` is a
-        Python number, which is cast to the dtype of ``self``, or a tensor of that
-        dtype. It is broadcast to the shape of the positions and written by one
-        call of the device's ``put`` kernel. Where several elements of the index
-        name one cell, one of their values stays. The storage's ``_version`` goes up
-        by 1. Returns ``None``.
-
-        Raises what the two helpers raise, and ``RuntimeError`` for a tensor
-        ``value`` of another dtype, on another device, or of a shape that does not
-        broadcast to the shape of the positions. Nothing is written then.
+        ``value`` is a Python number or a tensor. A number is checked by
+        ``_check_number(value, self.dtype, unpack=True)`` and becomes a 0-d tensor
+        of the dtype of ``self`` on its device. A tensor loses its leading axes of
+        size 1, all of them, as in PyTorch's assignment. The write is then
+        ``_index_put(self, index, value, "put")``, which has the rest of the
+        contract. Returns ``None``.
         """
-        device = self._storage.device
-        source, indices = _split_index(self, index)
-        positions = _index_positions(source, indices)
-        if not isinstance(value, Tensor):
-            value = tensor(value, dtype=self.dtype, device=device)
-        elif value.dtype is not self.dtype:
-            raise RuntimeError(
-                "Index put requires the source and destination dtypes match, got "
-                f"{self.dtype.name} for the destination and {value.dtype.name} for the source."
-            )
-        try:
-            value = value.expand(positions.shape)
-        except RuntimeError:
-            raise RuntimeError(
-                f"shape mismatch: value tensor of shape {list(value.shape)} cannot be broadcast "
-                f"to indexing result of shape {list(positions.shape)}"
-            ) from None
-        _common_device(self, value).put(
-            self._storage.buffer, positions._operand(), value._operand()
-        )
-        self._storage._version += 1
+        if isinstance(value, Tensor):
+            while value.ndim > 0 and value.shape[0] == 1:
+                value = value[0]
+        else:
+            _check_number(value, self.dtype, unpack=True)
+            value = tensor(value, dtype=self.dtype, device=self._storage.device)
+        _index_put(self, index, value, "put")
 
-    def scatter_(self, dim, index, src):
-        """Write ``src`` into ``self`` at the places ``index`` names along ``dim``, in place.
+    def index_put_(self, indices, values, accumulate=False):
+        """Write the tensor ``values`` at the cells that the index tensors ``indices`` select.
 
-        For three axes and ``dim == 1``: ``self[i][index[i][j][k]][k] = src[i][j][k]``
-        for every element of ``index``. ``src`` is a tensor or a Python number.
-        Where two elements of ``index`` name one element of ``self``, one of the
-        values stays. Returns ``self``. This is
-        ``_scatter("put", self, dim, index, src)``, which has the rest of the contract.
+        ``indices`` is a tuple or a list of tensors, at least one and at most one
+        per axis: the cells are those of ``self[tuple(indices)]``. ``values`` has
+        the dtype of ``self`` and broadcasts to the shape of that result. With
+        ``accumulate=False`` this is the write of ``self[tuple(indices)] = values``:
+        where several index elements name one cell, one of their values stays.
+        With ``accumulate=True`` each value is added to its cell, so a cell that
+        is named several times takes every one of its values. This is
+        ``_index_put`` with the kernel ``"put"`` or ``"put_add"``. Returns ``self``.
+
+        Raises ``TypeError`` when ``indices`` is not a tuple or a list of tensors
+        (``_check_tensor_list``), when ``values`` is not a tensor
+        (``_check_tensor``), and when ``accumulate`` is not a bool, ``RuntimeError``
+        for empty ``indices``, and what ``_index_put`` raises.
         """
-        return _scatter("put", self, dim, index, src)
-
-    def scatter_add_(self, dim, index, src):
-        """Like ``scatter_`` with a tensor ``src``, but each value is added to its element.
-
-        An element of ``self`` that ``index`` names several times takes every one
-        of those values. Returns ``self``. This is
-        ``_scatter("put_add", self, dim, index, src)``.
-        """
-        return _scatter("put_add", self, dim, index, src)
-
-    def index_add_(self, dim, index, source):
-        """Add the slices of ``source`` to slices of ``self`` along ``dim``, in place.
-
-        For ``dim == 0`` it is ``self[index[i]] += source[i]`` for every ``i``.
-        ``index`` is a 1-D int64 tensor with one element per slice of ``source``
-        along ``dim``. ``source`` has the dtype of ``self``, and its shape on every
-        other axis. A slice of ``self`` that ``index`` names several times takes
-        every one of those slices of ``source``. The values are added by one call of
-        the device's ``put_add`` kernel, the storage's ``_version`` goes up by 1, and
-        ``self`` is returned.
-
-        Raises ``IndexError`` for a ``dim`` out of range, and ``RuntimeError`` when
-        ``index`` does not have ``source.shape[dim]`` elements, when ``source`` has
-        another dtype or another shape off ``dim``, when the dtype of ``index`` is
-        not int64 or an element is outside ``[0, self.shape[dim])``, for a tensor on
-        another device, and when ``_check_no_internal_overlap(self)`` refuses
-        ``self``. Nothing is written then.
-        """
-        device = _common_device(self, index, source)
-        dim = _normalize_dim(dim, self.ndim)
-        if index.ndim != 1 or index.shape[0] != source.shape[dim]:
-            raise RuntimeError(
-                f"index_add_(): Number of indices ({index.numel()}) should be equal to "
-                f"source.size(dim): ({source.shape[dim]}), for dim: {dim}"
-            )
-        if source.dtype is not self.dtype:
-            raise RuntimeError(
-                f"index_add_(): self ({self.dtype.name}) and source ({source.dtype.name}) "
-                "must have the same scalar type"
-            )
-        expected = self.shape[:dim] + source.shape[dim : dim + 1] + self.shape[dim + 1 :]
-        if source.shape != expected:
-            raise RuntimeError(
-                "source tensor shape must match self tensor shape, excluding the specified "
-                f"dimension. Got self.shape = {list(self.shape)} source.shape = "
-                f"{list(source.shape)}"
-            )
-        # Shape the index so that it runs along axis dim and broadcasts over the others.
-        along = [1] * self.ndim
-        along[dim] = index.shape[0]
-        index = index.reshape(along).expand(source.shape)
-        positions = _positions_along(self, dim, index, "source")
-        _check_no_internal_overlap(self)
-        device.put_add(self._storage.buffer, positions._operand(), source._operand())
-        self._storage._version += 1
+        _check_tensor_list(indices, "index_put_(): argument 'indices'")
+        _check_tensor(values, "index_put_(): argument 'values'")
+        if not isinstance(accumulate, builtins.bool):
+            raise TypeError("index_put_(): argument 'accumulate' must be bool")
+        if not indices:
+            raise RuntimeError("index_put_(): expected at least one index tensor")
+        _index_put(self, tuple(indices), values, "put_add" if accumulate else "put")
         return self
 
 
@@ -1988,14 +2104,19 @@ def tensor(data, dtype=None, device=None):
     gives float32. An empty list gives float32. With ``dtype``, every value is cast to
     it. ``device`` is ``None``, a registered name, or a ``Device``. The result owns a
     new storage of exactly its elements, with contiguous strides and offset 0. Ragged
-    nesting raises ``ValueError`` or ``TypeError``. An int outside the range of int64
-    raises ``ValueError`` when the dtype is int64.
+    nesting raises ``ValueError`` or ``TypeError``. When the dtype is int64, an int
+    outside the range of int64 raises ``ValueError``, and a float that is a nan, an
+    infinity, or outside that range raises ``RuntimeError``.
     """
     shape, flat = _flatten_nested(data)
     if dtype is None:
         dtype = max(map(_scalar_dtype, flat), key=lambda d: d.category, default=float32)
     if dtype is int64 and any(isinstance(v, int) and not -(2**63) <= v < 2**63 for v in flat):
         raise ValueError("Overflow when unpacking long long")
+    if dtype is int64 and any(
+        isinstance(v, float) and not -(2.0**63) <= v < 2.0**63 for v in flat
+    ):
+        raise RuntimeError("value cannot be converted to type int64 without overflow")
     return Tensor(Storage(_find_device(device), dtype, values=flat), shape)
 
 
@@ -2022,12 +2143,15 @@ def full(size, fill_value, dtype=None, device=None):
 
     ``size`` is a tuple or a list, and anything else raises ``TypeError``. Without
     ``dtype``, the dtype is that of the Python scalar ``fill_value``: bool, int64, or
-    float32. With ``dtype``, the value is cast to it. One call of the device's
-    ``fill`` kernel sets the elements.
+    float32. With ``dtype``, the value is cast to it. A value that
+    ``_check_number(fill_value, dtype)`` refuses raises as it does there: a nan for
+    int64, ``1e40`` for float32. One call of the device's ``fill`` kernel sets the
+    elements.
     """
     if not isinstance(size, (tuple, list)):
         raise TypeError("full(): argument 'size' must be tuple of ints")
     out = zeros(size, dtype=dtype or _scalar_dtype(fill_value), device=device)
+    _check_number(fill_value, out.dtype)
     out._storage.device.fill(out._operand(), fill_value)
     return out
 
@@ -2055,7 +2179,8 @@ def arange(start, end=None, step=None, dtype=None, device=None):
     all ints and float32 otherwise. With a float ``dtype``, the elements are cast
     to it. With ``dtype=int64``, ``start`` and ``step`` are truncated to ints before
     the elements are computed, after the count is taken from the numbers as given.
-    ``dtype=bool`` raises ``RuntimeError``.
+    ``dtype=bool`` raises ``NotImplementedError`` with a message, as in PyTorch (a
+    kind of ``RuntimeError``).
     """
     if end is None:
         if step is not None:
@@ -2064,7 +2189,7 @@ def arange(start, end=None, step=None, dtype=None, device=None):
     if step is None:
         step = 1
     if dtype is bool:
-        raise RuntimeError("\"arange_cpu\" not implemented for 'Bool'")
+        raise NotImplementedError("\"arange_cpu\" not implemented for 'Bool'")
     if step == 0:
         raise RuntimeError("step must be nonzero")
     if (end - start) * step < 0:
@@ -2289,9 +2414,10 @@ def _binary_op(op, a, b):
 
     ``div`` computes in float32 when the result type is not floating point. ``add``
     with the result type bool runs the kernel operation ``logical_or``. ``sub`` with
-    a bool operand raises ``RuntimeError``, and so does ``pow`` when the result type
-    is bool and the exponent is a tensor. Shapes that do not broadcast and tensors
-    on two devices raise ``RuntimeError``.
+    a bool operand raises ``NotImplementedError`` with a message, and so does
+    ``pow`` when the result type is bool and the exponent is a tensor: that is
+    PyTorch's error, a kind of ``RuntimeError``. Shapes that do not broadcast and
+    tensors on two devices raise ``RuntimeError``.
 
     An ``op`` in ``_COMPARISONS`` and an ``op`` in ``_LOGICAL`` each have a dtype
     rule of their own, tested right after the result type is known. They belong to
@@ -2308,12 +2434,14 @@ def _binary_op(op, a, b):
     elif op == "div" and not dtype.is_floating_point:
         dtype = out_dtype = float32  # true division of integers gives the default float
     elif op == "sub" and any(_is_bool(x) for x in (a, b)):
-        raise RuntimeError(
+        raise NotImplementedError(
             "Subtraction, the `-` operator, with a bool tensor is not supported. If you are "
             "trying to invert a mask, use the `~` or `logical_not()` operator instead."
         )
     elif op == "pow" and dtype is bool and isinstance(b, Tensor):
-        raise RuntimeError("pow is not implemented for a bool base with a bool tensor exponent")
+        raise NotImplementedError(
+            "pow is not implemented for a bool base with a bool tensor exponent"
+        )
     elif op == "add" and dtype is bool:
         op = "logical_or"  # bool + bool stays bool
     device = _common_device(*[x for x in (a, b) if isinstance(x, Tensor)])
@@ -2346,17 +2474,31 @@ def minimum(input, other):
 
 
 def _mask_op(op, a, b):
-    """``&``, ``|``, ``^``, and ``~``, which dyad defines for bools only.
+    """``&``, ``|``, ``^``, and ``~``: logical on bools and bitwise on integers.
 
     ``op`` is ``logical_and``, ``logical_or``, ``logical_xor``, or ``logical_not``,
-    and ``logical_not`` uses only ``a``. Each of ``a`` and ``b`` is a bool tensor or
-    a Python bool, and at least one is a tensor. Any other operand raises
-    ``RuntimeError``. Otherwise the result is that of the logical operation: a new
-    bool tensor.
+    and ``logical_not`` uses only ``a``. Each operand is a tensor or a Python bool,
+    int, or float, and at least one is a tensor. An operand of any other type makes
+    the function return ``NotImplemented``. When ``result_type`` of the operands is
+    bool, the result is that of the logical operation: a new bool tensor. When it
+    is int64, the kernel operation is ``_BITWISE[op]`` and the result is a new int64
+    tensor: ``b & 1`` for a bool tensor ``b`` is int64, as in PyTorch. When it is
+    floating point, ``~`` raises ``TypeError`` and the other three raise
+    ``NotImplementedError`` with a message, which is what PyTorch raises.
     """
-    if not (_is_bool(a) and _is_bool(b)):
-        raise RuntimeError("dyad supports &, |, ^ and ~ on bool tensors and Python bools only")
-    return _unary_op(op, a) if op == "logical_not" else _binary_op(op, a, b)
+    operands = (a,) if op == "logical_not" else (a, b)
+    if not all(isinstance(x, (Tensor, int, float)) for x in operands):
+        return NotImplemented
+    dtype = result_type(*operands)
+    if dtype.is_floating_point:
+        if op == "logical_not":
+            raise TypeError(
+                "~ (operator.invert) is only implemented on integer and Boolean-type tensors"
+            )
+        raise NotImplementedError(f"{_BITWISE[op]} is not implemented for {dtype.name}")
+    if dtype is int64:
+        op = _BITWISE[op]
+    return _unary_op(op, a) if len(operands) == 1 else _binary_op(op, a, b)
 
 
 # ---- dyad-masks ----
@@ -2369,7 +2511,8 @@ def where(condition, input, other):
     and ``other`` are tensors or Python scalars. The three are broadcast to one shape.
     The result is a new contiguous tensor of that shape with the dtype
     ``result_type(input, other)``, on the device of the tensors, filled by one call
-    of the device's ``where`` kernel.
+    of the device's ``where`` kernel. A scalar that ``_check_number`` refuses for the
+    result dtype raises as it does there (``1e40`` beside a float32 tensor).
     """
     if condition.dtype is not bool:
         raise RuntimeError(
@@ -2377,6 +2520,9 @@ def where(condition, input, other):
             f"{condition.dtype.name}"
         )
     dtype = result_type(input, other)
+    for x in (input, other):
+        if not isinstance(x, Tensor):
+            _check_number(x, dtype)
     device = _common_device(condition, *[x for x in (input, other) if isinstance(x, Tensor)])
     input, other = (
         x.to(dtype) if isinstance(x, Tensor) else tensor(x, dtype=dtype, device=device)
@@ -2470,25 +2616,26 @@ def _inplace_op(op, t, other):
     the result type and casts the result. Here that is the out-of-place result of
     ``_binary_op(op, t, other)``, moved into ``t`` by one call of the ``copy`` kernel.
 
-    Raises ``RuntimeError``, with nothing written and the version unchanged, when the
-    result type has a higher category than the dtype of ``t`` (the result type is
-    ``result_type(t, other)``, or float32 for ``div`` when that is not floating
-    point), when ``op`` is ``sub`` and an operand is bool, when the broadcast shape
-    of the two is not the shape of ``t``, when the tensors are on two devices, and
-    when ``_check_no_internal_overlap(t)`` or ``_check_no_partial_overlap(t, other)``
-    refuses.
+    Raises, with nothing written and the version unchanged: ``NotImplementedError``
+    with a message when ``op`` is ``sub`` and an operand is bool, which is tested
+    first and is PyTorch's error (a kind of ``RuntimeError``), and ``RuntimeError``
+    when the result type has a higher category than the dtype of ``t`` (the result
+    type is ``result_type(t, other)``, or float32 for ``div`` when that is not
+    floating point), when the broadcast shape of the two is not the shape of ``t``,
+    when the tensors are on two devices, and when ``_check_no_internal_overlap(t)``
+    or ``_check_no_partial_overlap(t, other)`` refuses.
     """
     dtype = result_type(t, other)
+    if op == "sub" and (t.dtype is bool or result_type(other) is bool):
+        raise NotImplementedError(
+            "Subtraction, the `-` operator, with a bool tensor is not supported. If you are "
+            "trying to invert a mask, use the `~` or `logical_not()` operator instead."
+        )
     if op == "div" and not dtype.is_floating_point:
         dtype = float32
     if dtype.category > t.dtype.category:
         raise RuntimeError(
             f"result type {dtype.name} can't be cast to the desired output type {t.dtype.name}"
-        )
-    if op == "sub" and (t.dtype is bool or result_type(other) is bool):
-        raise RuntimeError(
-            "Subtraction, the `-` operator, with a bool tensor is not supported. If you are "
-            "trying to invert a mask, use the `~` or `logical_not()` operator instead."
         )
     if t.dtype is bool and op == "add":
         op = "logical_or"
@@ -2572,10 +2719,13 @@ def _reduce(op, t, dim, keepdim, initial=None):
     ``IndexError``, or ``RuntimeError`` when ``dim`` is ``None`` or an empty tuple
     or list.
 
-    ``keepdim`` with ``dim=_NO_DIM`` raises ``TypeError``: PyTorch's ``sum``,
+    ``keepdim=_NO_DIM`` stands for ``False``. Any other ``keepdim``, ``False``
+    included, raises ``TypeError`` with ``dim=_NO_DIM``: PyTorch's ``sum``,
     ``prod``, and ``mean`` take ``keepdim`` only together with ``dim``.
     """
-    if dim is _NO_DIM and keepdim:
+    if keepdim is _NO_DIM:
+        keepdim = False
+    elif dim is _NO_DIM:
         raise TypeError("keepdim needs dim: pass dim=None to reduce every axis")
     dims = _reduction_dims(dim, t.ndim)
     device = t._storage.device
@@ -2608,17 +2758,18 @@ MinResult = namedtuple("min", ["values", "indices"])
 # ---- dyad-argmax ----
 
 
-def _check_arg_reduce(t, dim):
-    """The argument checks that ``argmax`` and ``argmin`` share.
+def _check_arg_reduce(name, t, dim):
+    """The argument checks that ``argmax`` and ``argmin`` share. ``name`` is the method's name.
 
-    Raises ``TypeError`` when ``dim`` is neither ``None`` nor an int, and
-    ``RuntimeError`` when ``t`` is a bool tensor. ``max(dim)`` and ``min(dim)``
-    accept a bool tensor and do not call this.
+    Raises ``TypeError`` when ``dim`` is neither ``None`` nor an int as ``_is_int``
+    reads it, and ``NotImplementedError`` with a message that starts with ``name``
+    when ``t`` is a bool tensor, which is what PyTorch raises. ``max(dim)`` and
+    ``min(dim)`` accept a bool tensor and do not call this.
     """
-    if dim is not None and not isinstance(dim, int):
-        raise TypeError("argmax(): argument 'dim' must be int")
+    if dim is not None and not _is_int(dim):
+        raise TypeError(f"{name}(): argument 'dim' must be int, not {type(dim).__name__}")
     if t.dtype is bool:
-        raise RuntimeError("argmax(): does not support bool input")
+        raise NotImplementedError(f"{name}(): does not support bool input")
 
 
 def _arg_reduce(op, t, dim, keepdim):
@@ -2635,6 +2786,7 @@ def _arg_reduce(op, t, dim, keepdim):
 
     Raises ``IndexError`` for a ``dim`` out of range, for an axis ``dim`` of size 0,
     and for ``dim=None`` when ``t`` has no elements. No element is read on the host.
+    The nans are found with ``Tensor.isnan``.
     """
     if dim is None:
         if t.numel() == 0:
@@ -2651,11 +2803,20 @@ def _arg_reduce(op, t, dim, keepdim):
     best = t.amax(dim, True) if op == "maximum" else t.amin(dim, True)
     hits = t == best
     if t.dtype.is_floating_point:
-        hits = hits.logical_or(t != t)  # noqa: PLR0124 (only a nan differs from itself)
+        hits = hits.logical_or(t.isnan())
     along = [1] * t.ndim
     along[dim] = length
     steps = arange(length, device=t._storage.device).view(along)
     return where(hits, steps, length).amin(dim, keepdim)
+
+
+# ---- dyad-matmul (given) ----
+
+
+def _check_tensor(value, name):
+    """Raise ``TypeError`` unless ``value`` is a tensor. ``name`` says which argument it is."""
+    if not isinstance(value, Tensor):
+        raise TypeError(f"{name} must be Tensor, not {type(value).__name__}")
 
 
 # ---- dyad-matmul ----
@@ -2671,11 +2832,15 @@ def matmul(input, other):
     added for a 1-D operand. It is a new contiguous tensor that owns its storage,
     with the dtype of the operands, on their device.
 
-    Raises ``RuntimeError`` for a 0-d operand, for operands of two dtypes, for bool
-    operands, for inner sizes that differ, for batch shapes that do not broadcast,
-    and for operands on two devices. One call of the device's ``matmul`` kernel does
-    the arithmetic, and no element is read on the host.
+    Raises ``TypeError`` for an operand that is not a tensor (``_check_tensor``),
+    ``RuntimeError`` for a 0-d operand, for operands of two dtypes, for inner sizes that differ, for batch
+    shapes that do not broadcast, and for operands on two devices, and
+    ``NotImplementedError`` with a message for bool operands, which is what PyTorch
+    raises. One call of the device's ``matmul`` kernel does the arithmetic, and no
+    element is read on the host.
     """
+    _check_tensor(input, "matmul(): argument 'input'")
+    _check_tensor(other, "matmul(): argument 'other'")
     device = _common_device(input, other)
     if input.ndim == 0 or other.ndim == 0:
         raise RuntimeError(
@@ -2688,7 +2853,7 @@ def matmul(input, other):
             f"and {other.dtype.name}"
         )
     if input.dtype is bool:
-        raise RuntimeError("matmul is not implemented for bool tensors")
+        raise NotImplementedError("matmul is not implemented for bool tensors")
     a = input.unsqueeze(0) if input.ndim == 1 else input
     b = other.unsqueeze(-1) if other.ndim == 1 else other
     (n, m), (m2, p) = a.shape[-2:], b.shape[-2:]
@@ -2749,61 +2914,47 @@ def _split_index(t, index):
     """Do the basic part of the index tuple ``index`` and line the tensor part up with it.
 
     Returns ``(source, indices)``. ``source`` is the view ``t[basic]``, where
-    ``basic`` is ``index`` with ``:`` in place of each int64 index tensor and k
-    times ``:`` in place of a bool mask with k axes. A list or a tuple is made into
-    a tensor first, and a 0-d int64 tensor is an integer. ``indices`` has one entry
-    per axis of ``source``: the index tensor for that axis, as ``_checked_index``
-    returns it with ``wrap=True``, or ``None`` for an axis taken whole. A mask gives
-    its k axes the k columns of its ``nonzero()``.
+    ``basic`` is ``index`` with ``:`` in place of each int64 index tensor. A 0-d
+    int64 tensor is an integer. ``indices`` has one entry per axis of ``source``:
+    the index tensor for that axis, as ``_checked_index`` returns it with
+    ``wrap=True``, or ``None`` for an axis taken whole.
 
-    Raises ``IndexError`` for an index tensor that is neither int64 nor bool, for an
-    element out of range, and for a mask whose sizes differ from those of the axes
-    it covers. Errors of ``t[basic]`` are raised as they are.
+    An index in which ``_is_mask_or_list`` finds a bool mask, a Python bool, a
+    list, or a tuple belongs to lesson dyad-index-masks. That is tested first and
+    is one line of this function, ``raise NotImplementedError``, until that lesson
+    replaces it.
+
+    Raises ``IndexError`` for an index tensor that is neither int64 nor bool and
+    for an element out of range, and ``RuntimeError`` for an index tensor on
+    another device than ``t``. Errors of ``t[basic]`` are raised as they are.
     """
-    device = t._storage.device
-    basic, pending = [], []  # pending[i]: None, or (index tensor, the size a mask expects)
+    if any(_is_mask_or_list(item) for item in index):
+        t, index = _expand_masks(t, index)  # dyad-index-masks
+    basic, tensors = [], []  # tensors[i]: the index tensor that item i of basic stands for
     for item in index:
-        if isinstance(item, (list, tuple)):
-            item = tensor(item, dtype=None if item else int64, device=device)
-        elif isinstance(item, Tensor) and item.ndim == 0 and item.dtype is int64:
+        if isinstance(item, Tensor) and item.ndim == 0 and item.dtype is int64:
             item = item.item()  # PyTorch treats a 0-d index tensor as an integer
-        if not isinstance(item, Tensor):
-            basic.append(item)
-            pending.append(None)
-        elif item.dtype is bool:
-            if item.ndim == 0:
-                raise IndexError("dyad does not support a 0-d bool mask as an index")
-            found = item.nonzero()
-            for k in range(item.ndim):
-                basic.append(slice(None))
-                pending.append((found[:, k], item.shape[k]))
-        elif item.dtype is int64:
+        if isinstance(item, Tensor):
+            if item.dtype is not int64:
+                raise IndexError("tensors used as indices must be long, int, byte or bool tensors")
+            _common_device(t, item)
             basic.append(slice(None))
-            pending.append((item, None))
+            tensors.append(item)
         else:
-            raise IndexError("tensors used as indices must be long, int, byte or bool tensors")
+            basic.append(item)
+            tensors.append(None)
     source = t[tuple(basic)]
     # Find the axis of the view that each ":" placeholder became.
     specified = sum(1 for item in basic if item is not None and item is not Ellipsis)
     indices = [None] * source.ndim
     axis, expanded = 0, False
-    for item, entry in zip(basic, pending):
+    for item, ix in zip(basic, tensors):
         if item is Ellipsis:
             axis += 0 if expanded else t.ndim - specified
             expanded = True
         elif item is None or isinstance(item, slice):
-            if entry is not None:
-                ix, mask_size = entry
-                _common_device(t, ix)
-                size = source.shape[axis]
-                if mask_size is None:
-                    ix = _checked_index(ix, size, axis, IndexError, wrap=True)
-                elif mask_size != size:
-                    raise IndexError(
-                        f"The shape of the mask does not match the shape of the indexed tensor "
-                        f"at index {axis}: the mask has size {mask_size}, the tensor {size}"
-                    )
-                indices[axis] = ix
+            if ix is not None:
+                indices[axis] = _checked_index(ix, source.shape[axis], axis, IndexError, wrap=True)
             axis += 1
         # An integer consumed an axis of t and left none in the view.
     return source, indices
@@ -2812,13 +2963,14 @@ def _split_index(t, index):
 def _index_positions(source, indices):
     """The storage positions of the elements that index tensors select, shaped like the result.
 
-    ``source`` and ``indices`` are what ``_split_index`` returns, with at least one
-    index tensor among the entries. Returns an int64 tensor on the device of
-    ``source``. The index tensors broadcast to one shape. In the result that shape
-    stands where the indexed axes of ``source`` were when those axes are adjacent,
-    and comes first when an axis taken whole lies between two of them. The axes
-    taken whole keep their order. Each element is the position, in the storage of
-    ``source``, of the element of ``source`` that the result has at that index.
+    ``source`` and ``indices`` are what ``_split_index`` returns. Returns an int64
+    tensor on the device of ``source``. The index tensors broadcast to one shape.
+    In the result that shape stands where the indexed axes of ``source`` were when
+    those axes are adjacent, and comes first when an axis taken whole lies between
+    two of them. The axes taken whole keep their order. Each element is the
+    position, in the storage of ``source``, of the element of ``source`` that the
+    result has at that index. With no index tensor among the entries the result
+    has the shape of ``source``.
 
     Raises ``IndexError`` when the index tensors do not broadcast to one shape.
     """
@@ -2831,8 +2983,8 @@ def _index_positions(source, indices):
         raise IndexError(
             f"shape mismatch: indexing tensors could not be broadcast together with shapes {shapes}"
         ) from None
-    adjacent = indexed[-1] - indexed[0] + 1 == len(indexed)
-    lead = indexed[0] if adjacent else 0  # the result axis where the index axes start
+    adjacent = not indexed or indexed[-1] - indexed[0] + 1 == len(indexed)
+    lead = indexed[0] if indexed and adjacent else 0  # the result axis where the index axes start
     whole = [d for d in range(source.ndim) if indices[d] is None]
     before, after = whole[:lead], whole[lead:]
     ndim = len(whole) + len(index_shape)
@@ -2851,23 +3003,124 @@ def _index_positions(source, indices):
     return positions
 
 
+# ---- dyad-index-tensors (given) ----
+
+
+def _is_mask_or_list(item):
+    """Whether an index item is one that lesson dyad-index-masks turns into index tensors.
+
+    True for a list, a tuple, a Python bool, and a tensor of dtype bool.
+    """
+    return isinstance(item, (list, tuple, builtins.bool)) or (
+        isinstance(item, Tensor) and item.dtype is bool
+    )
+
+
+# ---- dyad-index-masks ----
+
+
+def _list_index(item, device):
+    """The index tensor that a list or a tuple inside an index stands for, on ``device``.
+
+    A sequence that holds bools and nothing else, at any depth, is a bool mask.
+    Every other sequence is an int64 tensor: a float is truncated toward zero and a
+    bool beside a number counts as 0 or 1, as in PyTorch. An empty sequence is an
+    int64 tensor with no elements. Errors are those of ``tensor``: ragged nesting,
+    and ``RuntimeError`` for a nan or an infinity.
+    """
+    values = tensor(item, device=device)
+    if values.dtype is bool:
+        return values
+    return tensor(item, dtype=int64, device=device)
+
+
+def _expand_masks(t, index):
+    """Rewrite an index so that int64 tensors are the only index tensors left in it.
+
+    Returns ``(view, items)``: a view of ``t`` and a tuple of index items that
+    select from it what ``index`` selects from ``t``.
+
+    - A list or a tuple is replaced by ``_list_index`` of it. When that is a mask,
+      the next rule applies to it.
+    - A bool mask with k axes covers k axes of ``t``, starting at the axis that an
+      integer in its place would index. It is replaced by k int64 index tensors,
+      one per axis it covers: the k columns of ``mask.nonzero()``.
+    - A 0-d mask, or a Python bool, covers no axis. ``t`` gets a new axis of size 1
+      at the place where the mask would start, and the mask counts as a mask of
+      shape ``(1,)`` over that axis: ``x[True]`` has the elements of ``x[None]``
+      and ``x[False]`` has none.
+    - Every other item stays as it is.
+
+    Raises ``IndexError`` when a size of a mask differs from the size of the axis
+    it covers and when a mask covers more axes than ``t`` has left, and
+    ``RuntimeError`` for a mask on another device than ``t``.
+    """
+    device = t._storage.device
+    items = []
+    for item in index:
+        if isinstance(item, (list, tuple)):
+            item = _list_index(item, device)
+        elif isinstance(item, builtins.bool):
+            item = tensor(item, device=device)
+        items.append(item)
+
+    def is_mask(item):
+        return isinstance(item, Tensor) and item.dtype is bool
+
+    def covered(item):  # the number of axes of t that an item indexes
+        if item is None or item is Ellipsis:
+            return 0
+        return item.ndim if is_mask(item) else 1
+
+    result, axis, expanded = [], 0, False
+    for position, item in enumerate(items):
+        if item is Ellipsis and not expanded:
+            # The first "..." covers what the items after it leave over.
+            axis = t.ndim - sum(covered(later) for later in items[position:])
+            expanded = True
+        if not is_mask(item):
+            result.append(item)
+            axis += covered(item)
+            continue
+        _common_device(t, item)
+        if axis < 0 or axis + item.ndim > t.ndim:
+            raise IndexError(f"too many indices for tensor of dimension {t.ndim}")
+        if item.ndim == 0:
+            t = t.unsqueeze(axis)
+            item = item.reshape(1)
+        for k in range(item.ndim):
+            if item.shape[k] != t.shape[axis + k]:
+                raise IndexError(
+                    f"The shape of the mask {list(item.shape)} at index {k} does not match "
+                    f"the shape of the indexed tensor {list(t.shape)} at index {axis + k}"
+                )
+        found = item.nonzero()
+        result.extend(found[:, k] for k in range(item.ndim))
+        axis += item.ndim
+    return t, tuple(result)
+
+
 # ---- dyad-gather ----
 
 
-def _positions_along(t, dim, index, name):
+def _positions_along(t, dim, index, name, error=RuntimeError):
     """The storage positions that ``index`` selects along axis ``dim`` of ``t``.
 
     Returns an int64 tensor with the shape of ``index``, on the device of ``t``. Its
     element at ``(i0, ..., ik)`` is the position, in the storage of ``t``, of the
     element of ``t`` at those coordinates with the one on axis ``dim`` replaced by
-    ``index[i0, ..., ik]``. ``dim`` is already in ``[0, t.ndim)``.
+    ``index[i0, ..., ik]``. ``dim`` is already in range. A 0-d ``t`` and a 0-d
+    ``index`` each count as one axis of one element, as in PyTorch.
 
-    Raises ``RuntimeError`` when ``index`` and ``t`` differ in the number of axes,
-    when ``index`` is larger than ``t`` on an axis other than ``dim``, and, as
-    ``_checked_index`` does without ``wrap``, when the dtype of ``index`` is not
-    int64 or an element is outside ``[0, t.shape[dim])``. ``name`` is what the
-    message calls ``index``.
+    Raises ``RuntimeError`` when ``index`` and ``t`` differ in the number of axes
+    and when ``index`` is larger than ``t`` on an axis other than ``dim``. Raises
+    ``error``, as ``_checked_index`` does without ``wrap``, when the dtype of
+    ``index`` is not int64 or an element is outside ``[0, t.shape[dim])``.
+    ``name`` is what the message calls ``index``.
     """
+    shape = index.shape
+    t = t.reshape(1) if t.ndim == 0 else t
+    index = index.reshape(1) if index.ndim == 0 else index
     if index.ndim != t.ndim:
         raise RuntimeError("Index tensor must have the same number of dimensions as input tensor")
     for d in range(t.ndim):
@@ -2876,7 +3129,7 @@ def _positions_along(t, dim, index, name):
                 f"Size does not match at dimension {d} expected {name} {list(index.shape)} to be "
                 f"no larger than self {list(t.shape)} apart from dimension {dim}"
             )
-    index = _checked_index(index, t.shape[dim], dim, RuntimeError)
+    index = _checked_index(index, t.shape[dim], dim, error)
     device = t._storage.device
     positions = index * t._strides[dim] + t._offset
     for d in range(t.ndim):
@@ -2884,42 +3137,85 @@ def _positions_along(t, dim, index, name):
             positions = positions + _axis_positions(
                 index.shape[d], t._strides[d], d, t.ndim, device
             )
-    return positions
+    return positions.reshape(shape)
+
+
+# ---- dyad-index-put (given) ----
+
+
+def _check_tensor_list(tensors, name):
+    """Raise ``TypeError`` unless ``tensors`` is a list or a tuple that holds only tensors.
+
+    ``name`` says which argument it is, for the message.
+    """
+    if not isinstance(tensors, (list, tuple)):
+        raise TypeError(f"{name} must be tuple of Tensors, not {type(tensors).__name__}")
+    for position, item in enumerate(tensors):
+        _check_tensor(item, f"{name}: element {position}")
+
+
+def _check_no_overlap(dst, *inputs):
+    """Raise ``RuntimeError`` when a tensor of ``inputs`` shares cells with the output ``dst``.
+
+    This is PyTorch's test for the writes through index tensors. It is
+    ``_check_no_partial_overlap(dst, src)`` for each ``src``, and one case more: a
+    ``src`` that covers exactly the block of ``dst`` with the same strides (``dst``
+    itself, or a view equal to it) raises too. As there, a ``src`` over another
+    storage passes, and so does a pair in which either tensor has no elements or
+    is not non-overlapping and dense. No cell is visited.
+    """
+    for src in inputs:
+        _check_no_partial_overlap(dst, src)
+        if dst._storage is not src._storage or dst.numel() == 0 or src.numel() == 0:
+            continue
+        if not (_is_non_overlapping_and_dense(dst) and _is_non_overlapping_and_dense(src)):
+            continue
+        if dst._offset == src._offset and dst.numel() == src.numel():
+            raise RuntimeError(
+                "unsupported operation: some elements of the input tensor and the written-to "
+                "tensor refer to a single memory location. Please clone() the tensor before "
+                "performing the operation."
+            )
 
 
 # ---- dyad-index-put ----
 
 
-def _scatter(kernel, t, dim, index, src):
-    """The shared front end of ``scatter_`` and ``scatter_add_``, on the tensor ``t``.
+def _index_put(t, index, value, kernel):
+    """Write the tensor ``value`` into the cells of ``t`` that ``t[index]`` reads.
 
+    ``index`` is a tuple with an index tensor in it, ``value`` is a tensor, and
     ``kernel`` is ``"put"`` or ``"put_add"``, the name of the device kernel that
-    writes. ``index`` is an int64 tensor with as many axes as ``t``. ``src`` is a
-    tensor of the dtype of ``t`` that is at least as large as ``index`` on every
-    axis, of which the corner with the shape of ``index`` is used, or a Python
-    number, which stands for a tensor of that shape filled with it. The values go
-    to ``_positions_along(t, dim, index, "index")`` in one kernel call. The
-    storage's ``_version`` goes up by 1 and ``t`` is returned.
+    writes. The cells are the positions that ``_index_positions`` gives for what
+    ``_split_index`` returns. ``value`` is broadcast to the shape of the positions
+    and written by one kernel call, and the storage's ``_version`` goes up by 1.
+    With ``"put"``, a cell that several index elements name ends up with one of
+    their values. With ``"put_add"`` every value is added to its cell. Returns
+    ``None``.
 
-    Raises ``IndexError`` for a ``dim`` out of range, and ``RuntimeError`` where
-    ``_positions_along`` does, for a tensor ``src`` of another dtype or smaller than
-    ``index`` on some axis, for a tensor on another device, and when
-    ``_check_no_internal_overlap(t)`` refuses ``t``. Nothing is written then.
+    Raises what the two helpers raise, and ``RuntimeError`` for a ``value`` of
+    another dtype than ``t``, on another device, or of a shape that does not
+    broadcast to the shape of the positions, and when ``_check_no_overlap``
+    refuses ``value``, as it was passed, or an int64 tensor of ``index``. Nothing
+    is written then. A ``t`` with a stride of 0 is written like any other.
     """
-    device = _common_device(t, index)
-    dim = _normalize_dim(dim, t.ndim)
-    if not isinstance(src, Tensor):
-        src = tensor(src, dtype=t.dtype, device=device).expand(index.shape)
-    elif src.dtype is not t.dtype:
-        raise RuntimeError("scatter(): Expected self.dtype to be equal to src.dtype")
-    if src.ndim != index.ndim or any(i > s for i, s in zip(index.shape, src.shape)):
+    source, indices = _split_index(t, index)
+    positions = _index_positions(source, indices)
+    if value.dtype is not t.dtype:
         raise RuntimeError(
-            f"Expected index {list(index.shape)} to be no larger than self {list(t.shape)} "
-            f"apart from dimension {dim} and to be no larger size than src {list(src.shape)}"
+            "Index put requires the source and destination dtypes match, got "
+            f"{t.dtype.name} for the destination and {value.dtype.name} for the source."
         )
-    positions = _positions_along(t, dim, index, "index")
-    src = src[tuple(slice(0, n) for n in index.shape)]
-    _check_no_internal_overlap(t)
-    getattr(_common_device(t, src), kernel)(t._storage.buffer, positions._operand(), src._operand())
+    device = _common_device(t, value)
+    _check_no_overlap(
+        t, value, *[item for item in index if isinstance(item, Tensor) and item.dtype is int64]
+    )
+    try:
+        value = value.expand(positions.shape)
+    except RuntimeError:
+        raise RuntimeError(
+            f"shape mismatch: value tensor of shape {list(value.shape)} cannot be broadcast "
+            f"to indexing result of shape {list(positions.shape)}"
+        ) from None
+    getattr(device, kernel)(t._storage.buffer, positions._operand(), value._operand())
     t._storage._version += 1
-    return t

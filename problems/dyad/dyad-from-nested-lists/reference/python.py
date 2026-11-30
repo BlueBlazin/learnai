@@ -77,11 +77,14 @@ class Device:
     A buffer is whatever the device wants it to be. It holds ``n`` elements of one
     dtype and it knows that dtype. Nothing outside the device looks inside a buffer.
 
-    Every ``View`` passed to one kernel call has the same shape. The front end has
-    already broadcast the operands (with stride 0) and cast them to the dtype the
-    operation computes in. A kernel never allocates and never returns a value. It
-    writes into the destination it was given. An int64 result outside the range of
-    int64 wraps around, as in C: a kernel does not raise for it.
+    Every ``View`` passed to one call of an elementwise kernel (``fill``, ``copy``,
+    ``unary``, ``binary``, ``where``, ``reduce``) has the same shape. The front end
+    has already broadcast the operands (with stride 0) and cast them to the dtype
+    the operation computes in. ``matmul`` takes three shapes that fit a matrix
+    product. ``take``, ``put``, and ``put_add`` take a whole buffer and two views
+    of one shape. A kernel never allocates and never returns a value. It writes
+    into the destination it was given. An int64 result outside the range of int64
+    wraps around, as in C: a kernel does not raise for it.
     """
 
     name = "device"
@@ -129,7 +132,10 @@ class Device:
         raise NotImplementedError
 
     def unary(self, op, dst, src):
-        """Set ``dst[i] = op(src[i])``. ``op`` is a key of ``UNARY_FUNCTIONS``."""
+        """Set ``dst[i] = op(src[i])``. ``op`` is a key of ``UNARY_FUNCTIONS``.
+
+        ``dst`` has the dtype of ``src``, or bool for ``isnan``.
+        """
         raise NotImplementedError
 
     def binary(self, op, dst, a, b):
@@ -163,11 +169,18 @@ class Device:
         raise NotImplementedError
 
     def put(self, dst_buffer, positions, src):
-        """Set ``dst_buffer[positions[i]] = src[i]``. For a repeated position the last wins."""
+        """Set ``dst_buffer[positions[i]] = src[i]``.
+
+        When a position repeats, its cell ends up holding one of the values written
+        to it. Which one is not specified: a device may write in any order.
+        """
         raise NotImplementedError
 
     def put_add(self, dst_buffer, positions, src):
-        """Add ``src[i]`` to ``dst_buffer[positions[i]]``. Repeated positions accumulate."""
+        """Add ``src[i]`` to ``dst_buffer[positions[i]]``. Repeated positions accumulate.
+
+        In a bool buffer the sum is a logical or.
+        """
         raise NotImplementedError
 
 
@@ -515,12 +528,17 @@ def tensor(data, dtype=None, device=None):
     gives float32. An empty list gives float32. With ``dtype``, every value is cast to
     it. ``device`` is ``None``, a registered name, or a ``Device``. The result owns a
     new storage of exactly its elements, with contiguous strides and offset 0. Ragged
-    nesting raises ``ValueError`` or ``TypeError``. An int outside the range of int64
-    raises ``ValueError`` when the dtype is int64.
+    nesting raises ``ValueError`` or ``TypeError``. When the dtype is int64, an int
+    outside the range of int64 raises ``ValueError``, and a float that is a nan, an
+    infinity, or outside that range raises ``RuntimeError``.
     """
     shape, flat = _flatten_nested(data)
     if dtype is None:
         dtype = max(map(_scalar_dtype, flat), key=lambda d: d.category, default=float32)
     if dtype is int64 and any(isinstance(v, int) and not -(2**63) <= v < 2**63 for v in flat):
         raise ValueError("Overflow when unpacking long long")
+    if dtype is int64 and any(
+        isinstance(v, float) and not -(2.0**63) <= v < 2.0**63 for v in flat
+    ):
+        raise RuntimeError("value cannot be converted to type int64 without overflow")
     return Tensor(Storage(_find_device(device), dtype, values=flat), shape)

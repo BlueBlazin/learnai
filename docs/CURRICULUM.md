@@ -1482,7 +1482,7 @@ named `nabla`. Both names are the owner's.
 
 | order | track | title | lessons | written in | ends with |
 |---|---|---|---|---|---|
-| 310 | `dyad` | Dyad: A Tensor Library | 28 | pure Python | a network's forward pass on `dyad` matches the reference |
+| 310 | `dyad` | Dyad: A Tensor Library | 30 | pure Python | a network's forward pass on `dyad` matches the reference |
 | 320 | `backprop-by-hand` | Backpropagation by Hand | 8 | NumPy, float64 | an RNN memorizes a sequence with hand-derived gradients |
 | 330 | `nabla` | Nabla: An Autodiff Engine | 15 | Python on `dyad` | `backward()` reproduces the hand-derived RNN gradients |
 | 340 | `nabla-internals` | Nabla: Inside a Real Engine | 11 | Python on `dyad` | a gated cell trains with no new backward code |
@@ -1616,8 +1616,10 @@ fixed by the course because three backends and the opaque test device implement 
 reference library build settles the exact signatures; the shape of it:
 
 - A **view** handed to a kernel is `(buffer, offset, shape, strides)`. All operands of
-  one kernel call have the same shape; broadcasting has already been done by the front
-  end with stride 0.
+  one call of an elementwise kernel (`fill`, `copy`, `unary`, `binary`, `where`,
+  `reduce`) have the same shape; broadcasting has already been done by the front end
+  with stride 0. `matmul` takes three shapes that fit a matrix product, and `take`,
+  `put`, and `put_add` take a whole buffer and two views of one shape.
 - **Memory**: allocate a buffer of `n` elements of a dtype, upload a flat list, download
   a flat list, read one element, write one element. Which dtypes a device supports is
   the device's answer (`webgpu` has no float64, as PyTorch's MPS device has none).
@@ -1642,7 +1644,14 @@ none. Memory: `allocate(n, dtype)` (zero-filled), `upload(values, dtype)`,
 `where(dst, condition, a, b)`, `reduce(op, dst, src)` (`dst = op(dst, src)`; the front
 end sets the start value), `matmul(dst, a, b)`, `take(dst, src_buffer, positions)`,
 `put(dst_buffer, positions, src)`, `put_add(dst_buffer, positions, src)`. The `python`
-kernels walk one generator, `strided_positions(view)`, which is the odometer. Known to
+kernels walk one generator, `strided_positions(view)`, which is the odometer. The
+contract of `put` for a repeated position (2026-11-30, after the review of lessons 200
+to 250): the cell ends up holding one of the values written to it, and which one is not
+specified, because a parallel kernel cannot promise an order. PyTorch documents the same
+result as undefined. `put_add` takes every value, and in a bool buffer its sum is a
+logical or. `unary` writes a bool destination for the operation `isnan`, as `binary`
+does for a comparison; `bitwise_and`, `bitwise_or`, `bitwise_xor`, and `bitwise_not`
+are the operations of `&`, `|`, `^`, and `~` on int64. Known to
 be hard for a WGSL backend, to settle in 11.9: positions and indices are int64 and WGSL
 has 32-bit integers; `put_add` with repeated positions races; an in-place `binary` binds
 one buffer as input and output; `read` and `download` are readbacks, and indexing with
@@ -1853,7 +1862,8 @@ cleanly, which is why every batch gets a cold review.
 
 **Re-cut to the size budget (2026-11-30).** The table and paragraphs above are the first
 cut, 16 lessons by mechanism. After the owner opened lesson 10 (see the size budget in
-11.2) the chain was re-cut to 28 lessons; `libraries/dyad/chain.toml` is the record of
+11.2) the chain was re-cut to 28 lessons, and to 30 after the review of lessons 200 to
+250 (below); `libraries/dyad/chain.toml` is the record of
 which lesson owns which definition. The paragraphs above still describe the mechanisms
 and the mutants; the column "from" says which paragraph a lesson's content comes from.
 Difficulty is scored per lesson when it is written.
@@ -1883,8 +1893,10 @@ Difficulty is scored per lesson when it is written.
 | 200 | `dyad-argmax` | `argmax`, `argmin`, and `max` with Indices | `dyad-reductions` |
 | 210 | `dyad-matmul` | `matmul` | same |
 | 220 | `dyad-index-tensors` | Indexing with Tensors | same |
+| 225 | `dyad-index-masks` | Masks and Lists as Indices | `dyad-index-tensors` |
 | 230 | `dyad-gather` | `gather` and `index_select` | `dyad-index-tensors` |
 | 240 | `dyad-index-put` | Writing with Index Tensors | `dyad-index-tensors` |
+| 245 | `dyad-scatter` | `scatter_` and `index_add_` | `dyad-index-tensors` |
 | 250 | `dyad-join-split` | `cat`, `stack`, `split` | same |
 | 260 | `dyad-devices` | Devices | same |
 | 270 | `dyad-forward-pass` | A Forward Pass on `dyad` | same |
@@ -1897,6 +1909,33 @@ operators, the mirror comparisons); `dyad-forward-pass` owns `Tensor.logsumexp`,
 accepts `NotImplementedError` with nothing written, or PyTorch's result, because earlier
 lessons are rerun unchanged against later files. The same budget applies to the lesson
 tables of 11.6 to 11.9, which are re-cut when each module's reference is built.
+
+**Corrections from the third and fourth reviews (2026-11-30, lessons 140 to 250).** The
+library now does what PyTorch 2.15 does in the 32 places the reviews listed, each with a
+test in `libraries/dyad/test_dyad.py`, and two lessons were cut smaller: `dyad-index-masks`
+(225) owns `_expand_masks`, which rewrites an index into int64 index tensors (a mask is
+the columns of its `nonzero`, a list is a tensor, a 0-d mask or a Python bool indexes a
+new axis) and is reached from `_split_index` through a hand-off line; `dyad-scatter`
+(245) owns `_scatter`, `scatter_`, `scatter_add_`, and `index_add_`, and `dyad-index-put`
+keeps the kernels `put` and `put_add` and gains PyTorch's `index_put_`. Given helpers,
+complete in every starter from their lesson on: `_index_tuple` (a list as the whole
+index is a tuple when it holds a sequence, a slice, `None`, `...`, or a tensor),
+`_check_number` (the Python numbers PyTorch refuses to store: a nan in int64, `1e40` in
+float32), `_is_int` (a Python int that is not a bool, or a 0-d int64 tensor), `_wrap_int64`
+(the int64 that C arithmetic leaves for a result out of range), `_NO_DIM` (the value of
+an argument that was not passed: the default of `dim` and `keepdim` in `sum`, `prod`,
+and `mean`, and of the arguments of `max` and `min`), `Tensor.isnan`, `_check_tensor`,
+`_check_tensor_list`, `_check_no_overlap`, `_check_scatter_shapes`, and
+`_check_index_add`. `_copy_to` is a piece of `dyad-inplace` that `Tensor.__setitem__`
+calls through a hand-off line. In the kit, the pair builders of `dyadcheck` take
+`draw=`, a function `(rng, n, dtype)` that returns the elements, and a stub is a
+`NotImplementedError` with no message, so the library raises PyTorch's
+`NotImplementedError` with a message where PyTorch does (bool `argmax` and `matmul`).
+Three differences stay, and the library raises in each: an index tensor on another
+device (PyTorch moves an index from the CPU); `x[mask] = v` with a one-element `v` that
+shares storage with `x` (PyTorch's `masked_fill_` path skips the overlap check); and
+`fill_` of an int64 tensor from a nan held in a tensor (undefined in C). The note of the
+first review about a Python bool as an index no longer holds: it is a 0-d mask.
 
 ### 11.6 Track `backprop-by-hand` Backpropagation by Hand (order 320)
 
