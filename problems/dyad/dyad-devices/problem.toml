@@ -1,0 +1,15 @@
+id = "dyad-devices"
+title = "Devices"
+track = "dyad"
+order = 260
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["devices", "memory", "abstraction", "kernels", "from-scratch"]
+prerequisites = ["dyad-join-split"]
+requires = "cpu"
+entry = ["Tensor", "register_device", "device", "Storage"]
+time_limit_s = 10
+chain = "dyad"
+forbidden_source = ["numpy", "torch"]

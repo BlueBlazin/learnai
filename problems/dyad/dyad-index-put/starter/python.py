@@ -556,7 +556,8 @@ class Storage:
     def __init__(self, device, dtype, size=0, values=None):
         """Allocate ``size`` zeros on ``device``, or upload the flat list ``values``.
 
-        With ``values``, ``size`` is ``len(values)``.
+        With ``values``, ``size`` is ``len(values)``. Raises ``TypeError`` if
+        ``device.supports(dtype)`` is false (checked from lesson dyad-devices on).
         """
         if not device.supports(dtype):  # dyad-devices
             raise TypeError(f"the {device.name} device does not support {dtype.name}")
@@ -1419,9 +1420,9 @@ class Tensor:
         With the dtype of ``self``, the result is ``self`` itself. Another dtype gives
         a new contiguous tensor that owns its storage, with the shape and device of
         ``self`` and every element cast, in one call of the device's ``copy`` kernel.
-        A ``target`` that is not a ``DType`` names a device. That path is tested
-        first and belongs to lesson dyad-devices: it is one line of this function,
-        ``raise NotImplementedError`` until that lesson replaces it.
+        A ``target`` that is not a ``DType`` is a device name or ``Device`` object.
+        That path is tested first and belongs to lesson dyad-devices: it is one line
+        of this function, ``raise NotImplementedError`` until that lesson replaces it.
         """
         if not isinstance(target, DType):
             raise NotImplementedError  # dyad-devices
@@ -2345,7 +2346,10 @@ def result_type(*operands):
 
 
 def _common_device(*tensors):
-    """The one device that all ``tensors`` live on. Mixing devices is an error, as in PyTorch."""
+    """The one device that all ``tensors`` live on.
+
+    Raises ``RuntimeError`` when two tensors live on different devices, as in PyTorch.
+    """
     device = tensors[0]._storage.device
     for t in tensors[1:]:
         if t._storage.device is not device:

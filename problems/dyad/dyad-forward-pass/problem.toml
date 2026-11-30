@@ -1,0 +1,15 @@
+id = "dyad-forward-pass"
+title = "A Forward Pass on `dyad`"
+track = "dyad"
+order = 270
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["logsumexp", "cross-entropy", "rnn", "milestone", "from-scratch"]
+prerequisites = ["dyad-devices"]
+requires = "cpu"
+entry = ["Tensor", "rnn_language_model_logits", "rnn_language_model_loss"]
+time_limit_s = 10
+chain = "dyad"
+forbidden_source = ["numpy", "torch"]

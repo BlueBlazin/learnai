@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 218">
+  <title>The device boundary in dyad</title>
+  <desc>The front end owns tensor records, device lookup, and cross-device transfer via a flat list, while each device owns its buffers and kernels behind the Device contract.</desc>
+
+  <!-- Front end panel -->
+  <rect x="16" y="14" width="448" height="62" rx="6" stroke="currentColor" stroke-width="1" stroke-dasharray="4 3" style="fill: var(--figure-panel)"/>
+  <text x="28" y="34" font-size="13" style="fill: var(--figure-muted)">Front end</text>
+  <rect x="116" y="24" width="110" height="38" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="171" y="47" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">Tensor</text>
+  <rect x="242" y="24" width="102" height="38" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="293" y="47" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">Storage</text>
+  <rect x="360" y="24" width="92" height="38" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="406" y="47" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">_devices</text>
+
+  <!-- Contract line -->
+  <line x1="16" y1="106" x2="464" y2="106" stroke-width="1.5" style="stroke: var(--figure-accent)"/>
+  <text x="240" y="98" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">Device contract: memory + 10 kernels</text>
+
+  <!-- Vertical connectors crossing the contract -->
+  <line x1="138" y1="62" x2="138" y2="132" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="138,136 134,128 142,128"/>
+  <line x1="342" y1="62" x2="342" y2="132" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="342,136 338,128 346,128"/>
+
+  <!-- Left device box -->
+  <rect x="30" y="138" width="196" height="66" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="128" y="160" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">python</text>
+  <text x="128" y="180" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">array.array buffers</text>
+  <text x="128" y="196" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">float32, float64, int64, bool</text>
+
+  <!-- Right device box -->
+  <rect x="254" y="138" width="196" height="66" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-embed)"/>
+  <text x="352" y="160" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">opaque / custom</text>
+  <text x="352" y="180" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">opaque buffer handles</text>
+  <text x="352" y="196" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">device.dtypes subset</text>
+
+  <!-- Flat list transfer arrow between devices -->
+  <line x1="226" y1="168" x2="248" y2="168" stroke-width="1.5" style="stroke: var(--figure-accent)"/>
+  <polygon points="254,168 246,164 246,172" style="fill: var(--figure-accent)"/>
+  <text x="240" y="128" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">to(device)</text>
+</svg>

@@ -325,7 +325,8 @@ class Storage:
     def __init__(self, device, dtype, size=0, values=None):
         """Allocate ``size`` zeros on ``device``, or upload the flat list ``values``.
 
-        With ``values``, ``size`` is ``len(values)``.
+        With ``values``, ``size`` is ``len(values)``. Raises ``TypeError`` if
+        ``device.supports(dtype)`` is false (checked from lesson dyad-devices on).
         """
         if not device.supports(dtype):  # dyad-devices
             raise TypeError(f"the {device.name} device does not support {dtype.name}")
