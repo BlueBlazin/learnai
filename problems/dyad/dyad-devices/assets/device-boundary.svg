@@ -17,10 +17,10 @@
   <text x="240" y="98" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">Device contract: memory + 10 kernels</text>
 
   <!-- Vertical connectors crossing the contract -->
-  <line x1="138" y1="62" x2="138" y2="132" stroke="currentColor" stroke-width="1.5"/>
-  <polygon points="138,136 134,128 142,128"/>
-  <line x1="342" y1="62" x2="342" y2="132" stroke="currentColor" stroke-width="1.5"/>
-  <polygon points="342,136 338,128 346,128"/>
+  <line x1="70" y1="76" x2="70" y2="132" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="70,136 66,128 74,128"/>
+  <line x1="410" y1="76" x2="410" y2="132" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="410,136 406,128 414,128"/>
 
   <!-- Left device box -->
   <rect x="30" y="138" width="196" height="66" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
