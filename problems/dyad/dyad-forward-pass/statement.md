@@ -25,7 +25,7 @@ When $m$ is $+\infty$ or $-\infty$, subtracting $m$ from an infinite entry produ
 
 **The RNN language model.** Given a batch of $B$ token sequences of length $T$ over a vocabulary of size $V$, an embedding size $D$, and a hidden size $H$, each step looks up the current token's embedding row, updates the recurrent state, and projects to vocabulary logits.
 
-![Each step embeds tokens[:, t], updates h via tanh(x @ W + h @ U + b), and projects logits h @ V + c. Stacking the T steps along axis 1 feeds logsumexp, gather, and mean cross-entropy.](assets/rnn-forward.svg)
+![Each step embeds a token, updates the hidden state with tanh, and projects logits; stacking along axis 1 feeds logsumexp, gather, and mean cross-entropy.](assets/rnn-forward.svg)
 
 ## Specification
 
