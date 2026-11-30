@@ -488,13 +488,23 @@ class PythonDevice(Device):
     # ---- dyad-index-put ----
 
     def put(self, dst_buffer, positions, src):
-        """See ``Device.put``. ``positions`` and ``src`` are walked by their own strides."""
+        """See ``Device.put``. ``positions`` and ``src`` have one shape.
+
+        Each is walked by its own offset and strides, in row-major order of the
+        index. An element of ``positions`` is a position in ``dst_buffer``, used as
+        it is. Only the cells that ``positions`` names change. When a position
+        repeats, the value written last stays.
+        """
         index, data = positions.buffer, src.buffer
         for pp, ps in zip(strided_positions(positions), strided_positions(src)):
             dst_buffer[index[pp]] = data[ps]
 
     def put_add(self, dst_buffer, positions, src):
-        """See ``Device.put_add``. ``positions`` and ``src`` are walked by their own strides."""
+        """See ``Device.put_add``. Like ``put``, but each value is added to its cell.
+
+        A position that repeats takes every one of its values. An int64 sum outside
+        the range of int64 wraps around.
+        """
         index, data = positions.buffer, src.buffer
         for pp, ps in zip(strided_positions(positions), strided_positions(src)):
             value = dst_buffer[index[pp]] + data[ps]
@@ -1775,7 +1785,18 @@ class Tensor:
     # ---- dyad-gather ----
 
     def gather(self, dim, index):
-        """``out[i][j][k] = self[index[i][j][k]][j][k]`` for ``dim == 0``, and so on per axis."""
+        """One element of ``self`` per element of the int64 tensor ``index``, picked along ``dim``.
+
+        The result has the shape of ``index`` and the dtype and device of ``self``.
+        For three axes and ``dim == 1`` it is ``out[i][j][k] = self[i][index[i][j][k]][k]``:
+        the coordinate on axis ``dim`` comes from ``index``, and every other
+        coordinate is the element's own. It is a new contiguous tensor that owns its
+        storage, filled by one call of the ``take`` kernel with
+        ``_positions_along(self, dim, index, "index")``. ``dim`` may be negative.
+
+        Raises ``IndexError`` for a ``dim`` out of range, and ``RuntimeError`` where
+        ``_positions_along`` does and for an ``index`` on another device.
+        """
         device = _common_device(self, index)
         dim = _normalize_dim(dim, self.ndim)
         positions = _positions_along(self, dim, index, "index")
@@ -1784,7 +1805,19 @@ class Tensor:
         return out
 
     def index_select(self, dim, index):
-        """The slices of ``self`` along ``dim`` picked by the 1-D int64 tensor ``index``. A copy."""
+        """Whole slices of ``self`` along ``dim``, picked by the int64 tensor ``index``.
+
+        ``index`` has one axis; a 0-d ``index`` is read as one element. The result
+        is ``self`` with ``len(index)`` slices on axis ``dim``: slice ``i`` of the
+        result is slice ``index[i]`` of ``self``, so ``x.index_select(1, i)`` holds
+        the elements of ``x[:, i]``. It is a new contiguous tensor that owns its
+        storage, never a view. ``dim`` may be negative.
+
+        Raises ``IndexError`` for a ``dim`` out of range and for an ``index`` with two
+        or more axes, and ``RuntimeError`` when the dtype of ``index`` is not int64
+        or an element is outside ``[0, self.shape[dim])``: a negative element does
+        not wrap here.
+        """
         dim = _normalize_dim(dim, self.ndim)
         if index.ndim > 1:
             raise IndexError("index_select(): Index is supposed to be a vector")
@@ -1794,7 +1827,20 @@ class Tensor:
     # ---- dyad-index-put ----
 
     def _setitem_tensors(self, index, value):
-        """Assignment through tensor indices. For a repeated index the last value wins."""
+        """``self[index] = value`` for a tuple ``index`` in which some item is an index tensor.
+
+        The cells written are the ones ``self[index]`` reads: the positions that
+        ``_index_positions`` gives for what ``_split_index`` returns. ``value`` is a
+        Python number, which is cast to the dtype of ``self``, or a tensor of that
+        dtype. It is broadcast to the shape of the positions and written by one
+        call of the device's ``put`` kernel. Where several elements of the index
+        name one cell, one of their values stays. The storage's ``_version`` goes up
+        by 1. Returns ``None``.
+
+        Raises what the two helpers raise, and ``RuntimeError`` for a tensor
+        ``value`` of another dtype, on another device, or of a shape that does not
+        broadcast to the shape of the positions. Nothing is written then.
+        """
         device = self._storage.device
         source, indices = _split_index(self, index)
         positions = _index_positions(source, indices)
@@ -1818,18 +1864,43 @@ class Tensor:
         self._storage._version += 1
 
     def scatter_(self, dim, index, src):
-        """``self[index[i][j][k]][j][k] = src[i][j][k]`` for ``dim == 0``. ``src`` may be a scalar.
+        """Write ``src`` into ``self`` at the places ``index`` names along ``dim``, in place.
 
-        Where two entries of ``index`` name one element, one of the writes wins.
+        For three axes and ``dim == 1``: ``self[i][index[i][j][k]][k] = src[i][j][k]``
+        for every element of ``index``. ``src`` is a tensor or a Python number.
+        Where two elements of ``index`` name one element of ``self``, one of the
+        values stays. Returns ``self``. This is
+        ``_scatter("put", self, dim, index, src)``, which has the rest of the contract.
         """
         return _scatter("put", self, dim, index, src)
 
     def scatter_add_(self, dim, index, src):
-        """Like ``scatter_``, but values that land on one element are added to it."""
+        """Like ``scatter_`` with a tensor ``src``, but each value is added to its element.
+
+        An element of ``self`` that ``index`` names several times takes every one
+        of those values. Returns ``self``. This is
+        ``_scatter("put_add", self, dim, index, src)``.
+        """
         return _scatter("put_add", self, dim, index, src)
 
     def index_add_(self, dim, index, source):
-        """``self[index[i]] += source[i]`` along ``dim``. A repeated index accumulates."""
+        """Add the slices of ``source`` to slices of ``self`` along ``dim``, in place.
+
+        For ``dim == 0`` it is ``self[index[i]] += source[i]`` for every ``i``.
+        ``index`` is a 1-D int64 tensor with one element per slice of ``source``
+        along ``dim``. ``source`` has the dtype of ``self``, and its shape on every
+        other axis. A slice of ``self`` that ``index`` names several times takes
+        every one of those slices of ``source``. The values are added by one call of
+        the device's ``put_add`` kernel, the storage's ``_version`` goes up by 1, and
+        ``self`` is returned.
+
+        Raises ``IndexError`` for a ``dim`` out of range, and ``RuntimeError`` when
+        ``index`` does not have ``source.shape[dim]`` elements, when ``source`` has
+        another dtype or another shape off ``dim``, when the dtype of ``index`` is
+        not int64 or an element is outside ``[0, self.shape[dim])``, for a tensor on
+        another device, and when ``_check_no_internal_overlap(self)`` refuses
+        ``self``. Nothing is written then.
+        """
         device = _common_device(self, index, source)
         dim = _normalize_dim(dim, self.ndim)
         if index.ndim != 1 or index.shape[0] != source.shape[dim]:
@@ -1862,9 +1933,17 @@ class Tensor:
     # ---- dyad-join-split ----
 
     def split(self, split_size_or_sections, dim=0):
-        """Views of consecutive pieces along ``dim``.
+        """Consecutive pieces of ``self`` along ``dim``, as a tuple of views.
 
-        An int gives pieces of that size (the last may be smaller). A list gives the sizes.
+        With an int, every piece has that size on axis ``dim`` except the last,
+        which holds what is left. With a list or a tuple of ints, piece ``i`` has
+        the size ``split_size_or_sections[i]``. The pieces are in order, cover the
+        axis exactly, and share the storage of ``self``: nothing is copied. With an
+        int, an axis of size 0 gives one empty piece.
+
+        Raises ``RuntimeError`` for a 0-d tensor, for an int below 0, for 0 when the
+        axis has elements, and for sizes that do not sum to the size of the axis,
+        and ``IndexError`` for a ``dim`` out of range.
         """
         if self.ndim == 0:
             raise RuntimeError("split expects at least a 1-dimensional tensor")
@@ -1893,7 +1972,15 @@ class Tensor:
         return tuple(pieces)
 
     def chunk(self, chunks, dim=0):
-        """Views of at most ``chunks`` pieces along ``dim``, each of size ``ceil(n / chunks)``."""
+        """At most ``chunks`` consecutive pieces of ``self`` along ``dim``, as a tuple of views.
+
+        For an axis of ``n`` elements every piece has the size ``ceil(n / chunks)``
+        except the last, which holds what is left, so there can be fewer than
+        ``chunks`` pieces. An axis of size 0 gives ``chunks`` empty pieces.
+
+        Raises ``RuntimeError`` for a 0-d tensor and for ``chunks`` below 1, and
+        ``IndexError`` for a ``dim`` out of range.
+        """
         if self.ndim == 0:
             raise RuntimeError("chunk expects at least a 1-dimensional tensor")
         if chunks <= 0:
@@ -1904,7 +1991,11 @@ class Tensor:
         return self.split(-(-length // chunks), dim)
 
     def unbind(self, dim=0):
-        """A tuple of the slices along ``dim``, each a view with that axis removed."""
+        """The slices of ``self`` along ``dim`` as a tuple of views, each with that axis removed.
+
+        There are ``self.shape[dim]`` of them, in order. Raises ``IndexError`` for a
+        0-d tensor and for a ``dim`` out of range.
+        """
         if self.ndim == 0:
             raise IndexError("Dimension specified as 0 but tensor has no dimensions")
         dim = _normalize_dim(dim, self.ndim)
@@ -2874,8 +2965,19 @@ def _index_positions(source, indices):
 
 
 def _positions_along(t, dim, index, name):
-    """Storage positions for ``gather`` and the scatters: ``index`` picks along ``dim`` and
-    every other axis keeps its own coordinate."""
+    """The storage positions that ``index`` selects along axis ``dim`` of ``t``.
+
+    Returns an int64 tensor with the shape of ``index``, on the device of ``t``. Its
+    element at ``(i0, ..., ik)`` is the position, in the storage of ``t``, of the
+    element of ``t`` at those coordinates with the one on axis ``dim`` replaced by
+    ``index[i0, ..., ik]``. ``dim`` is already in ``[0, t.ndim)``.
+
+    Raises ``RuntimeError`` when ``index`` and ``t`` differ in the number of axes,
+    when ``index`` is larger than ``t`` on an axis other than ``dim``, and, as
+    ``_checked_index`` does without ``wrap``, when the dtype of ``index`` is not
+    int64 or an element is outside ``[0, t.shape[dim])``. ``name`` is what the
+    message calls ``index``.
+    """
     if index.ndim != t.ndim:
         raise RuntimeError("Index tensor must have the same number of dimensions as input tensor")
     for d in range(t.ndim):
@@ -2899,7 +3001,21 @@ def _positions_along(t, dim, index, name):
 
 
 def _scatter(kernel, t, dim, index, src):
-    """The shared front end of ``scatter_`` (kernel ``put``) and ``scatter_add_`` (``put_add``)."""
+    """The shared front end of ``scatter_`` and ``scatter_add_``, on the tensor ``t``.
+
+    ``kernel`` is ``"put"`` or ``"put_add"``, the name of the device kernel that
+    writes. ``index`` is an int64 tensor with as many axes as ``t``. ``src`` is a
+    tensor of the dtype of ``t`` that is at least as large as ``index`` on every
+    axis, of which the corner with the shape of ``index`` is used, or a Python
+    number, which stands for a tensor of that shape filled with it. The values go
+    to ``_positions_along(t, dim, index, "index")`` in one kernel call. The
+    storage's ``_version`` goes up by 1 and ``t`` is returned.
+
+    Raises ``IndexError`` for a ``dim`` out of range, and ``RuntimeError`` where
+    ``_positions_along`` does, for a tensor ``src`` of another dtype or smaller than
+    ``index`` on some axis, for a tensor on another device, and when
+    ``_check_no_internal_overlap(t)`` refuses ``t``. Nothing is written then.
+    """
     device = _common_device(t, index)
     dim = _normalize_dim(dim, t.ndim)
     if not isinstance(src, Tensor):
@@ -2923,7 +3039,20 @@ def _scatter(kernel, t, dim, index, src):
 
 
 def cat(tensors, dim=0):
-    """Join ``tensors`` along the existing axis ``dim``. Their dtypes are promoted."""
+    """Join the tensors of the list or tuple ``tensors`` along the existing axis ``dim``.
+
+    All have the same number of axes, at least one, and the same sizes except on
+    ``dim``. The result has the sum of their sizes on ``dim``, the dtype
+    ``result_type(*tensors)``, and their device. It is a new contiguous tensor that
+    owns its storage: each input is copied, and cast, into its part of the result
+    by one call of the ``copy`` kernel. A tensor of shape ``(0,)`` is left out
+    whatever the shapes of the others, though it counts for the dtype. When every
+    tensor has that shape, so has the result. ``dim`` may be negative.
+
+    Raises ``ValueError`` for an empty list, ``IndexError`` for a ``dim`` out of
+    range, and ``RuntimeError`` for a 0-d tensor, for tensors that differ in the
+    number of axes or in a size off ``dim``, and for tensors on different devices.
+    """
     tensors = list(tensors)
     if not tensors:
         raise ValueError("cat(): expected a non-empty list of Tensors")
@@ -2963,7 +3092,15 @@ def cat(tensors, dim=0):
 
 
 def stack(tensors, dim=0):
-    """Join ``tensors`` of one shape along a new axis at ``dim``."""
+    """Join the tensors of the list or tuple ``tensors``, all of one shape, along a new axis.
+
+    The result has one axis more than the inputs: ``len(tensors)`` at ``dim``, with
+    input ``i`` as slice ``i`` along it. For inputs with ``n`` axes ``dim`` is in
+    ``[-(n + 1), n]``. The dtype, the device, and the copying are those of ``cat``.
+
+    Raises ``RuntimeError`` for an empty list and for tensors whose shapes differ,
+    and ``IndexError`` for a ``dim`` out of range.
+    """
     tensors = list(tensors)
     if not tensors:
         raise RuntimeError("stack expects a non-empty TensorList")

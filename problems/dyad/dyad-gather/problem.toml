@@ -1,0 +1,16 @@
+id = "dyad-gather"
+title = "`gather` and `index_select`"
+track = "dyad"
+order = 230
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property", "cost"]
+tags = ["indexing", "gather", "index-select", "kernels", "from-scratch"]
+prerequisites = ["dyad-index-tensors"]
+requires = "cpu"
+entry = ["Tensor", "_positions_along"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

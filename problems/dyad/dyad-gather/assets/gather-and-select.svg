@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 150">
+  <title>gather reads one cell per row and index_select reads whole columns</title>
+  <desc>A 3 by 4 grid of 0 to 11, drawn twice. The first marks cells 2, 4, and 11, and the second marks columns 0, 2, and 3.</desc>
+  <!-- Left: x.gather(1, index), with the index value of each row to the left of the row. Right: x.index_select(1, i). Cells are 34 by 26. -->
+  <text x="62" y="18" font-size="13" style="font-family: var(--figure-mono)">x.gather(1, index)</text>
+  <text x="20" y="47" font-size="13" style="fill: var(--figure-muted)">index</text>
+  <text x="40" y="73.5" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">2</text>
+  <text x="40" y="99.5" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">0</text>
+  <text x="40" y="125.5" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">3</text>
+  <g stroke="currentColor" stroke-width="1.5" fill="none">
+    <rect x="62" y="56" width="34" height="26"/>
+    <rect x="96" y="56" width="34" height="26"/>
+    <rect x="164" y="56" width="34" height="26"/>
+    <rect x="96" y="82" width="34" height="26"/>
+    <rect x="130" y="82" width="34" height="26"/>
+    <rect x="164" y="82" width="34" height="26"/>
+    <rect x="62" y="108" width="34" height="26"/>
+    <rect x="96" y="108" width="34" height="26"/>
+    <rect x="130" y="108" width="34" height="26"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="130" y="56" width="34" height="26"/>
+    <rect x="62" y="82" width="34" height="26"/>
+    <rect x="164" y="108" width="34" height="26"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="79" y="73.5">0</text>
+    <text x="113" y="73.5">1</text>
+    <text x="147" y="73.5">2</text>
+    <text x="181" y="73.5">3</text>
+    <text x="79" y="99.5">4</text>
+    <text x="113" y="99.5">5</text>
+    <text x="147" y="99.5">6</text>
+    <text x="181" y="99.5">7</text>
+    <text x="79" y="125.5">8</text>
+    <text x="113" y="125.5">9</text>
+    <text x="147" y="125.5">10</text>
+    <text x="181" y="125.5">11</text>
+  </g>
+  <text x="300" y="18" font-size="13" style="font-family: var(--figure-mono)">x.index_select(1, i)</text>
+  <text x="278" y="47" font-size="13" text-anchor="end" style="fill: var(--figure-muted)">i</text>
+  <text x="385" y="47" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">2</text>
+  <text x="317" y="47" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">0</text>
+  <text x="419" y="47" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">3</text>
+  <g stroke="currentColor" stroke-width="1.5" fill="none">
+    <rect x="334" y="56" width="34" height="26"/>
+    <rect x="334" y="82" width="34" height="26"/>
+    <rect x="334" y="108" width="34" height="26"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="300" y="56" width="34" height="26"/>
+    <rect x="368" y="56" width="34" height="26"/>
+    <rect x="402" y="56" width="34" height="26"/>
+    <rect x="300" y="82" width="34" height="26"/>
+    <rect x="368" y="82" width="34" height="26"/>
+    <rect x="402" y="82" width="34" height="26"/>
+    <rect x="300" y="108" width="34" height="26"/>
+    <rect x="368" y="108" width="34" height="26"/>
+    <rect x="402" y="108" width="34" height="26"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="317" y="73.5">0</text>
+    <text x="351" y="73.5">1</text>
+    <text x="385" y="73.5">2</text>
+    <text x="419" y="73.5">3</text>
+    <text x="317" y="99.5">4</text>
+    <text x="351" y="99.5">5</text>
+    <text x="385" y="99.5">6</text>
+    <text x="419" y="99.5">7</text>
+    <text x="317" y="125.5">8</text>
+    <text x="351" y="125.5">9</text>
+    <text x="385" y="125.5">10</text>
+    <text x="419" y="125.5">11</text>
+  </g>
+</svg>

@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 176">
+  <title>Two values sent to one cell: put keeps one and put_add adds both</title>
+  <desc>Values 1, 2, 3 go to positions 0, 0, 2 of a buffer of three zeros. After put the buffer holds 2, 0, 3, and after put_add 3, 0, 3.</desc>
+  <!-- Left: src over positions over the buffer, one arrow per value. Right: the buffer after each kernel. Cells are 34 by 26. -->
+  <text x="20" y="31.5" font-size="13" style="font-family: var(--figure-mono)">src</text>
+  <g stroke="currentColor" stroke-width="1.5" fill="none">
+    <rect x="112" y="14" width="34" height="26"/>
+    <rect x="146" y="14" width="34" height="26"/>
+    <rect x="180" y="14" width="34" height="26"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="129" y="31.5">1</text>
+    <text x="163" y="31.5">2</text>
+    <text x="197" y="31.5">3</text>
+  </g>
+  <text x="20" y="65.5" font-size="13" style="font-family: var(--figure-mono)">positions</text>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">
+    <text x="129" y="65.5">0</text>
+    <text x="163" y="65.5">0</text>
+    <text x="197" y="65.5">2</text>
+  </g>
+  <line x1="123" y1="74" x2="123" y2="104" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="119,104 127,104 123,112"/>
+  <line x1="163" y1="74" x2="137" y2="104" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="133,104 141,104 137,112"/>
+  <line x1="197" y1="74" x2="197" y2="104" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="193,104 201,104 197,112"/>
+  <text x="20" y="135.5" font-size="13" style="font-family: var(--figure-mono)">dst_buffer</text>
+  <g stroke="currentColor" stroke-width="1.5" fill="none">
+    <rect x="146" y="118" width="34" height="26"/>
+    <rect x="180" y="118" width="34" height="26"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="112" y="118" width="34" height="26"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="129" y="135.5">0</text>
+    <text x="163" y="135.5">0</text>
+    <text x="197" y="135.5">0</text>
+  </g>
+  <g font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">
+    <text x="129" y="162">0</text>
+    <text x="163" y="162">1</text>
+    <text x="197" y="162">2</text>
+  </g>
+  <text x="348" y="31.5" font-size="13" text-anchor="end" style="font-family: var(--figure-mono)">put</text>
+  <g stroke="currentColor" stroke-width="1.5" fill="none">
+    <rect x="394" y="14" width="34" height="26"/>
+    <rect x="428" y="14" width="34" height="26"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="360" y="14" width="34" height="26"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="377" y="31.5">2</text>
+    <text x="411" y="31.5">0</text>
+    <text x="445" y="31.5">3</text>
+  </g>
+  <text x="348" y="135.5" font-size="13" text-anchor="end" style="font-family: var(--figure-mono)">put_add</text>
+  <g stroke="currentColor" stroke-width="1.5" fill="none">
+    <rect x="394" y="118" width="34" height="26"/>
+    <rect x="428" y="118" width="34" height="26"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="360" y="118" width="34" height="26"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="377" y="135.5">3</text>
+    <text x="411" y="135.5">0</text>
+    <text x="445" y="135.5">3</text>
+  </g>
+</svg>
