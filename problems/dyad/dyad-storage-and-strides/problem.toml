@@ -3,13 +3,13 @@ title = "Storage, Shape, and Strides"
 track = "dyad"
 order = 20
 difficulty = "medium"
-level = 2
+level = 1
 frameworks = ["python"]
-judges = ["numeric"]
+judges = ["numeric", "property"]
 tags = ["strides", "storage", "memory-layout", "from-scratch"]
-prerequisites = []
+prerequisites = ["dyad-device-memory"]
 requires = "cpu"
-entry = ["PythonDevice", "Storage", "Tensor", "tensor"]
+entry = ["Tensor"]
 time_limit_s = 10
 chain = "dyad"
 # The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.

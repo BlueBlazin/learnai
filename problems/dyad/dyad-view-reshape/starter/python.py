@@ -1062,7 +1062,10 @@ def _flatten_nested(data):
 
 
 def _scalar_dtype(value):
-    """The dtype PyTorch gives a Python scalar: bool, int64, or the default float32."""
+    """The dtype PyTorch gives a Python scalar: bool, int64, or the default float32.
+
+    A value that is not a bool, an int, or a float raises ``TypeError``.
+    """
     if isinstance(value, builtins.bool):
         return bool
     if isinstance(value, int):

@@ -10,4 +10,4 @@ Fix the first index at `i`. What is left is a tensor with one axis fewer: the sa
 
 ---
 
-For `dd.tensor`, the shape of a list is its length followed by the shape that all of its children share, and the shape of a number is `()`. Nesting is ragged exactly when two children of one list report different shapes. Visiting the children in order and appending their values gives row-major order with no extra work, because the innermost lists are finished first. The dtype is the highest `category` among the dtypes of the values.
+For the contiguous strides, start from the right. The last stride is 1, and each stride to the left of it is the stride on its right times the size on its right. A size of 0 would turn every stride further left into 0, which is why it counts as 1.

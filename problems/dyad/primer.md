@@ -1,4 +1,4 @@
-In this module you build `dyad`, a tensor library that works the way PyTorch does, in one Python file that grows over 16 lessons. This page is the map: the machine every lesson works on, its vocabulary, and where each lesson sits. When the last lesson is accepted, your own file runs this:
+In this module you build `dyad`, a tensor library that works the way PyTorch does, in one Python file that grows over 27 lessons. This page is the map: the machine every lesson works on, its vocabulary, and where each lesson sits. When the last lesson is accepted, your own file runs this:
 
 ```python
 import dyad as dd
@@ -42,7 +42,7 @@ This is the **address formula**, and it is the only way an element is ever found
 
 ![Two tensors over one storage: `x` covers all twelve cells and `x[1:, ::2]` covers four of them.](assets/storage-and-views.svg)
 
-A tensor is in **row-major** order, or **contiguous**, when its elements sit in consecutive cells with the last index moving fastest. `dd.tensor` makes tensors like that. Most operations of the first seven lessons produce tensors that are not.
+A tensor is in **row-major** order, or **contiguous**, when its elements sit in consecutive cells with the last index moving fastest. `dd.tensor` makes tensors like that. Most operations of the memory and shape groups produce tensors that are not.
 
 ## 2. Views
 
@@ -68,11 +68,11 @@ The front end hands a device one record per operand, `View(buffer, offset, shape
 
 | group | lessons | what you build |
 |---|---|---|
-| memory | 1 to 5 | storage and the record; indexing as views; `permute`, `squeeze`, `unsqueeze`; contiguity and the strided copy; `as_strided` |
-| shape | 6 and 7 | `expand` and broadcasting with stride 0; `view` and `reshape`, with the rule for when a reshape is free |
-| computing | 8 to 14 | dtypes and promotion; elementwise kernels; in-place writes; reductions; `matmul`; indexing with tensors; `cat`, `stack`, `split` |
-| devices | 15 | the device registry, `to(device)`, and the whole library on an opaque device |
-| milestone | 16 | the forward pass and loss of a small RNN language model on your own library |
+| memory | 1 to 10 | a device's memory and `Storage`; the record and the address formula; `dd.tensor`; indexing as views, then `None`, `...`, and writing one element; `permute`, `squeeze`, `unsqueeze`; the strided loop; the factories; contiguity and the strided copy; `as_strided` |
+| shape | 11 and 12 | `expand` and broadcasting with stride 0; `view` and `reshape`, with the rule for when a reshape is free |
+| computing | 13 to 25 | dtypes and promotion; elementwise kernels; comparisons; `where` and masks; overlapping views and in-place operations; reductions and `argmax`; `matmul`; indexing, `gather`, and writing with index tensors; `cat`, `stack`, `split` |
+| devices | 26 | the device registry, `to(device)`, and the whole library on an opaque device |
+| milestone | 27 | the forward pass and loss of a small RNN language model on your own library |
 
 ## 5. How the lessons work
 

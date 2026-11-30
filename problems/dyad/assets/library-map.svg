@@ -5,22 +5,22 @@
   <rect x="20" y="12" width="440" height="86" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
   <text x="32" y="31" font-size="13">Tensor</text>
   <text x="32" y="50" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">offset  shape  strides</text>
-  <text x="448" y="50" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">memory</tspan> <tspan style="fill: var(--figure-muted)">lessons 1 to 5</tspan></text>
+  <text x="448" y="50" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">memory</tspan> <tspan style="fill: var(--figure-muted)">lessons 1 to 10</tspan></text>
   <text x="32" y="69" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">expand  view  reshape</text>
-  <text x="448" y="69" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">shape</tspan> <tspan style="fill: var(--figure-muted)">lessons 6 and 7</tspan></text>
+  <text x="448" y="69" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">shape</tspan> <tspan style="fill: var(--figure-muted)">lessons 11 and 12</tspan></text>
   <text x="32" y="88" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">add  sum  matmul  index</text>
-  <text x="448" y="88" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">computing</tspan> <tspan style="fill: var(--figure-muted)">lessons 8 to 14</tspan></text>
+  <text x="448" y="88" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">computing</tspan> <tspan style="fill: var(--figure-muted)">lessons 13 to 25</tspan></text>
   <rect x="20" y="118" width="440" height="48" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
   <text x="32" y="137" font-size="13">Storage</text>
   <text x="32" y="156" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">buffer  dtype  version</text>
   <text x="448" y="156" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">memory</tspan> <tspan style="fill: var(--figure-muted)">lesson 1</tspan></text>
   <rect x="20" y="186" width="440" height="66" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
   <text x="32" y="205" font-size="13">Device</text>
-  <text x="448" y="205" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">devices</tspan> <tspan style="fill: var(--figure-muted)">lesson 15</tspan></text>
+  <text x="448" y="205" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">devices</tspan> <tspan style="fill: var(--figure-muted)">lesson 26</tspan></text>
   <text x="32" y="224" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">allocate  read  write</text>
   <text x="448" y="224" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">memory</tspan> <tspan style="fill: var(--figure-muted)">lesson 1</tspan></text>
   <text x="32" y="243" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">binary  reduce  matmul</text>
-  <text x="448" y="243" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">computing</tspan> <tspan style="fill: var(--figure-muted)">lessons 9 to 13</tspan></text>
+  <text x="448" y="243" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">computing</tspan> <tspan style="fill: var(--figure-muted)">lessons 14 to 24</tspan></text>
   <!-- A tensor points at its storage, and a storage lives on its device -->
   <g fill="none" stroke="currentColor" stroke-width="1.5">
     <path d="M240 98 V111"/>

@@ -1,0 +1,16 @@
+id = "dyad-device-memory"
+title = "A Device and Its Memory"
+track = "dyad"
+order = 10
+difficulty = "easy"
+level = 2
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["storage", "devices", "dtypes", "from-scratch"]
+prerequisites = []
+requires = "cpu"
+entry = ["PythonDevice", "Storage"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

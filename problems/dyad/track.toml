@@ -4,8 +4,11 @@ description = "A tensor is a flat buffer and three small pieces of bookkeeping: 
 order = 310
 color = "#9aa23a"
 core = [
+    "dyad-device-memory",
     "dyad-storage-and-strides",
+    "dyad-from-nested-lists",
     "dyad-index-views",
+    "dyad-index-newaxis",
     "dyad-permute-squeeze",
     "dyad-contiguity",
     "dyad-as-strided",

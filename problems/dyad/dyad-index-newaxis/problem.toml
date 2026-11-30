@@ -1,0 +1,16 @@
+id = "dyad-index-newaxis"
+title = "`None`, `...`, and Writing One Element"
+track = "dyad"
+order = 50
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["indexing", "views", "strides", "in-place", "from-scratch"]
+prerequisites = ["dyad-index-views"]
+requires = "cpu"
+entry = ["Tensor"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

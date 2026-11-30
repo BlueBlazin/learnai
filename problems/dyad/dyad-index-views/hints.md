@@ -6,12 +6,12 @@ For a slice, list the old indices it keeps: `start`, `start + step`, `start + 2 
 
 ---
 
-Walk the index items left to right with one counter: the next axis of `self` that has not been used. An integer or a slice uses that axis and advances the counter. `None` writes a new axis into the result and does not advance it. `...` advances it past as many axes as it stands for, copying their sizes and strides. When the items run out, the axes from the counter onward are copied unchanged. Build the new shape and strides as lists and the new offset as one running number.
+Walk the index items left to right. Item `d` belongs to axis `d`. An integer adds to one running offset and contributes nothing to the new shape and strides. A slice adds to the offset and contributes one size and one stride. When the items run out, the remaining axes are copied unchanged. Build the new shape and strides as lists and the new offset as one number.
 
 ---
 
-How many axes `...` stands for can be known before the walk starts: count the integers and slices in the whole index, and subtract from `ndim`. That same count, compared with `ndim`, is the "too many indices" test.
+Do not clamp a slice by hand. `slice(5, None).indices(3)` is `(3, 3, 1)`: Python has already worked out what `x[5:]` means on an axis of size 3, and `len(range(3, 3, 1))` is the size 0 you need.
 
 ---
 
-`__setitem__` for one element needs no new arithmetic. `self[index]` is a 0-d view, and the position of its one element is its offset.
+`_base` of a new view depends on one question about `self`: was `self` made as a view? If not, `self` owns the storage. If it was, its own `_base` already names the owner.

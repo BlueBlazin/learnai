@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 196">
+  <title>Nested lists written into a storage in row-major order</title>
+  <desc>Two rows of three numbers above a storage of six cells. Row 0 fills cells 0 to 2 and row 1 fills cells 3 to 5.</desc>
+  <!-- Top: the nesting as a 2 by 3 grid from x = 177. Bottom: the storage, 6 cells of width 40, gap 2, from x = 114. -->
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="177" y="8" width="40" height="26" rx="4"/>
+    <rect x="219" y="8" width="40" height="26" rx="4"/>
+    <rect x="261" y="8" width="40" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-straw)">
+    <rect x="177" y="36" width="40" height="26" rx="4"/>
+    <rect x="219" y="36" width="40" height="26" rx="4"/>
+    <rect x="261" y="36" width="40" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="197" y="25.5">1.5</text>
+    <text x="239" y="25.5">2</text>
+    <text x="281" y="25.5">-3</text>
+    <text x="197" y="53.5">4</text>
+    <text x="239" y="53.5">5</text>
+    <text x="281" y="53.5">6</text>
+  </g>
+  <g font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="165" y="25.5" text-anchor="end">row 0</text>
+    <text x="165" y="53.5" text-anchor="end">row 1</text>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-accent)">
+    <rect x="114" y="96" width="40" height="26" rx="4"/>
+    <rect x="156" y="96" width="40" height="26" rx="4"/>
+    <rect x="198" y="96" width="40" height="26" rx="4"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill-opacity="0.22" style="fill: var(--figure-straw)">
+    <rect x="240" y="96" width="40" height="26" rx="4"/>
+    <rect x="282" y="96" width="40" height="26" rx="4"/>
+    <rect x="324" y="96" width="40" height="26" rx="4"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">
+    <text x="134" y="113.5">1.5</text>
+    <text x="176" y="113.5">2</text>
+    <text x="218" y="113.5">-3</text>
+    <text x="260" y="113.5">4</text>
+    <text x="302" y="113.5">5</text>
+    <text x="344" y="113.5">6</text>
+  </g>
+  <g font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">
+    <text x="134" y="90">0</text>
+    <text x="176" y="90">1</text>
+    <text x="218" y="90">2</text>
+    <text x="260" y="90">3</text>
+    <text x="302" y="90">4</text>
+    <text x="344" y="90">5</text>
+  </g>
+  <text x="102" y="113.5" font-size="13" text-anchor="end" style="font-family: var(--figure-mono); fill: var(--figure-muted)">storage</text>
+  <path d="M114 127 v5 h124 v-5" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="176" y="149" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">row 0</text>
+  <path d="M240 127 v5 h124 v-5" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="302" y="149" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-straw)">row 1</text>
+  <g font-size="13" style="font-family: var(--figure-mono)">
+    <text x="92" y="186" style="fill: var(--figure-muted)">offset</text>
+    <text x="146" y="186">0</text>
+    <text x="180" y="186" style="fill: var(--figure-muted)">shape</text>
+    <text x="226" y="186">(2, 3)</text>
+    <text x="298" y="186" style="fill: var(--figure-muted)">strides</text>
+    <text x="360" y="186">(3, 1)</text>
+  </g>
+</svg>

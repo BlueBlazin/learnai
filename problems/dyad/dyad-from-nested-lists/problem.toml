@@ -1,0 +1,16 @@
+id = "dyad-from-nested-lists"
+title = "Tensors from Nested Lists"
+track = "dyad"
+order = 30
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["dtypes", "memory-layout", "row-major", "from-scratch"]
+prerequisites = ["dyad-storage-and-strides"]
+requires = "cpu"
+entry = ["tensor"]
+time_limit_s = 10
+chain = "dyad"
+# The statement's rule, enforced by the harness: no NumPy and no PyTorch in the library.
+forbidden_source = ["numpy", "torch"]

@@ -4,7 +4,7 @@ class Tensor:
     def __setitem__(self, index, value):
         index = index if isinstance(index, tuple) else (index,)
         if _has_tensor_index(index):
-            raise NotImplementedError  # dyad-index-tensors
+            raise NotImplementedError  # dyad-index-put
         target = self[index]
         if isinstance(value, Tensor):
             raise NotImplementedError  # dyad-inplace
