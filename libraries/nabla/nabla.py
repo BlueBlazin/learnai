@@ -1312,14 +1312,16 @@ class Tensor:
         _check_inplace(self)
         other_t = _ensure_tensor(other, self)
         need_grad = _grad_enabled and (self.requires_grad or other_t.requires_grad)
-        old_edge = _make_edge(self) if need_grad else None
-        old_meta = InputMetadata(self.shape, self.dtype, self.device)
-        old_snapshot = Tensor(self.data.clone(), requires_grad=False) if need_grad else None
-        self.data.mul_(other_t.data)
+        node = None
         if need_grad:
+            old_edge = _make_edge(self)
+            old_meta = InputMetadata(self.shape, self.dtype, self.device)
+            old_snapshot = Tensor(self.data.clone(), requires_grad=False)
             node = MulBackward(old_snapshot, other_t)
             node.next_edges = (old_edge, _make_edge(other_t))
             node.input_metadata = (old_meta, InputMetadata(other_t.shape, other_t.dtype, other_t.device))
+        self.data.mul_(other_t.data)
+        if need_grad:
             self.grad_fn = node
             self.output_nr = 0
             self.requires_grad = True
@@ -1369,14 +1371,16 @@ class Tensor:
         _check_inplace(self)
         other_t = _ensure_tensor(other, self)
         need_grad = _grad_enabled and (self.requires_grad or other_t.requires_grad)
-        old_edge = _make_edge(self) if need_grad else None
-        old_meta = InputMetadata(self.shape, self.dtype, self.device)
-        old_snapshot = Tensor(self.data.clone(), requires_grad=False) if need_grad else None
-        self.data.div_(other_t.data)
+        node = None
         if need_grad:
+            old_edge = _make_edge(self)
+            old_meta = InputMetadata(self.shape, self.dtype, self.device)
+            old_snapshot = Tensor(self.data.clone(), requires_grad=False)
             node = DivBackward(old_snapshot, other_t)
             node.next_edges = (old_edge, _make_edge(other_t))
             node.input_metadata = (old_meta, InputMetadata(other_t.shape, other_t.dtype, other_t.device))
+        self.data.div_(other_t.data)
+        if need_grad:
             self.grad_fn = node
             self.output_nr = 0
             self.requires_grad = True
@@ -2958,12 +2962,15 @@ def gradgradcheck(func, inputs, eps=1e-6, atol=1e-5, rtol=1e-3, raise_exception=
     ``raise_exception=True``.
     """
     in_tuple = (inputs,) if isinstance(inputs, Tensor) else tuple(inputs)
+    n_diff = sum(1 for a in in_tuple if isinstance(a, Tensor) and a.requires_grad)
+    if n_diff == 0:
+        return True
 
     def grad_sum(*args):
         target_args = list(args)
         diff_inputs = [a for a in target_args if isinstance(a, Tensor) and a.requires_grad]
-        if not diff_inputs:
-            # During numerical_grad, inputs have requires_grad=False; temporarily enable on copies.
+        if len(diff_inputs) != n_diff:
+            # During probe or numerical_grad, one or more inputs have requires_grad=False; temporarily enable on copies.
             copies = [
                 Tensor(a.data.clone(), requires_grad=orig.requires_grad)
                 if isinstance(a, Tensor)

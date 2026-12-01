@@ -878,6 +878,14 @@ class TestVersionCounters:
         with pytest.raises(RuntimeError, match="inplace"):
             e.sum().backward()
 
+        # 5. Self-aliasing y.mul_(y) and y.div_(y) must trigger stale-version RuntimeError (PyTorch 2.15).
+        for op in ("mul_", "div_"):
+            s = nb.tensor([2.0, 3.0], dtype=dd.float64, requires_grad=True)
+            t = s + 1.0
+            getattr(t, op)(t)
+            with pytest.raises(RuntimeError, match="inplace"):
+                t.sum().backward()
+
 
 class TestGradFunction:
     lesson = "nabla-grad-function"
@@ -993,6 +1001,11 @@ class TestCreateGraph:
         hv_fd = (gp.data - gm.data) / (2.0 * eps)
         _assert_close(hv_nb, hv_fd, rtol=1e-6, atol=1e-6, label="hvp vs fd")
         assert nb.gradgradcheck(quad_nl, nb.tensor([0.7, -1.1, 0.4], dtype=dd.float64, requires_grad=True))
+
+        # Multi-input gradgradcheck (cross-partial derivatives).
+        a_gg = nb.tensor([0.6, -0.9], dtype=dd.float64, requires_grad=True)
+        b_gg = nb.tensor([-0.4, 1.2], dtype=dd.float64, requires_grad=True)
+        assert nb.gradgradcheck(lambda u, v: ((u * v).tanh() + (u ** 2) * v).sum(), (a_gg, b_gg))
 
 
 class TestHooks:
