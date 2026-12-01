@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 276">
+  <title>Atomic compare-and-swap loop for float32 put_add in WGSL</title>
+  <desc>Because WGSL lacks atomic float32, put_add views the target buffer as atomic u32 and retries atomicCompareExchangeWeak with bitcast float32 addition until exchanged.</desc>
+
+  <!-- Left panel: Atomic dispatch by dtype -->
+  <rect x="14" y="12" width="234" height="252" rx="6" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="131" y="34" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">WGSL put_add atomics</text>
+
+  <rect x="28" y="48" width="206" height="68" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="131" y="72" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">i32: atomicAdd(&amp;O[idx], v)</text>
+  <text x="131" y="98" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">bool: atomicOr(&amp;O[idx], v)</text>
+
+  <rect x="28" y="130" width="206" height="120" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="131" y="154" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">f32: no atomic&lt;f32&gt;</text>
+  <text x="131" y="182" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">O: array&lt;atomic&lt;u32&gt;&gt;</text>
+  <text x="131" y="210" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">Same 32-bit storage buffer</text>
+  <text x="131" y="236" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">CAS loop over u32 bits</text>
+
+  <!-- Arrow -->
+  <path d="M248 138 H278" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="284,138 277.5,134.7 277.5,141.3"/>
+
+  <!-- Right panel: f32 CAS loop -->
+  <rect x="286" y="12" width="340" height="252" rx="6" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="456" y="34" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">f32 CAS loop per colliding thread</text>
+
+  <rect x="302" y="48" width="308" height="36" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="456" y="71" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">1. old = atomicLoad(&amp;O[idx])</text>
+
+  <rect x="302" y="94" width="308" height="48" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="456" y="114" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">2. s = bitcast&lt;f32&gt;(old) + val</text>
+  <text x="456" y="133" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">   nxt = bitcast&lt;u32&gt;(s)</text>
+
+  <rect x="302" y="152" width="308" height="44" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="456" y="170" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">3. Atomic compare-and-swap</text>
+  <text x="456" y="188" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">res = atomicCompareExchangeWeak</text>
+
+  <rect x="302" y="206" width="308" height="44" rx="4" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="456" y="224" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">4. if (res.exchanged) break;</text>
+  <text x="456" y="242" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">else retry with updated O[idx]</text>
+</svg>

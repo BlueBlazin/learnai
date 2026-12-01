@@ -1,0 +1,16 @@
+id = "backend-webgpu-training"
+title = "Training on the GPU"
+track = "dyad-backends"
+order = 100
+difficulty = "hard"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["backends", "webgpu", "wgsl", "atomics", "cas", "training", "milestone", "from-scratch"]
+prerequisites = ["backend-webgpu-reduce-matmul"]
+requires = "webgpu"
+entry = ["_wgsl_take_source", "_wgsl_put_source", "_wgsl_put_add_source", "WebGPUDevice", "train_rnn_on_device"]
+time_limit_s = 30
+chain = "backends"
+libraries = ["dyad", "nabla"]
+forbidden_source = ["torch", "jax", "mlx", "tensorflow"]

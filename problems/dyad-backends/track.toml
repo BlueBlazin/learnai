@@ -13,4 +13,6 @@ core = [
     "backend-webgpu-memory",
     "backend-webgpu-binary",
     "backend-webgpu-templates",
+    "backend-webgpu-reduce-matmul",
+    "backend-webgpu-training",
 ]

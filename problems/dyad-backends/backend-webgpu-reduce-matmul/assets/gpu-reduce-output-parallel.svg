@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 272">
+  <title>Output-parallel WebGPU reduction</title>
+  <desc>Axes split into kept and reduced sets. Each GPU thread owns one output cell, loads O[pd], folds all reduced entries serially, and stores O[pd] race-free.</desc>
+
+  <!-- Left panel: Axis partition -->
+  <rect x="14" y="12" width="248" height="248" rx="6" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="138" y="34" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">Axis partition in reduce()</text>
+
+  <rect x="28" y="48" width="220" height="90" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="138" y="70" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">kept: !(s == 0 &amp;&amp; n &gt; 1)</text>
+  <text x="138" y="96" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">out_size = prod(kept)</text>
+  <text x="138" y="122" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">1 thread per output cell</text>
+
+  <rect x="28" y="152" width="220" height="94" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="138" y="174" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">red: (s == 0 &amp;&amp; n &gt; 1)</text>
+  <text x="138" y="200" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">red_size = prod(red)</text>
+  <text x="138" y="226" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">folded inside each thread</text>
+
+  <!-- Arrow -->
+  <path d="M262 136 H292" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="298,136 291.5,132.7 291.5,139.3"/>
+
+  <!-- Right panel: Per-thread reduction -->
+  <rect x="300" y="12" width="326" height="248" rx="6" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="463" y="34" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">Thread i (0 .. out_size - 1)</text>
+
+  <rect x="316" y="48" width="294" height="46" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="463" y="67" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">1. Decode i over kept axes</text>
+  <text x="463" y="85" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">compute pd and ps_base</text>
+
+  <rect x="316" y="104" width="294" height="36" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="463" y="127" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">2. var acc = O[pd];</text>
+
+  <rect x="316" y="150" width="294" height="48" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="463" y="169" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">3. Loop r = 0 .. red_size - 1</text>
+  <text x="463" y="188" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">acc = op(acc, S[ps]);</text>
+
+  <rect x="316" y="208" width="294" height="38" rx="4" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="463" y="232" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">4. O[pd] = acc; (zero races)</text>
+</svg>
