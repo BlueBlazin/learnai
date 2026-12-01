@@ -47,34 +47,33 @@ class Function:
 
 ### `FunctionContext`
 
-- `__init__(self, node)`: stores the backing `node` (as `self._node`). Arbitrary user attributes (such as `ctx.scale = ...`) can be set on instances normally.
-- `save_for_backward(self, *tensors)`: delegates to `self._node.save_for_backward(*tensors)`.
-- `saved_tensors` (property): returns `self._node.saved_tensors`.
+- Stores a reference to its backing `CustomFunctionNode` while allowing callers to attach arbitrary Python attributes for non-tensor state.
+- `save_for_backward(*tensors)` forwards tensor storage to the backing node.
+- `saved_tensors` (read-only property) exposes the tuple stored on the backing node.
 
 ### `CustomFunctionNode(Node)`
 
 - `__init__(self, fn_cls, ctx, args, num_outputs)`:
-  - Builds `next_edges` of length `len(args)`: `_make_edge(a)` when `isinstance(a, Tensor)`, else `Edge(None, 0)`.
-  - Builds `input_metadata` of length `len(args)`: `InputMetadata(a.shape, a.dtype, a.device)` when `isinstance(a, Tensor)`, else `None`.
-  - Calls `super().__init__(next_edges=next_edges, input_metadata=(), num_inputs=num_outputs)` so the engine skips its built-in metadata check over `None` entries, and stores `fn_cls`, `ctx`, and the full metadata tuple on the node.
+  - Records one outgoing edge per positional argument in `args`: a real graph edge for each `Tensor` argument and an empty edge `Edge(None, 0)` for each non-`Tensor` argument.
+  - Records per-argument shape/dtype/device metadata (`InputMetadata` for `Tensor` arguments, `None` for non-`Tensor` arguments) and initializes `num_inputs` to `num_outputs`. Leave the base `Node`'s `input_metadata` empty so the engine does not reject `None` entries in mixed-argument calls, and handle shape reduction inside `apply`.
 - `apply(self, *grad_outputs)`:
-  - Calls `grads = self._fn_cls.backward(self._ctx, *grad_outputs)`.
-  - If `grads` is not a `tuple`, wraps it as `(grads,)` so single-input custom functions may return a bare `Tensor` (or `None`).
-  - Raises `RuntimeError` if `len(grads) != len(self.next_edges)`.
-  - For each `(g, meta)` pair, if `g is not None and meta is not None and g.shape != meta.shape`, reduces `g = sum_to_size(g, meta.shape)` to un-broadcast gradients returned by custom formulas. Returns the resulting tuple.
+  - Invokes the subclass's `backward` method with the saved `ctx` and `*grad_outputs`.
+  - Normalizes any non-tuple return value (a bare `Tensor` or bare `None`) into a 1-tuple.
+  - Validates that the number of returned gradients equals the number of positional forward arguments (`len(self.next_edges)`), raising `RuntimeError` if too few or too many gradients are returned.
+  - Un-broadcasts every non-`None` tensor gradient whose shape differs from its corresponding forward input shape via `sum_to_size`, and returns the resulting tuple of gradients.
 
 ### `Function`
 
-- `forward(ctx, *args)` and `backward(ctx, *grad_outputs)` are `@staticmethod` stubs raising `NotImplementedError` (overridden by subclasses).
-- `apply(cls, *args)` is a `@classmethod`:
-  1. Computes `need_grad = _grad_enabled and any(isinstance(a, Tensor) and a.requires_grad for a in args)`.
-  2. Creates a `CustomFunctionNode` and a `FunctionContext` linked to it.
-  3. Disables global `_grad_enabled = False` around `raw_out = cls.forward(ctx, *args)` using `try ... finally` so `_grad_enabled` is always restored even if `forward` raises an exception.
-  4. Detects single vs. tuple outputs (`multi = isinstance(raw_out, tuple)`), sets `node.num_inputs = len(outputs)`, and wraps each output `item` at index `idx`:
-     - If `isinstance(item, Tensor)` and `need_grad` and `item.dtype.is_floating_point`: returns `Tensor(item.data, requires_grad=True, grad_fn=node, output_nr=idx)`.
-     - If `isinstance(item, Tensor)` otherwise (either `not need_grad` or non-floating dtype such as `dd.int64` / `dd.bool`): returns `Tensor(item.data, requires_grad=False)` with `grad_fn=None`.
-     - If `item` is not a `Tensor`: passes `item` through unchanged.
-  5. Returns a `tuple` of wrapped outputs if `multi`, otherwise the single wrapped output.
+- `forward(ctx, *args)` and `backward(ctx, *grad_outputs)` are `@staticmethod` abstract hooks raising `NotImplementedError`.
+- `apply(cls, *args)` is a `@classmethod` enforcing five invariants:
+  1. **Grad-tracking decision:** outputs track gradients if and only if `_grad_enabled` was true on entry and at least one `Tensor` argument in `args` has `requires_grad=True`.
+  2. **Context and node lifecycle:** constructs the `CustomFunctionNode` and its linked `FunctionContext` before invoking `forward` so `ctx.save_for_backward` writes directly onto the node.
+  3. **Exception-safe recording suppression:** disables global `_grad_enabled` while `cls.forward(ctx, *args)` runs and always restores the previous value even if `forward` raises an exception.
+  4. **Output wrapping and multi-output slots:** treats a `tuple` return from `forward` as multiple outputs and any other return as a single output, sets `node.num_inputs` to the output count, and wraps each output at slot `idx`:
+     - Floating-point `Tensor` outputs when tracking gradients become new `Tensor`s with `requires_grad=True`, `grad_fn=node`, and `output_nr=idx`.
+     - Any other `Tensor` output (when not tracking gradients, or when non-floating such as `int64` or `bool`) becomes a fresh non-differentiable `Tensor` with `requires_grad=False` and `grad_fn=None` (even if `forward` returned an input tensor unchanged).
+     - Non-`Tensor` outputs pass through untouched.
+  5. **Return shape:** returns a `tuple` of wrapped outputs if `forward` returned a `tuple`, otherwise the single wrapped output.
 
 ## Example
 

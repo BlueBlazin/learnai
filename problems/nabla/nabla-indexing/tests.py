@@ -173,7 +173,19 @@ def advanced_indexing_and_index_select(ctx):
     (mxt[1:4, col_pt] * 2.5).sum().backward()
     _assert_grad_close(mx.grad, mxt.grad, "mixed slice + tensor index mx.grad")
 
-    # 5. Given index_select with repeated indices along dim=0 and dim=-1.
+    # 5. Python list indexing with repeated indices (E[[0, 2, 0]]).
+    pl = nb.tensor(raw, dtype=dd.float64, requires_grad=True)
+    plt = torch.tensor(raw, dtype=torch.float64, requires_grad=True)
+    w_pl = _rand_nested(rng, (3, 4))
+    out_pl = pl[[0, 2, 0]]
+    out_plt = plt[[0, 2, 0]]
+    check.that(isinstance(out_pl.grad_fn, nb.IndexBackward), "Python list indexing must attach IndexBackward")
+    _assert_tensor_close(out_pl, out_plt, "Python list index forward")
+    out_pl.backward(nb.tensor(w_pl, dtype=dd.float64))
+    out_plt.backward(torch.tensor(w_pl, dtype=torch.float64))
+    _assert_grad_close(pl.grad, plt.grad, "Python list index pl.grad")
+
+    # 6. Given index_select with repeated indices along dim=0 and dim=-1.
     s = nb.tensor(raw, dtype=dd.float64, requires_grad=True)
     st = torch.tensor(raw, dtype=torch.float64, requires_grad=True)
     sel0 = s.index_select(0, nb.tensor([0, 3, 0], dtype=dd.int64))
@@ -229,6 +241,13 @@ def backward_nodes_second_order_contract(ctx):
     y_ix = x[nb.tensor([0, 2, 0], dtype=dd.int64)]
     y_ga = x.gather(1, nb.tensor([[0, 0], [2, 1], [1, 1], [0, 2]], dtype=dd.int64))
 
+    for name, y in [("SliceBackward", y_sl), ("IndexBackward", y_ix), ("GatherBackward", y_ga)]:
+        check.equal(
+            y.grad_fn.saved_tensors,
+            (),
+            label=f"{name}.saved_tensors must be empty (do not retain input tensor)",
+        )
+
     prev = nb._grad_enabled
     nb._grad_enabled = True
     try:
@@ -256,17 +275,28 @@ def backward_nodes_second_order_contract(ctx):
                 gx_no.requires_grad is False and gx_no.grad_fn is None,
                 f"{name}.apply must return requires_grad=False and grad_fn=None when grad.requires_grad is False",
             )
+
+        # When _grad_enabled=False, apply(g_req) must NOT attach a second-order grad_fn.
+        nb._grad_enabled = False
+        for name, y in [("SliceBackward", y_sl), ("IndexBackward", y_ix), ("GatherBackward", y_ga)]:
+            g_req = nb.ones(y.shape, dtype=dd.float64, requires_grad=True)
+            (gx_dis,) = y.grad_fn.apply(g_req)
+            check.that(
+                gx_dis.requires_grad is False and gx_dis.grad_fn is None,
+                f"{name}.apply must return requires_grad=False and grad_fn=None when _grad_enabled is False",
+            )
     finally:
         nb._grad_enabled = prev
 
 
-@case("non-grad inputs return non-differentiable outputs for slicing, advanced indexing, and gather")
+@case("non-grad inputs and _grad_enabled=False return non-differentiable outputs")
 def non_grad_inputs(ctx):
     nb = ctx.solution
     x = nb.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]], dtype=dd.float64, requires_grad=False)
     for name, out in [
         ("basic slice", x[0:2, 1:]),
         ("integer index", x[nb.tensor([0, 2, 0], dtype=dd.int64)]),
+        ("list index", x[[0, 2, 0]]),
         ("bool mask", x[x > 3.0]),
         ("gather", x.gather(1, nb.tensor([[0, 0], [1, 2], [2, 0]], dtype=dd.int64))),
         ("index_select", x.index_select(0, nb.tensor([1, 1], dtype=dd.int64))),
@@ -275,6 +305,24 @@ def non_grad_inputs(ctx):
             out.requires_grad is False and out.grad_fn is None,
             f"{name} on requires_grad=False tensor must return requires_grad=False and grad_fn=None",
         )
+
+    xg = nb.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]], dtype=dd.float64, requires_grad=True)
+    prev = nb._grad_enabled
+    nb._grad_enabled = False
+    try:
+        for name, out in [
+            ("basic slice", xg[0:2, 1:]),
+            ("integer index", xg[nb.tensor([0, 2, 0], dtype=dd.int64)]),
+            ("list index", xg[[0, 2, 0]]),
+            ("bool mask", xg[xg > 3.0]),
+            ("gather", xg.gather(1, nb.tensor([[0, 0], [1, 2], [2, 0]], dtype=dd.int64))),
+        ]:
+            check.that(
+                out.requires_grad is False and out.grad_fn is None,
+                f"{name} with _grad_enabled=False must return requires_grad=False and grad_fn=None",
+            )
+    finally:
+        nb._grad_enabled = prev
 
 
 @case("float32 precision matches PyTorch 2.15 across slicing, repeated indexing, and gather")

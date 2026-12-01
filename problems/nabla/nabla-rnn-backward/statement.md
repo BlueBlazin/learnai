@@ -63,21 +63,20 @@ Stack the $T$ step logits along axis `1` to form `logits` of shape `(B, T, V)` a
 
 ### `rnn_loss(tokens, targets, h0, params)`
 
-Takes the arguments of `rnn_forward` plus `targets` (int64 `Tensor` or `dd.Tensor` of shape `(B, T)`). Calls `rnn_forward(tokens, h0, params)`, computes `loss = cross_entropy(logits, targets)`, and returns `(loss, h_last)`.
+Takes the arguments of `rnn_forward` plus `targets` (an int64 `Tensor` or `dd.Tensor` of shape `(B, T)`). Runs `rnn_forward`, evaluates the mean cross-entropy loss over all $B \cdot T$ positions against `targets`, and returns `(loss, h_last)`.
 
 ### `train_rnn_sgd(params, tokens, targets, *, steps, lr=0.1)`
 
-Trains `params` in place for `steps` iterations of plain gradient descent with learning rate `lr`, returning a list of `steps` Python floats (the pre-update loss on each iteration).
+Trains `params` in place for `steps` iterations of plain gradient descent with learning rate `lr` (default `0.1`), returning a list of `steps` Python floats containing the pre-update loss at each iteration.
 
-- Raise `ValueError` if `steps < 0`. When `steps == 0`, return `[]` without modifying `params`.
+- Raise `ValueError` if `steps < 0`. When `steps == 0`, return an empty list without modifying `params`.
 - Accept `tokens` and `targets` as either `nabla.Tensor` or `dd.Tensor` of shape `(B, T)`.
-- Read `B = tokens.shape[0]`, `H = params["U"].shape[0]`, and `dtype` / `device` from `params["U"]`.
+- Infer batch size $B$ from `tokens`, hidden width $H$ and dtype/device from the model parameters.
 - On each of the `steps` iterations:
-  1. Clear gradients by setting `p.grad = None` for every `p` in `params.values()`.
-  2. Create a fresh zero initial state `h0 = zeros((B, H), dtype=dtype, device=device)`.
-  3. Compute `loss, _ = rnn_loss(tokens, targets, h0, params)` and append `loss.item()` (pre-update) to `losses`.
-  4. Call `loss.backward()`.
-  5. Update every parameter in place through its underlying `dyad` tensor: `p.data.sub_(p.grad.data * lr)`, leaving every `params[k]` as the same leaf `Tensor` with `requires_grad=True` and `grad_fn=None`.
+  1. Clear stale gradients on every parameter in `params` before the step.
+  2. Start from a fresh zero initial hidden state of shape `(B, H)` matching the parameters' dtype and device.
+  3. Run `rnn_loss`, record the scalar loss value **before** updating weights, and call `backward()` on the loss.
+  4. Mutate each parameter's underlying `dyad` tensor in place by subtracting `lr` times its gradient data, keeping every `params[k]` as the same leaf `Tensor` object (and same `.data` object with an incremented version counter), with `requires_grad=True` and `grad_fn=None`.
 
 ## Verification
 

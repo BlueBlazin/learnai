@@ -119,6 +119,28 @@ def one_d_combinations(ctx):
         _rand_nested(rng, (2, 5)),
         "1D@3D (4,)@(2,4,5)",
     )
+    # Size-1 axis cases catch squeeze() without an explicit axis argument.
+    _check_matmul_pair(
+        nb,
+        _rand_nested(rng, (1,)),
+        _rand_nested(rng, (1, 4)),
+        _rand_nested(rng, (4,)),
+        "1D@2D size-1 (1,)@(1,4)",
+    )
+    _check_matmul_pair(
+        nb,
+        _rand_nested(rng, (1, 1, 3)),
+        _rand_nested(rng, (3,)),
+        _rand_nested(rng, (1, 1)),
+        "3D@1D size-1 (1,1,3)@(3,)",
+    )
+    _check_matmul_pair(
+        nb,
+        _rand_nested(rng, (2, 1)),
+        _rand_nested(rng, (1,)),
+        _rand_nested(rng, (2,)),
+        "2D@1D size-1 (2,1)@(1,)",
+    )
 
 
 @case("batched and broadcast matmul (3D@2D, 2D@3D, and 4D@3D) match PyTorch and gradcheck", public=True)
@@ -197,6 +219,18 @@ def non_grad_operands_and_type_error(ctx):
         "matmul of two non-grad tensors must return requires_grad=False and grad_fn=None",
     )
 
+    # _grad_enabled=False must suppress graph attachment even when inputs require grad.
+    prev = nb._grad_enabled
+    nb._grad_enabled = False
+    try:
+        out_dis = a1 @ b2
+        check.that(
+            out_dis.requires_grad is False and out_dis.grad_fn is None,
+            "matmul with _grad_enabled=False must return requires_grad=False and grad_fn=None",
+        )
+    finally:
+        nb._grad_enabled = prev
+
     # Non-Tensor arguments raise TypeError.
     check.raises(TypeError, lambda: nb.matmul(a1, [[1.0]]), label="matmul(Tensor, list) raises TypeError")
     check.raises(TypeError, lambda: nb.matmul(2.0, b1), label="matmul(float, Tensor) raises TypeError")
@@ -250,13 +284,25 @@ def backward_differentiable_and_none_edges(ctx):
             "MatmulBackward.apply must return (None, Tensor) when only right operand requires grad",
         )
 
-        # 4. Also check 1-D dot product stays differentiable with non-grad g.
+        # 4. Also check 1-D dot product stays differentiable with non-grad g and returns None for non-grad edges.
         u = nb.tensor([1.0, 2.0, 3.0], dtype=dd.float64, requires_grad=True)
         v = nb.tensor([4.0, 5.0, 6.0], dtype=dd.float64, requires_grad=True)
+        u_no = nb.tensor([1.0, 2.0, 3.0], dtype=dd.float64, requires_grad=False)
+        v_no = nb.tensor([4.0, 5.0, 6.0], dtype=dd.float64, requires_grad=False)
         gu, gv = (u @ v).grad_fn.apply(nb.tensor(1.0, dtype=dd.float64, requires_grad=False))
         check.that(
             gu.requires_grad and gu.grad_fn is not None and gv.requires_grad and gv.grad_fn is not None,
             "1-D dot product MatmulBackward.apply must keep saved operands differentiable under _grad_enabled=True",
+        )
+        gu_only, gv_none = (u @ v_no).grad_fn.apply(nb.tensor(1.0, dtype=dd.float64, requires_grad=True))
+        check.that(
+            gu_only is not None and gv_none is None,
+            "1-D dot product MatmulBackward.apply must return (Tensor, None) when only left operand requires grad",
+        )
+        gu_none, gv_only = (u_no @ v).grad_fn.apply(nb.tensor(1.0, dtype=dd.float64, requires_grad=True))
+        check.that(
+            gu_none is None and gv_only is not None,
+            "1-D dot product MatmulBackward.apply must return (None, Tensor) when only right operand requires grad",
         )
     finally:
         nb._grad_enabled = prev

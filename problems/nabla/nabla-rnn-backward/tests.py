@@ -207,12 +207,16 @@ def sgd_matches_pytorch_step_for_step(ctx):
     for k, old_vals in before.items():
         check.equal(p_err[k].tolist(), old_vals, label=f"steps=0 param {k} unchanged")
 
-    # Exact 3-step match against PyTorch SGD (catches forgets_zero_grad, records_post_update_loss,
-    # steps_positive_lr, rebinds_param_non_leaf).
+    # Exact 3-step match against PyTorch SGD using raw dd.Tensor tokens/targets (catches forgets_zero_grad,
+    # records_post_update_loss, steps_positive_lr, rebinds_param_non_leaf, crashes_on_dd_tokens, not_inplace).
+    tokens_dd = dd.tensor(tokens_list, dtype=dd.int64)
+    targets_dd = dd.tensor(targets_list, dtype=dd.int64)
     params_nb = nb.init_rnn_params(V, D, H, random.Random(23), dtype=dd.float64)
     params_pt = _clone_params_to_torch(params_nb)
+    orig_data_ids = {k: id(p.data) for k, p in params_nb.items()}
+    orig_versions = {k: p.data._version for k, p in params_nb.items()}
     lr = 0.3
-    losses_nb = nb.train_rnn_sgd(params_nb, tokens_nb, targets_nb, steps=3, lr=lr)
+    losses_nb = nb.train_rnn_sgd(params_nb, tokens_dd, targets_dd, steps=3, lr=lr)
 
     losses_pt = []
     for _ in range(3):
@@ -239,6 +243,23 @@ def sgd_matches_pytorch_step_for_step(ctx):
             params_nb[k].is_leaf and params_nb[k].requires_grad and params_nb[k].grad_fn is None,
             f"param {k} must remain a leaf Tensor with requires_grad=True",
         )
+        check.that(
+            id(params_nb[k].data) == orig_data_ids[k] and params_nb[k].data._version > orig_versions[k],
+            f"param {k}.data must be updated in place (same object with incremented _version)",
+        )
+
+    # Verify default lr=0.1 when lr is omitted.
+    params_def = nb.init_rnn_params(V, D, H, random.Random(29), dtype=dd.float64)
+    params_def_pt = _clone_params_to_torch(params_def)
+    nb.train_rnn_sgd(params_def, tokens_nb, targets_nb, steps=1)
+    h0_def = torch.zeros((B, H), dtype=torch.float64)
+    logits_def, _ = _torch_rnn_forward(tokens_pt, h0_def, params_def_pt)
+    F.cross_entropy(logits_def.reshape(-1, V), targets_pt.reshape(-1)).backward()
+    with torch.no_grad():
+        for p in params_def_pt.values():
+            p.sub_(p.grad * 0.1)
+    for k in ("E", "W", "U", "b", "V", "c"):
+        _assert_tensor_close(params_def[k], params_def_pt[k], f"default lr=0.1 post-1-step param {k}")
 
 
 @case("train_rnn_sgd memorizes a shifted sequence with repeated tokens and different successors")

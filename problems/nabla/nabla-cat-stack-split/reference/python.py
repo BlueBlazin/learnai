@@ -1767,7 +1767,7 @@ def matmul(a, b):
     return Tensor(out_data, requires_grad=False)
 
 
-# ---- nabla-indexing ----
+# ---- nabla-indexing (given) ----
 
 
 class _IndexScatterBackward(Node):
@@ -1782,6 +1782,9 @@ class _IndexScatterBackward(Node):
 
     def apply(self, grad):
         return (grad[self.raw_index],)
+
+
+# ---- nabla-indexing ----
 
 
 class SliceBackward(Node):

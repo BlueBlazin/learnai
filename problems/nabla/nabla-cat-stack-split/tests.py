@@ -170,6 +170,37 @@ def cat_and_stack_dims_and_mixed_grad(ctx):
         check.that(a.grad is None, f"stack(dim={dim}) non-grad input must keep .grad=None")
         _assert_grad_close(b.grad, bt.grad, f"stack(dim={dim}) grad input b.grad")
 
+    # 4. Generator iterables must work for both cat and stack (forward and backward).
+    ga_r = _rand_nested(rng, (2, 2))
+    gb_r = _rand_nested(rng, (2, 3))
+    ga = nb.tensor(ga_r, dtype=dd.float64, requires_grad=True)
+    gb = nb.tensor(gb_r, dtype=dd.float64, requires_grad=True)
+    gat = torch.tensor(ga_r, dtype=torch.float64, requires_grad=True)
+    gbt = torch.tensor(gb_r, dtype=torch.float64, requires_grad=True)
+    c_gen = nb.cat((t for t in [ga, gb]), dim=1)
+    c_gent = torch.cat([gat, gbt], dim=1)
+    _assert_tensor_close(c_gen, c_gent, "cat(generator) forward")
+    seed_cg = _rand_nested(rng, (2, 5))
+    c_gen.backward(nb.tensor(seed_cg, dtype=dd.float64))
+    c_gent.backward(torch.tensor(seed_cg, dtype=torch.float64))
+    _assert_grad_close(ga.grad, gat.grad, "cat(generator) ga.grad")
+    _assert_grad_close(gb.grad, gbt.grad, "cat(generator) gb.grad")
+
+    sa_r = _rand_nested(rng, (2, 3))
+    sb_r = _rand_nested(rng, (2, 3))
+    sa = nb.tensor(sa_r, dtype=dd.float64, requires_grad=True)
+    sb = nb.tensor(sb_r, dtype=dd.float64, requires_grad=True)
+    sat = torch.tensor(sa_r, dtype=torch.float64, requires_grad=True)
+    sbt = torch.tensor(sb_r, dtype=torch.float64, requires_grad=True)
+    s_gen = nb.stack((t for t in [sa, sb]), dim=1)
+    s_gent = torch.stack([sat, sbt], dim=1)
+    _assert_tensor_close(s_gen, s_gent, "stack(generator) forward")
+    seed_sg = _rand_nested(rng, (2, 2, 3))
+    s_gen.backward(nb.tensor(seed_sg, dtype=dd.float64))
+    s_gent.backward(torch.tensor(seed_sg, dtype=torch.float64))
+    _assert_grad_close(sa.grad, sat.grad, "stack(generator) sa.grad")
+    _assert_grad_close(sb.grad, sbt.grad, "stack(generator) sb.grad")
+
 
 @case("split (int with remainder and size list), unbind (dim 0/1/-1), chunk, and direct p1.backward", public=True)
 def split_unbind_chunk_and_direct_backward(ctx):
@@ -246,51 +277,77 @@ def backward_nodes_differentiable(ctx):
     nb._grad_enabled = True
     try:
         # 1. CatBackward (catches cat_raw_data_math)
+        cat_node = nb.cat([a, b], dim=1).grad_fn
+        check.equal(cat_node.saved_tensors, (), label="CatBackward.saved_tensors must be empty")
         gc = nb.ones((2, 5), dtype=dd.float64, requires_grad=True)
-        ga, gb = nb.cat([a, b], dim=1).grad_fn.apply(gc)
+        ga, gb = cat_node.apply(gc)
         check.equal(ga.shape, a.shape, label="CatBackward.apply ga shape")
         check.equal(gb.shape, b.shape, label="CatBackward.apply gb shape")
         check.that(
-            ga.requires_grad and ga.grad_fn is not None and ga.grad_fn is gb.grad_fn,
-            "CatBackward.apply must stay differentiable under _grad_enabled=True via split",
+            ga.requires_grad and ga.grad_fn is not None and gb.requires_grad and gb.grad_fn is not None,
+            "CatBackward.apply must return differentiable gradients under _grad_enabled=True",
+        )
+        ((ga * 2.0).sum() + (gb * -3.0).sum()).backward()
+        _assert_grad_close(
+            gc.grad,
+            torch.tensor([[2.0, 2.0, -3.0, -3.0, -3.0], [2.0, 2.0, -3.0, -3.0, -3.0]], dtype=torch.float64),
+            "CatBackward double-backward gc.grad",
         )
 
         # 2. StackBackward (also verifies shape has no stray size-1 axis!)
+        stack_node = nb.stack([s1, s2], dim=1).grad_fn
+        check.equal(stack_node.saved_tensors, (), label="StackBackward.saved_tensors must be empty")
         gs = nb.ones((2, 2, 3), dtype=dd.float64, requires_grad=True)
-        gs1, gs2 = nb.stack([s1, s2], dim=1).grad_fn.apply(gs)
+        gs1, gs2 = stack_node.apply(gs)
         check.equal(gs1.shape, s1.shape, label="StackBackward.apply gs1 shape")
         check.equal(gs2.shape, s2.shape, label="StackBackward.apply gs2 shape")
         check.that(
-            gs1.requires_grad and gs1.grad_fn is not None and gs1.grad_fn is gs2.grad_fn,
-            "StackBackward.apply must stay differentiable under _grad_enabled=True via unbind",
+            gs1.requires_grad and gs1.grad_fn is not None and gs2.requires_grad and gs2.grad_fn is not None,
+            "StackBackward.apply must return differentiable gradients under _grad_enabled=True",
+        )
+        ((gs1 * 2.0).sum() + (gs2 * -3.0).sum()).backward()
+        _assert_grad_close(
+            gs.grad,
+            torch.tensor(
+                [[[2.0, 2.0, 2.0], [-3.0, -3.0, -3.0]], [[2.0, 2.0, 2.0], [-3.0, -3.0, -3.0]]],
+                dtype=torch.float64,
+            ),
+            "StackBackward double-backward gs.grad",
         )
 
         # 3. SplitBackward with a None slot
         p0, _p1, _p2 = x.split([2, 1, 2], dim=1)
-        (gx,) = p0.grad_fn.apply(
-            nb.ones((2, 2), dtype=dd.float64, requires_grad=True),
-            None,
-            nb.ones((2, 2), dtype=dd.float64, requires_grad=True),
-        )
+        check.equal(p0.grad_fn.saved_tensors, (), label="SplitBackward.saved_tensors must be empty")
+        g_sp0 = nb.ones((2, 2), dtype=dd.float64, requires_grad=True)
+        g_sp2 = nb.ones((2, 2), dtype=dd.float64, requires_grad=True)
+        (gx,) = p0.grad_fn.apply(g_sp0, None, g_sp2)
         check.equal(gx.shape, x.shape, label="SplitBackward.apply gx shape")
         check.that(
-            gx.requires_grad and isinstance(gx.grad_fn, nb.CatBackward),
-            "SplitBackward.apply must return a differentiable Tensor backed by CatBackward under _grad_enabled=True",
+            gx.requires_grad and gx.grad_fn is not None,
+            "SplitBackward.apply must return a differentiable Tensor under _grad_enabled=True",
         )
+        w_sp = nb.tensor([[1.0, 2.0, 3.0, 4.0, 5.0], [6.0, 7.0, 8.0, 9.0, 10.0]], dtype=dd.float64)
+        (gx * w_sp).sum().backward()
+        _assert_grad_close(g_sp0.grad, torch.tensor([[1.0, 2.0], [6.0, 7.0]], dtype=torch.float64), "SplitBackward 2nd g0")
+        _assert_grad_close(g_sp2.grad, torch.tensor([[4.0, 5.0], [9.0, 10.0]], dtype=torch.float64), "SplitBackward 2nd g2")
 
         # 4. UnbindBackward with a None slot
         r0, _r1 = x.unbind(dim=0)
-        (gu,) = r0.grad_fn.apply(nb.ones((5,), dtype=dd.float64, requires_grad=True), None)
+        check.equal(r0.grad_fn.saved_tensors, (), label="UnbindBackward.saved_tensors must be empty")
+        g_u0 = nb.ones((5,), dtype=dd.float64, requires_grad=True)
+        (gu,) = r0.grad_fn.apply(g_u0, None)
         check.equal(gu.shape, x.shape, label="UnbindBackward.apply gu shape")
         check.that(
-            gu.requires_grad and isinstance(gu.grad_fn, nb.StackBackward),
-            "UnbindBackward.apply must return a differentiable Tensor backed by StackBackward under _grad_enabled=True",
+            gu.requires_grad and gu.grad_fn is not None,
+            "UnbindBackward.apply must return a differentiable Tensor under _grad_enabled=True",
         )
+        (gu * w_sp).sum().backward()
+        _assert_grad_close(g_u0.grad, torch.tensor([1.0, 2.0, 3.0, 4.0, 5.0], dtype=torch.float64), "UnbindBackward 2nd g0")
     finally:
         nb._grad_enabled = prev
 
 
-@case("non-grad inputs return non-differentiable outputs for cat, stack, split, unbind, and chunk")
+@case("non-grad inputs and _grad_enabled=False return non-differentiable outputs")
 def non_grad_inputs(ctx):
     nb = ctx.solution
     a = nb.tensor([[1.0, 2.0], [3.0, 4.0]], dtype=dd.float64, requires_grad=False)
@@ -306,6 +363,24 @@ def non_grad_inputs(ctx):
             all(p.requires_grad is False and p.grad_fn is None for p in pieces),
             f"{name} on a non-grad tensor must return non-differentiable pieces",
         )
+
+    ag = nb.tensor([[1.0, 2.0], [3.0, 4.0]], dtype=dd.float64, requires_grad=True)
+    bg = nb.tensor([[5.0, 6.0], [7.0, 8.0]], dtype=dd.float64, requires_grad=True)
+    prev = nb._grad_enabled
+    nb._grad_enabled = False
+    try:
+        for name, out in [("cat", nb.cat([ag, bg], dim=1)), ("stack", nb.stack([ag, bg], dim=0))]:
+            check.that(
+                out.requires_grad is False and out.grad_fn is None,
+                f"{name} with _grad_enabled=False must return requires_grad=False and grad_fn=None",
+            )
+        for name, pieces in [("split", ag.split(1, dim=1)), ("unbind", ag.unbind(dim=0))]:
+            check.that(
+                all(p.requires_grad is False and p.grad_fn is None for p in pieces),
+                f"{name} with _grad_enabled=False must return non-differentiable pieces",
+            )
+    finally:
+        nb._grad_enabled = prev
 
 
 @case("float32 precision matches PyTorch 2.15 across cat, stack, split, and unbind")

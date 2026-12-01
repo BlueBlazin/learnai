@@ -145,6 +145,17 @@ def logsumexp_and_log_softmax_axes(ctx):
         yt.backward(torch.tensor(seed, dtype=torch.float64))
         _assert_grad_close(x.grad, xt.grad, f"log_softmax(dim={dim}) grad")
 
+    # 0-D log_softmax (dim=0 and dim=-1) matching PyTorch 2.15
+    for dim in (0, -1):
+        x0 = nb.tensor(2.5, dtype=dd.float64, requires_grad=True)
+        x0t = torch.tensor(2.5, dtype=torch.float64, requires_grad=True)
+        y0 = nb.log_softmax(x0, dim=dim)
+        y0t = F.log_softmax(x0t, dim=dim)
+        _assert_tensor_close(y0, y0t, f"0-D log_softmax(dim={dim}) forward")
+        y0.backward(nb.tensor(1.5, dtype=dd.float64))
+        y0t.backward(torch.tensor(1.5, dtype=torch.float64))
+        _assert_grad_close(x0.grad, x0t.grad, f"0-D log_softmax(dim={dim}) grad")
+
     # Given softmax wrapper and gradcheck
     xg = nb.tensor(_rand_nested(rng, (2, 3)), dtype=dd.float64, requires_grad=True)
     xgt = torch.tensor(xg.tolist(), dtype=torch.float64, requires_grad=True)
@@ -240,20 +251,29 @@ def backward_nodes_differentiable(ctx):
         g23 = nb.ones((2, 3), dtype=dd.float64, requires_grad=True)
         g2 = nb.ones((2,), dtype=dd.float64, requires_grad=True)
         g0 = nb.tensor(1.5, dtype=dd.float64, requires_grad=True)
+        g23_no = nb.ones((2, 3), dtype=dd.float64, requires_grad=False)
+        g2_no = nb.ones((2,), dtype=dd.float64, requires_grad=False)
+        g0_no = nb.tensor(1.5, dtype=dd.float64, requires_grad=False)
 
-        # Catches tanh_raw_data_math and cross_entropy_raw_data_math
-        for name, node, g in [
-            ("TanhBackward", y_tanh.grad_fn, g23),
-            ("SigmoidBackward", y_sig.grad_fn, g23),
-            ("LogSumExpBackward", y_lse.grad_fn, g2),
-            ("LogSoftmaxBackward", y_lsm.grad_fn, g23),
-            ("CrossEntropyBackward", y_ce.grad_fn, g0),
+        # Catches tanh_raw_data_math, cross_entropy_raw_data_math, and detached saved_tensors
+        for name, node, g_req, g_no in [
+            ("TanhBackward", y_tanh.grad_fn, g23, g23_no),
+            ("SigmoidBackward", y_sig.grad_fn, g23, g23_no),
+            ("LogSumExpBackward", y_lse.grad_fn, g2, g2_no),
+            ("LogSoftmaxBackward", y_lsm.grad_fn, g23, g23_no),
+            ("CrossEntropyBackward", y_ce.grad_fn, g0, g0_no),
         ]:
-            (out_g,) = node.apply(g)
+            (out_g,) = node.apply(g_req)
             check.equal(out_g.shape, x.shape, label=f"{name}.apply shape")
             check.that(
                 out_g.requires_grad and out_g.grad_fn is not None,
                 f"{name}.apply must use differentiable nabla ops so output requires_grad=True when _grad_enabled=True",
+            )
+            (out_g_no,) = node.apply(g_no)
+            check.equal(out_g_no.shape, x.shape, label=f"{name}.apply(g_no) shape")
+            check.that(
+                out_g_no.requires_grad and out_g_no.grad_fn is not None,
+                f"{name}.apply must not detach saved tensors: output must stay differentiable even when grad.requires_grad=False",
             )
     finally:
         nb._grad_enabled = prev

@@ -234,7 +234,7 @@ def exception_arity_and_differentiable_apply(ctx):
     z = x * 3.0
     check.that(z.requires_grad and z.grad_fn is not None, "recording must remain enabled after failed Function.apply")
 
-    # 2. Wrong backward return arity raises RuntimeError (catches skips_backward_arity_check).
+    # 2. Wrong backward return arity (too few or too many) raises RuntimeError (catches skips_backward_arity_check).
     class BadArity(nb.Function):
         @staticmethod
         def forward(ctx, a, b):
@@ -244,12 +244,57 @@ def exception_arity_and_differentiable_apply(ctx):
         def backward(ctx, grad_out):
             return (grad_out,)  # only 1 gradient for 2 inputs!
 
+    class BadArityTooMany(nb.Function):
+        @staticmethod
+        def forward(ctx, a, b):
+            return nb.Tensor(a.data + b.data)
+
+        @staticmethod
+        def backward(ctx, grad_out):
+            return grad_out, grad_out, grad_out  # 3 gradients for 2 inputs!
+
     a = nb.tensor([1.0, 2.0], dtype=dd.float64, requires_grad=True)
     b = nb.tensor([3.0, 4.0], dtype=dd.float64, requires_grad=True)
     bad_y = BadArity.apply(a, b)
-    check.raises(RuntimeError, bad_y.sum().backward, label="BadArity backward mismatch")
+    check.raises(RuntimeError, bad_y.sum().backward, label="BadArity too-few backward mismatch")
+    bad_y2 = BadArityTooMany.apply(a, b)
+    check.raises(RuntimeError, bad_y2.sum().backward, label="BadArity too-many backward mismatch")
 
-    # 3. Direct CustomFunctionNode.apply under _grad_enabled=True stays differentiable.
+    # 3. Single-input Function whose backward returns bare None must not crash.
+    class StopGrad(nb.Function):
+        @staticmethod
+        def forward(ctx, t):
+            return nb.Tensor(t.data * 2.0)
+
+        @staticmethod
+        def backward(ctx, grad_out):
+            return None
+
+    x_sg = nb.tensor([1.0, 2.0], dtype=dd.float64, requires_grad=True)
+    y_sg = StopGrad.apply(x_sg)
+    check.equal(y_sg.grad_fn.apply(nb.ones((2,), dtype=dd.float64)), (None,), label="bare None backward apply")
+    y_sg.sum().backward()
+    check.that(x_sg.grad is None, "StopGrad returning bare None must leave x.grad as None")
+
+    # 4. Direct CustomFunctionNode.apply must un-broadcast gradients to input shapes.
+    class BroadcastAdd(nb.Function):
+        @staticmethod
+        def forward(ctx, u, v):
+            return nb.Tensor(u.data + v.data)
+
+        @staticmethod
+        def backward(ctx, grad_out):
+            return grad_out, grad_out
+
+    u_bc = nb.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=dd.float64, requires_grad=True)
+    v_bc = nb.tensor([0.5, -0.5, 1.0], dtype=dd.float64, requires_grad=True)
+    y_bc = BroadcastAdd.apply(u_bc, v_bc)
+    gu_bc, gv_bc = y_bc.grad_fn.apply(nb.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=dd.float64))
+    check.equal(gu_bc.shape, (2, 3), label="direct CustomFunctionNode.apply broadcast gu shape")
+    check.equal(gv_bc.shape, (3,), label="direct CustomFunctionNode.apply must un-broadcast gv to (3,)")
+    _assert_tensor_close(gv_bc, torch.tensor([5.0, 7.0, 9.0], dtype=torch.float64), "direct apply un-broadcast gv")
+
+    # 5. Direct CustomFunctionNode.apply under _grad_enabled=True stays differentiable.
     class SquareOp(nb.Function):
         @staticmethod
         def forward(ctx, t):
@@ -295,6 +340,15 @@ def non_grad_and_disabled(ctx):
         "Function.apply on non-grad inputs must return requires_grad=False and grad_fn=None",
     )
 
+    class IdentityOp(nb.Function):
+        @staticmethod
+        def forward(ctx, x):
+            return x
+
+        @staticmethod
+        def backward(ctx, grad_out):
+            return grad_out
+
     x_g = nb.tensor([1.0, 2.0, 3.0], dtype=dd.float64, requires_grad=True)
     prev = nb._grad_enabled
     nb._grad_enabled = False
@@ -304,6 +358,12 @@ def non_grad_and_disabled(ctx):
             p0.requires_grad is False and p0.grad_fn is None and p1.requires_grad is False and p1.grad_fn is None,
             "Function.apply under _grad_enabled=False must return requires_grad=False and grad_fn=None",
         )
+        id_out = IdentityOp.apply(x_g)
+        check.that(
+            id_out.requires_grad is False and id_out.grad_fn is None,
+            "Identity Function.apply under _grad_enabled=False must wrap output with requires_grad=False and grad_fn=None",
+        )
+        check.that(x_g.requires_grad is True, "IdentityOp under _grad_enabled=False must not mutate input requires_grad")
         check.that(nb._grad_enabled is False, "_grad_enabled=False must remain False after Function.apply")
     finally:
         nb._grad_enabled = prev

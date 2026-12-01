@@ -1,13 +1,13 @@
-In `Tensor.__getitem__`, unwrap any `nabla.Tensor` inside `index` with `_unwrap_index(index)` before indexing `self.data`, then use `_is_basic_index(raw_index)` to choose between `SliceBackward(self, raw_index)` and `IndexBackward(self, raw_index)`. Remember to attach a node only when `_grad_enabled and self.requires_grad`.
+Start with the forward dispatch in `Tensor.__getitem__` and `Tensor.gather`: before touching `self.data`, unwrap any `nabla.Tensor` indices to their underlying `dyad` tensors, and decide whether to build a backward node using both `_grad_enabled` and `self.requires_grad`. For `__getitem__`, use the provided classification helper to choose `SliceBackward` for basic indices and `IndexBackward` for advanced ones.
 
 ---
 
-For both `SliceBackward.apply` and `IndexBackward.apply`, the provided helper `_scatter_index_add_dd(self.input_shape, self.raw_index, grad.data, grad.dtype, grad.device)` already handles basic slicing (including `None`, `...`, negative indices, and steps) as well as repeated integer tensors, boolean masks, and mixed slice-plus-tensor indices with accumulation.
+Think about what a backward node for indexing actually needs to remember. Indexing is a linear map whose transpose depends only on the input shape and the index specification — never on the forward input's values. Keep `saved_tensors` empty so the graph does not retain the forward activation, and use the provided zero-pad / scatter-add helper in `SliceBackward` and `IndexBackward` so repeated integer indices and masks accumulate rather than overwrite.
 
 ---
 
-In `GatherBackward`, normalize negative `dim` in `Tensor.gather` before constructing the node, allocate a zero `dd.Tensor` of `self.input_shape` with `grad.dtype` and `grad.device`, and accumulate `grad.data` with `scatter_add_` (never plain `scatter_`, which overwrites duplicate indices).
+For `GatherBackward`, normalize negative `dim` up front in `Tensor.gather` before storing it on the node. In `apply`, start from a zero `dyad` tensor matching the input shape, `grad.dtype`, and `grad.device`, and accumulate `grad.data` into it along the normalized axis using an **accumulating** scatter rather than an overwriting scatter (duplicate indices along `dim` must sum their gradients).
 
 ---
 
-Because the scatter helpers return raw `dd.Tensor`s, wire higher-order differentiation explicitly before returning from `apply`: attach `_IndexScatterBackward(grad, self.raw_index)` in `SliceBackward` and `IndexBackward`, and `_ScatterAddBackward(grad, self.dim, self.index_data)` in `GatherBackward`, only when both `_grad_enabled` and `grad.requires_grad` are true.
+Because the scatter step operates on raw `dyad` tensors, higher-order differentiability will not happen automatically unless you attach the reverse node yourself. When — and only when — both `_grad_enabled` and `grad.requires_grad` are true, wrap the scattered result with `_IndexScatterBackward` (for `SliceBackward` and `IndexBackward`) or `_ScatterAddBackward` (for `GatherBackward`); otherwise return a non-differentiable `Tensor`.

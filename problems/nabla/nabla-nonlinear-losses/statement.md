@@ -66,23 +66,27 @@ def cross_entropy(logits, targets): ...
 
 ### Forward functions
 
-When `_grad_enabled` is false or the floating input (`x` or `logits`) has `requires_grad=False`, return a non-differentiable `Tensor(out_data, requires_grad=False)` with `grad_fn=None`. Otherwise attach the matching backward node, save the tensors listed below via `save_for_backward`, and return `Tensor(out_data, requires_grad=True, grad_fn=node)`.
+When gradient recording is disabled (`_grad_enabled` is false) or the floating input (`x` or `logits`) does not require gradients, return a non-differentiable `Tensor` with `requires_grad=False` and `grad_fn=None`. Otherwise attach the matching backward node, save the required live tensors (never detached copies) via `save_for_backward`, and return a differentiable `Tensor` backed by that node.
 
-- **`tanh(x)`**: computes `x.data.tanh()`. Attaches `TanhBackward(x)` and saves `out`.
-- **`sigmoid(x)`**: computes $\sigma(x)$ elementwise without overflowing for large positive or negative inputs (including `±1000.0` in float64). Attaches `SigmoidBackward(x)` and saves `out`.
-- **`logsumexp(x, dim, keepdim=False)`**: computes `x.data.logsumexp(dim=dim, keepdim=keepdim)` where `dim` may be a positive or negative int or a tuple of ints. Normalizes `dims = _normalize_reduce_dims(dim, x.ndim)`, attaches `LogSumExpBackward(x, dims, keepdim)`, and saves `(x, out)`.
-- **`log_softmax(x, dim=-1)`**: normalizes `norm_dim = _normalize_reduce_dims(dim, x.ndim)[0] if x.ndim else 0` and computes `x.data - x.data.logsumexp(dim=norm_dim, keepdim=True)`. Attaches `LogSoftmaxBackward(x, norm_dim)` and saves `out`.
-- **`cross_entropy(logits, targets)`**: computes the mean negative log-likelihood over arbitrary leading dimensions: `logits` has shape `(*leading, V)` with `logits.ndim >= 1` and `V > 0`; `targets` is a `nabla.Tensor` or `dd.Tensor` of dtype `dd.int64`, shape `(*leading)`, and `numel() > 0`. Raises `ValueError` if any of these conditions fail. Flattens `logits` to `(N, V)` and `targets` to `(N,)`, computes `log_probs = flat_logits - flat_logits.logsumexp(dim=1, keepdim=True)`, gathers target log-probabilities, and returns the 0-d mean `-picked.mean()`. Attaches `CrossEntropyBackward(logits, targets_data)`.
+- **`tanh(x)`**: elementwise hyperbolic tangent. Attaches `TanhBackward` and saves the forward output.
+- **`sigmoid(x)`**: elementwise logistic sigmoid $\sigma(x)$, evaluated without overflow across extreme positive and negative magnitudes (including $\pm 1000$ in float64). Attaches `SigmoidBackward` and saves the forward output.
+- **`logsumexp(x, dim, keepdim=False)`**: numerically stable log-sum-exp along axis or axes `dim` (accepting a positive or negative integer or a tuple of integers). Normalizes `dim` against `x.ndim`, attaches `LogSumExpBackward`, and saves both the input and the forward output.
+- **`log_softmax(x, dim=-1)`**: numerically stable log-probabilities $x - \mathrm{logsumexp}(x, \text{dim}, \text{keepdim=True})$ along axis `dim` (supporting positive, negative, and 0-D inputs, where a 0-D scalar reduces along axis `0` and evaluates to `0.0`). Attaches `LogSoftmaxBackward` and saves the forward output.
+- **`cross_entropy(logits, targets)`**: mean negative log-likelihood over arbitrary leading dimensions:
+  - `logits` must have shape `(*leading, V)` with `ndim >= 1` and vocabulary size `V > 0`.
+  - `targets` may be a `nabla.Tensor` or `dd.Tensor` of dtype `dd.int64`, shape `(*leading)`, and at least one element (`numel() > 0`).
+  - Raise `ValueError` if any of these shape, rank, dtype, or non-empty invariants fail.
+  - Returns a 0-D scalar `Tensor` equal to the mean of $-\log \mathrm{softmax}(\text{logits})[\dots, \text{target}]$ across all $N = \prod \text{leading}$ positions, attaching `CrossEntropyBackward` with the raw `dd.Tensor` targets and saving `logits`.
 
 ### Backward nodes
 
-All five nodes record `next_edges=(_make_edge(inp),)` and `input_metadata=(InputMetadata(inp.shape, inp.dtype, inp.device),)` and write `apply(grad)` exclusively with differentiable `nabla` operations so calling `apply` with `_grad_enabled = True` preserves higher-order differentiability.
+All five nodes record a single edge and `InputMetadata` for their floating input and implement `apply(grad)` exclusively with differentiable `nabla` operations on the saved tensors so calling `apply` under `_grad_enabled = True` preserves higher-order differentiability (even when `grad` itself has `requires_grad=False`).
 
-- **`TanhBackward.apply(grad)`**: unpacks `(out,) = self.saved_tensors` and returns `(grad * (1.0 - out * out),)`.
-- **`SigmoidBackward.apply(grad)`**: unpacks `(out,) = self.saved_tensors` and returns `(grad * out * (1.0 - out),)`.
-- **`LogSumExpBackward.apply(grad)`**: unpacks `x, out = self.saved_tensors`, expands both `grad` and `out` to `self.input_shape` with `_expand_reduced_grad`, and returns `(g_exp * (x - out_exp).exp(),)`.
-- **`LogSoftmaxBackward.apply(grad)`**: unpacks `(out,) = self.saved_tensors` and returns `(grad - out.exp() * grad.sum(dim=self.dim, keepdim=True),)`.
-- **`CrossEntropyBackward.apply(grad)`**: unpacks `(logits,) = self.saved_tensors`, flattens `logits` to `(N, V)`, computes `probs = log_softmax(flat_logits, dim=-1).exp()`, constructs a non-differentiable one-hot `Tensor` of shape `(N, V)` on `logits.dtype` and `logits.device` from `self.targets_data`, scales `(probs - one_hot) * (grad / N)` using the upstream `grad` tensor, and returns `(g_flat.reshape(logits.shape),)`.
+- **`TanhBackward.apply(grad)`**: returns the 1-tuple containing $g \cdot (1 - y^2)$, where $y$ is the saved output.
+- **`SigmoidBackward.apply(grad)`**: returns the 1-tuple containing $g \cdot y \cdot (1 - y)$, where $y$ is the saved output.
+- **`LogSumExpBackward.apply(grad)`**: expands both the upstream gradient and the saved output back to the input shape along the reduced axes and returns the 1-tuple containing $g_{\text{exp}} \cdot \exp(x - y_{\text{exp}})$.
+- **`LogSoftmaxBackward.apply(grad)`**: returns the 1-tuple containing $g - \exp(y) \cdot \sum_{\text{dim}} g$ (summing with `keepdim=True` along the normalized axis), where $y$ is the saved log-probabilities tensor.
+- **`CrossEntropyBackward.apply(grad)`**: flattens the saved `logits` to `(N, V)` and targets to `(N,)`, computes class probabilities in differentiable `nabla` ops from the flattened logits, subtracts a non-differentiable one-hot indicator matrix matching `logits`'s dtype and device, scales by the upstream gradient divided by $N$, and returns the 1-tuple reshaped back to `logits.shape`.
 
 ## Example
 
