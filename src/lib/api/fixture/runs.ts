@@ -30,12 +30,13 @@ export interface RunContext {
   chain?: string;
 }
 
-const EVERYTHING: RunContext = { missingAssets: [], hardware: ["cpu", "mlx-gpu", "cuda"] };
+const EVERYTHING: RunContext = { missingAssets: [], hardware: ["cpu", "mlx-gpu", "cuda", "webgpu"] };
 
 const HARDWARE_PHRASE: Record<Requires, string> = {
   cpu: "a CPU",
   "mlx-gpu": "an Apple GPU usable by MLX",
   cuda: "an NVIDIA GPU (CUDA)",
+  webgpu: "a WebGPU adapter (wgpu)",
 };
 
 function megabytes(sizeMb: number): string {

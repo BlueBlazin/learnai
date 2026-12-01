@@ -76,15 +76,16 @@ case "$subcommand" in
     fi
     if [ "$1" = python ] && [ "$2" = "-c" ]; then
       installed=$(cat "$project/.fake-venv" 2>/dev/null)
-      jax=null mlx=null models=null
+      jax=null mlx=null models=null webgpu=null
       for extra in $installed; do
         case "$extra" in
           jax) jax='"0.12.0.1"' ;;
           mlx) mlx='"0.32.4"' ;;
           models) models='"2.4.0"' ;;
+          webgpu) webgpu='"0.33.0"' ;;
         esac
       done
-      echo "{\"python\": \"3.15.2\", \"torch\": \"2.15.0\", \"jax\": $jax, \"mlx\": $mlx, \"models\": $models}"
+      echo "{\"python\": \"3.15.2\", \"torch\": \"2.15.0\", \"jax\": $jax, \"mlx\": $mlx, \"models\": $models, \"webgpu\": $webgpu}"
     elif [ "$1" = learnai ] && [ "$2" = assets ]; then
       action=$3; shift 3
       models_dir="$LEARNAI_ROOT/.learnai/models"
@@ -184,7 +185,8 @@ case "$subcommand" in
   "hardware": {
     "cpu": {"present": true, "cores": 32},
     "mlx-gpu": {"present": false, "name": null, "memory_bytes": null},
-    "cuda": $cuda
+    "cuda": $cuda,
+    "webgpu": {"present": false, "name": null, "memory_bytes": null}
   },
   "hardware_override": null,
   "root": "$LEARNAI_ROOT",

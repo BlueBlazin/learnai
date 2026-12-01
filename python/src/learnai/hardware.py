@@ -1,8 +1,9 @@
 """What hardware this machine has, for ``requires`` (docs/ARCHITECTURE.md section 3.3).
 
-A requirement is ``cpu`` (always met), ``mlx-gpu`` (an Apple GPU that MLX can use), or
-``cuda`` (an NVIDIA GPU that torch can use). Detection imports the framework, so it
-happens only for requirements a problem actually names.
+A requirement is ``cpu`` (always met), ``mlx-gpu`` (an Apple GPU that MLX can use),
+``cuda`` (an NVIDIA GPU that torch can use), or ``webgpu`` (a WebGPU adapter that wgpu
+can use). Detection imports the backing package, so it happens only for requirements a
+problem actually names.
 
 ``LEARNAI_HARDWARE`` overrides detection with a comma-separated list of what to
 pretend is present, for example ``LEARNAI_HARDWARE=cpu`` (nothing but the CPU) or
@@ -16,12 +17,13 @@ from __future__ import annotations
 import os
 from functools import cache
 
-REQUIREMENTS = ("cpu", "mlx-gpu", "cuda")
+REQUIREMENTS = ("cpu", "mlx-gpu", "cuda", "webgpu")
 
 _LABELS = {
     "cpu": "a CPU",
     "mlx-gpu": "an Apple GPU (MLX with Metal)",
     "cuda": "an NVIDIA GPU (CUDA)",
+    "webgpu": "a WebGPU adapter (wgpu)",
 }
 
 
@@ -33,6 +35,18 @@ def describe(requirement: str) -> str:
 def missing_message(requirement: str) -> str:
     """Why a case was skipped: one line, shown to the learner."""
     return f"needs {describe(requirement)}, which this machine does not have"
+
+
+def _webgpu_adapter() -> object | None:
+    try:
+        import wgpu
+
+        adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
+        if adapter is None:
+            adapter = wgpu.gpu.request_adapter_sync()
+        return adapter
+    except Exception:  # noqa: BLE001 - not installed, or no WebGPU adapter
+        return None
 
 
 @cache
@@ -53,6 +67,8 @@ def _detect(requirement: str) -> bool:
             return bool(torch.cuda.is_available())
         except Exception:  # noqa: BLE001
             return False
+    if requirement == "webgpu":
+        return _webgpu_adapter() is not None
     return False
 
 
@@ -98,6 +114,30 @@ def mlx_gpu_device() -> dict[str, object] | None:
         return {"name": None, "memory_bytes": None}
 
 
+def webgpu_device() -> dict[str, object] | None:
+    """The WebGPU adapter wgpu uses, ``{"name", "memory_bytes"}``, or None."""
+    if not _detect("webgpu"):
+        return None
+    try:
+        adapter = _webgpu_adapter()
+        if adapter is None:
+            return None
+        info = getattr(adapter, "info", {}) or {}
+        device = info.get("device")
+        backend = info.get("backend_type")
+        if device and backend:
+            name: str | None = f"{device} ({backend})"
+        elif device:
+            name = str(device)
+        elif backend:
+            name = str(backend)
+        else:
+            name = None
+        return {"name": name, "memory_bytes": None}
+    except Exception:  # noqa: BLE001
+        return {"name": None, "memory_bytes": None}
+
+
 def report() -> dict[str, object]:
     """What ``learnai doctor --json`` prints under ``hardware`` (see cli.py).
 
@@ -114,6 +154,7 @@ def report() -> dict[str, object]:
     except Exception:  # noqa: BLE001 - torch missing or broken: nothing to report
         cuda_build = None
     apple = mlx_gpu_device()
+    webgpu = webgpu_device()
     return {
         "cpu": {"present": True, "cores": os.cpu_count()},
         "mlx-gpu": {
@@ -127,6 +168,11 @@ def report() -> dict[str, object]:
             "memory_bytes": first.get("memory_bytes"),
             "devices": devices,
             "torch_cuda_version": cuda_build,
+        },
+        "webgpu": {
+            "present": webgpu is not None,
+            "name": (webgpu or {}).get("name"),
+            "memory_bytes": (webgpu or {}).get("memory_bytes"),
         },
     }
 

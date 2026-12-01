@@ -75,6 +75,7 @@ export const REQUIRES_LABEL: Record<Requires, string> = {
   cpu: "CPU",
   "mlx-gpu": "Apple GPU",
   cuda: "CUDA GPU",
+  webgpu: "WebGPU",
 };
 
 /** Hardware as the object of "needs": "This problem needs an NVIDIA GPU (CUDA)". */
@@ -82,6 +83,7 @@ export const REQUIRES_PHRASE: Record<Requires, string> = {
   cpu: "a CPU",
   "mlx-gpu": "an Apple GPU that MLX can use",
   cuda: "an NVIDIA GPU (CUDA)",
+  webgpu: "a WebGPU adapter (wgpu)",
 };
 
 export const ASSET_STATE_LABEL: Record<AssetState, string> = {

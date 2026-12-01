@@ -33,6 +33,9 @@ models = [
 # and protocol behavior change between releases; core's managed `workspace/ty.toml`
 # and its tests are written against this version.
 editor = ["ty==0.0.104"]
+# WebGPU compute backend (`dyad-backends` WebGPU lessons): optional so the base
+# environment stays lean on machines without a WebGPU adapter.
+webgpu = ["wgpu>=0.33.0"]
 
 [project.scripts]
 learnai = "learnai.cli:main"

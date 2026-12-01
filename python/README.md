@@ -44,7 +44,7 @@ src/learnai/
   protocol.py     the @@WS@@ event format
   problem.py      problem.toml / track.toml loading, catalog discovery
   assets.py       [[assets]]: declarations, what is on disk, learnai assets list | fetch
-  hardware.py     which `requires` this machine meets (mlx-gpu, cuda), and its devices
+  hardware.py     which `requires` this machine meets (mlx-gpu, cuda, webgpu), and its devices
   judge/          the test authoring API: @case (with stages), Context, check, adapters,
                   speed, simclock, service; warmup.py keeps one-time library costs
                   off a case's clock

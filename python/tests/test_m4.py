@@ -420,13 +420,14 @@ def test_doctor_json_has_the_documented_schema(capsys, monkeypatch, tmp_path):
     assert set(report["platform"]) == {"system", "machine", "release"}
     assert set(report["frameworks"]) == {"torch", "jax", "mlx"}
     assert report["frameworks"]["torch"]
-    assert {"numpy", "triton", "transformers", "mlx-lm"} <= set(report["packages"])
-    assert list(report["hardware"]) == ["cpu", "mlx-gpu", "cuda"]
+    assert {"numpy", "triton", "wgpu", "transformers", "mlx-lm"} <= set(report["packages"])
+    assert list(report["hardware"]) == ["cpu", "mlx-gpu", "cuda", "webgpu"]
     assert report["hardware"]["cpu"]["present"] is True
     assert set(report["hardware"]["cuda"]) == {
         "present", "name", "memory_bytes", "devices", "torch_cuda_version",
     }  # fmt: skip
     assert set(report["hardware"]["mlx-gpu"]) == {"present", "name", "memory_bytes"}
+    assert set(report["hardware"]["webgpu"]) == {"present", "name", "memory_bytes"}
     assert report["hardware_override"] is None
     assert report["root"] == str(tmp_path.resolve())
     assert report["models_dir"] == str(tmp_path.resolve() / ".learnai" / "models")
@@ -455,6 +456,7 @@ def test_doctor_reports_cuda_and_never_fails_on_missing_packages(capsys, monkeyp
     monkeypatch.setattr(metadata, "version", nothing_installed)
     monkeypatch.setitem(sys.modules, "mlx", None)
     monkeypatch.setitem(sys.modules, "mlx.core", None)
+    monkeypatch.setitem(sys.modules, "wgpu", None)
     try:
         assert cli.main(["doctor", "--json"]) == 0
     finally:
@@ -463,6 +465,7 @@ def test_doctor_reports_cuda_and_never_fails_on_missing_packages(capsys, monkeyp
     assert set(report["frameworks"].values()) == {None}
     assert set(report["packages"].values()) == {None}
     assert report["hardware"]["mlx-gpu"] == {"present": False, "name": None, "memory_bytes": None}
+    assert report["hardware"]["webgpu"] == {"present": False, "name": None, "memory_bytes": None}
     cuda = report["hardware"]["cuda"]
     assert (cuda["present"], cuda["name"], cuda["memory_bytes"]) == (
         True, "NVIDIA RTX 4090", 24 * 2**30,

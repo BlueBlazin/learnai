@@ -437,7 +437,7 @@ def _chain_build(root: Path, args: argparse.Namespace, fail) -> int:
 #: metadata, so nothing is imported to find them.
 DOCTOR_FRAMEWORKS = ("torch", "jax", "mlx")
 DOCTOR_PACKAGES = (
-    "numpy", "triton", "huggingface_hub", "safetensors", "tokenizers", "transformers",
+    "numpy", "triton", "wgpu", "huggingface_hub", "safetensors", "tokenizers", "transformers",
     "mlx-lm",
 )  # fmt: skip
 
@@ -493,7 +493,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             print(f"{name:<16} {found or 'not installed'}")
     hw = report["hardware"]
     print(f"cpu        {hw['cpu']['cores']} cores")
-    for key, label in (("mlx-gpu", "mlx-gpu"), ("cuda", "cuda")):
+    for key, label in (("mlx-gpu", "mlx-gpu"), ("cuda", "cuda"), ("webgpu", "webgpu")):
         item = hw[key]
         if item["present"]:
             memory = item["memory_bytes"]

@@ -109,8 +109,9 @@ pub(crate) fn parse_doctor(stdout: &str) -> Option<RemoteDoctor> {
         .find_map(|(index, _)| serde_json::from_str(stdout.get(index..=end)?).ok())?;
     let mut hardware = vec![Requires::Cpu];
     let mut gpu: Option<&WireHardware> = None;
-    // CUDA first: on a machine with both, the NVIDIA GPU is the one worth naming.
-    for requires in [Requires::Cuda, Requires::MlxGpu] {
+    // CUDA, then Apple GPU, then WebGPU: on a machine with several, prefer the one
+    // that also reports its memory size.
+    for requires in [Requires::Cuda, Requires::MlxGpu, Requires::WebGpu] {
         if let Some(entry) = wire.hardware.get(requires.as_str()).filter(|h| h.present) {
             hardware.push(requires);
             gpu = gpu.or(Some(entry));
@@ -709,6 +710,38 @@ mod tests {
         assert_eq!(mac.hardware, [Requires::Cpu, Requires::MlxGpu]);
         assert_eq!(mac.gpu_name.as_deref(), Some("Apple M1 Max"));
         assert_eq!(mac.frameworks[&Framework::Jax], None);
+
+        let webgpu = parse_doctor(
+            r#"{"python":"3.15.2","platform":{"system":"Darwin","machine":"arm64"},
+                "frameworks":{"torch":"2.15.0","mlx":"0.32.4"},
+                "hardware":{"cpu":{"present":true},
+                            "mlx-gpu":{"present":true,"name":"Apple M1 Max","memory_bytes":68719476736},
+                            "cuda":{"present":false,"name":null,"memory_bytes":null},
+                            "webgpu":{"present":true,"name":"Apple M1 Max (Metal)","memory_bytes":null}}}"#,
+        )
+        .expect("doctor");
+        assert_eq!(
+            webgpu.hardware,
+            [Requires::Cpu, Requires::MlxGpu, Requires::WebGpu]
+        );
+        // MLX GPU wins over WebGPU for display so memory is preserved.
+        assert_eq!(webgpu.gpu_name.as_deref(), Some("Apple M1 Max"));
+        assert_eq!(webgpu.gpu_memory_bytes, Some(68_719_476_736));
+
+        let webgpu_only = parse_doctor(
+            r#"{"python":"3.15.2","platform":{"system":"Linux","machine":"x86_64"},
+                "hardware":{"cpu":{"present":true},
+                            "mlx-gpu":{"present":false,"name":null,"memory_bytes":null},
+                            "cuda":{"present":false,"name":null,"memory_bytes":null},
+                            "webgpu":{"present":true,"name":"AMD Radeon RX 7900 (Vulkan)","memory_bytes":null}}}"#,
+        )
+        .expect("doctor");
+        assert_eq!(webgpu_only.hardware, [Requires::Cpu, Requires::WebGpu]);
+        assert_eq!(
+            webgpu_only.gpu_name.as_deref(),
+            Some("AMD Radeon RX 7900 (Vulkan)")
+        );
+        assert_eq!(webgpu_only.gpu_memory_bytes, None);
 
         let bare = parse_doctor(r#"{"python":"3.15.2"}"#).expect("doctor");
         assert_eq!(bare.hardware, [Requires::Cpu]);

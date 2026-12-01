@@ -28,8 +28,8 @@ use crate::uv::Uv;
 const EXTRAS_SETTING: &str = "enabled_extras";
 
 /// Prints the Python version and installed framework versions as one JSON object.
-/// Uses distribution metadata, so nothing heavy is imported. `models` and `editor`
-/// report the package that marks their extra (`huggingface_hub`, `ty`).
+/// Uses distribution metadata, so nothing heavy is imported. `models`, `editor`, and
+/// `webgpu` report the package that marks their extra (`huggingface_hub`, `ty`, `wgpu`).
 const PROBE_SCRIPT: &str = "\
 import json, platform
 from importlib import metadata
@@ -42,7 +42,7 @@ def version(name):
 
 print(json.dumps({'python': platform.python_version(), 'torch': version('torch'), \
 'jax': version('jax'), 'mlx': version('mlx'), 'models': version('huggingface_hub'), \
-'editor': version('ty')}))
+'editor': version('ty'), 'webgpu': version('wgpu')}))
 ";
 
 #[derive(Debug, Deserialize)]
@@ -308,12 +308,15 @@ mod tests {
         assert_eq!(probe.packages["jax"], None);
         assert_eq!(probe.installed_extras(), [Extra::Mlx]);
 
-        // The `models` extra is recognized by its marker package.
+        // The `models` and `webgpu` extras are recognized by their marker packages.
         let probe: Probe = serde_json::from_str(
-            r#"{"python":"3.15.2","torch":"2.15.0","jax":"0.12.0.1","mlx":null,"models":"2.4.0"}"#,
+            r#"{"python":"3.15.2","torch":"2.15.0","jax":"0.12.0.1","mlx":null,"models":"2.4.0","webgpu":"0.33.0"}"#,
         )
         .expect("probe JSON");
-        assert_eq!(probe.installed_extras(), [Extra::Jax, Extra::Models]);
+        assert_eq!(
+            probe.installed_extras(),
+            [Extra::Jax, Extra::Models, Extra::WebGpu]
+        );
     }
 
     #[test]

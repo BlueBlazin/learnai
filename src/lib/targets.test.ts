@@ -74,12 +74,13 @@ describe("doctor reports", () => {
 
   it("finds the remote machines known to have some hardware", () => {
     const targets = [
-      target("local", doctor({ hardware: ["cpu", "cuda"] })),
-      target("ssh:gpu-box", doctor()),
+      target("local", doctor({ hardware: ["cpu", "cuda", "webgpu"] })),
+      target("ssh:gpu-box", doctor({ hardware: ["cpu", "cuda", "webgpu"] })),
       target("ssh:cpu-box", doctor({ hardware: ["cpu"], gpuName: null })),
       target("ssh:unchecked", null),
     ];
     expect(targetsWith(targets, "cuda").map((found) => found.name)).toEqual(["ssh:gpu-box"]);
+    expect(targetsWith(targets, "webgpu").map((found) => found.name)).toEqual(["ssh:gpu-box"]);
     expect(targetsWith(targets, "mlx-gpu")).toEqual([]);
     expect(knownHardware(targets[3])).toBeNull();
     expect(knownHardware(undefined)).toBeNull();

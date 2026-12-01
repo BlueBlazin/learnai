@@ -119,6 +119,8 @@ wire_enum! {
         MlxGpu => "mlx-gpu",
         /// Needs an NVIDIA GPU.
         Cuda => "cuda",
+        /// Needs a WebGPU adapter through wgpu.
+        WebGpu => "webgpu",
     }
 }
 
@@ -208,6 +210,8 @@ wire_enum! {
         Models => "models",
         /// Editor intelligence: the language server (ARCHITECTURE section 4.4).
         Editor => "editor",
+        /// WebGPU compute backend (`wgpu`), for the WebGPU lessons in `dyad-backends`.
+        WebGpu => "webgpu",
     }
 }
 
@@ -1330,6 +1334,10 @@ mod tests {
     #[test]
     fn enums_use_contract_strings() {
         assert_eq!(json!(Requires::MlxGpu), json!("mlx-gpu"));
+        assert_eq!(json!(Requires::WebGpu), json!("webgpu"));
+        assert_eq!("webgpu".parse::<Requires>(), Ok(Requires::WebGpu));
+        assert_eq!(json!(Extra::WebGpu), json!("webgpu"));
+        assert_eq!("webgpu".parse::<Extra>(), Ok(Extra::WebGpu));
         assert_eq!(json!(Verdict::WrongAnswer), json!("wrong_answer"));
         assert_eq!(json!(Verdict::Canceled), json!("canceled"));
         assert_eq!(json!(JudgeKind::Simclock), json!("simclock"));

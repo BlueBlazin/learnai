@@ -16,7 +16,7 @@ DIFFICULTIES = ("easy", "medium", "hard")
 #: Levels within a difficulty: easy 1 is the gentlest problem, hard 3 the most demanding.
 LEVELS = (1, 2, 3)
 JUDGES = ("numeric", "property", "statistical", "cost", "speed", "simclock", "service")
-REQUIRES = ("cpu", "mlx-gpu", "cuda")
+REQUIRES = ("cpu", "mlx-gpu", "cuda", "webgpu")
 
 
 class ProblemError(Exception):

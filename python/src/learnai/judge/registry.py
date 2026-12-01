@@ -29,7 +29,8 @@ class Case:
     fn: Callable[[Any], None]
     time_limit_s: float | None = None
     frameworks: tuple[str, ...] | None = None
-    #: Hardware the case needs: ``cpu`` (the default: runs everywhere), ``mlx-gpu``, ``cuda``.
+    #: Hardware the case needs: ``cpu`` (the default: runs everywhere), ``mlx-gpu``, ``cuda``,
+    #: or ``webgpu``.
     requires: str = "cpu"
     #: Names of the problem's assets the case needs; None means all of them.
     assets: tuple[str, ...] | None = None
@@ -63,9 +64,10 @@ def case(
     time_limit_s  overrides the problem's per-case limit.
     frameworks    restrict the case to these solution frameworks (rarely needed).
     requires      hardware the case needs: ``"cpu"`` (default: the case runs on every
-                  machine), or the problem's own ``requires`` (``"mlx-gpu"`` or
-                  ``"cuda"``). Where the hardware is absent the case is reported as
-                  ``skipped`` with the reason, and the run cannot be ``accepted``.
+                  machine), or the problem's own ``requires`` (``"mlx-gpu"``,
+                  ``"cuda"``, or ``"webgpu"``). Where the hardware is absent the case
+                  is reported as ``skipped`` with the reason, and the run cannot be
+                  ``accepted``.
     assets        names of the problem's ``[[assets]]`` this case needs. Default: all
                   of them. ``assets=[]`` marks a case that needs no download (a
                   synthetic input). A case whose asset is not on disk is ``skipped``.

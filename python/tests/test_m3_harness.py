@@ -80,10 +80,17 @@ def test_run_level_metrics_keep_the_worst_value_in_either_direction():
 def test_hardware_override_and_descriptions(monkeypatch):
     monkeypatch.setenv("LEARNAI_HARDWARE", "cpu")
     assert hardware.available("cpu")
-    assert not hardware.available("mlx-gpu") and not hardware.available("cuda")
+    assert (
+        not hardware.available("mlx-gpu")
+        and not hardware.available("cuda")
+        and not hardware.available("webgpu")
+    )
     monkeypatch.setenv("LEARNAI_HARDWARE", "cuda")
     assert hardware.available("cuda") and hardware.available("cpu")
     assert "NVIDIA" in hardware.missing_message("cuda")
+    monkeypatch.setenv("LEARNAI_HARDWARE", "webgpu")
+    assert hardware.available("webgpu") and hardware.available("cpu")
+    assert "WebGPU" in hardware.missing_message("webgpu")
 
 
 def test_cuda_problem_without_cuda_runs_cpu_cases_and_skips_the_rest():
@@ -150,10 +157,133 @@ def test_a_case_may_only_require_what_the_problem_requires(tmp_path):
 def test_case_decorator_rejects_unknown_requirements():
     from learnai.judge import case
 
-    with pytest.raises(ValueError, match="requires= must be one of cpu, mlx-gpu, cuda"):
+    with pytest.raises(ValueError, match="requires= must be one of cpu, mlx-gpu, cuda, webgpu"):
         case("x", requires="gpu")
     with pytest.raises(ValueError, match="assets= must be a list"):
         case("x", assets="model")
+
+
+def test_webgpu_problem_skips_when_absent_and_accepts_when_present(tmp_path):
+    track_dir = tmp_path / "problems" / "gpu"
+    problem = track_dir / "webgpu-add"
+    (problem / "reference").mkdir(parents=True)
+    (problem / "starter").mkdir(parents=True)
+    (problem / "mutants").mkdir(parents=True)
+    (track_dir / "track.toml").write_text(
+        'id = "gpu"\ntitle = "GPU"\ndescription = "GPU problems."\norder = 10\n'
+    )
+    (problem / "problem.toml").write_text(
+        'id = "webgpu-add"\n'
+        'title = "WebGPU Add"\n'
+        'track = "gpu"\n'
+        "order = 10\n"
+        'difficulty = "easy"\n'
+        "level = 1\n"
+        'frameworks = ["python"]\n'
+        'judges = ["numeric"]\n'
+        'tags = ["webgpu"]\n'
+        "prerequisites = []\n"
+        'requires = "webgpu"\n'
+        'entry = ["add"]\n'
+        "time_limit_s = 10\n"
+    )
+    (problem / "statement.md").write_text("# WebGPU Add\n")
+    (problem / "editorial.md").write_text("# Editorial\n")
+    (problem / "hints.md").write_text("Try adding.\n")
+    (problem / "reference" / "python.py").write_text("def add(a, b):\n    return a + b\n")
+    (problem / "starter" / "python.py").write_text(
+        "def add(a, b):\n    raise NotImplementedError\n"
+    )
+    (problem / "mutants" / "wrong.py").write_text(
+        "# BUG: subtracts instead of adding\ndef add(a, b):\n    return a - b\n"
+    )
+    (problem / "tests.py").write_text(
+        "from learnai.judge import case\n\n"
+        '@case("cpu check", public=True)\n'
+        "def cpu_check(ctx):\n"
+        "    assert ctx.solution.add(1, 2) == 3\n\n"
+        '@case("runs on webgpu", requires="webgpu")\n'
+        "def on_webgpu(ctx):\n"
+        "    assert ctx.solution.add(3, 4) == 7\n"
+    )
+
+    report, _ = gate.check_metadata(problem, {"webgpu-add": [problem]})
+    assert report.errors == []
+
+    # Without an adapter: CPU case runs, webgpu case skips, verdict is hardware_missing.
+    missing = run_harness(
+        problem, problem / "reference" / "python.py", "python", env={"LEARNAI_HARDWARE": "cpu"}
+    )
+    assert missing.returncode == 0
+    assert missing.start["requires"] == "webgpu" and missing.start["requires_met"] is False
+    assert [c.get("requires") for c in missing.start["cases"]] == [None, "webgpu"]
+    assert missing.statuses == {"cpu_check": "pass", "on_webgpu": "skipped"}
+    skipped = missing.case("on_webgpu")
+    assert skipped["skip"] == {"kind": "hardware", "requires": "webgpu"}
+    assert skipped["message"] == (
+        "skipped: needs a WebGPU adapter (wgpu), which this machine does not have"
+    )
+    assert missing.end["status"] == "hardware_missing"
+    assert missing.end["missing_hardware"] == "webgpu"
+    assert (missing.end["passed"], missing.end["total"], missing.end["skipped"]) == (1, 2, 1)
+
+    # Even in run mode (only the CPU case is public), missing webgpu cannot be accepted.
+    run_only = run_harness(
+        problem,
+        problem / "reference" / "python.py",
+        "python",
+        mode="run",
+        env={"LEARNAI_HARDWARE": "cpu"},
+    )
+    assert run_only.statuses == {"cpu_check": "pass"}
+    assert run_only.end["status"] == "hardware_missing"
+    assert run_only.end["missing_hardware"] == "webgpu"
+
+    # With an adapter present: every case runs and the submission is accepted.
+    present = run_harness(
+        problem, problem / "reference" / "python.py", "python", env={"LEARNAI_HARDWARE": "webgpu"}
+    )
+    assert present.returncode == 0
+    assert present.start["requires"] == "webgpu" and present.start["requires_met"] is True
+    assert present.statuses == {"cpu_check": "pass", "on_webgpu": "pass"}
+    assert present.end["status"] == "accepted"
+
+
+def test_webgpu_detection_handles_missing_package_errors_and_fallback(monkeypatch):
+    import sys
+    import types
+
+    monkeypatch.delenv("LEARNAI_HARDWARE", raising=False)
+    try:
+        hardware._detect.cache_clear()
+        monkeypatch.setitem(sys.modules, "wgpu", None)
+        assert hardware.available("webgpu") is False
+        assert hardware.webgpu_device() is None
+
+        # High-performance returns None, default fallback returns a fake adapter.
+        fake_adapter = types.SimpleNamespace(info={"device": "FakeGPU", "backend_type": "Vulkan"})
+
+        class FallbackGpu:
+            def request_adapter_sync(self, **kwargs):
+                return None if kwargs.get("power_preference") == "high-performance" else fake_adapter
+
+        fake_wgpu = types.SimpleNamespace(gpu=FallbackGpu())
+        hardware._detect.cache_clear()
+        monkeypatch.setitem(sys.modules, "wgpu", fake_wgpu)
+        assert hardware.available("webgpu") is True
+        assert hardware.webgpu_device() == {"name": "FakeGPU (Vulkan)", "memory_bytes": None}
+
+        # Runtime error from adapter query reports unavailable cleanly.
+        class BrokenGpu:
+            def request_adapter_sync(self, **kwargs):
+                raise RuntimeError("no vulkan driver")
+
+        hardware._detect.cache_clear()
+        monkeypatch.setitem(sys.modules, "wgpu", types.SimpleNamespace(gpu=BrokenGpu()))
+        assert hardware.available("webgpu") is False
+        assert hardware.webgpu_device() is None
+    finally:
+        hardware._detect.cache_clear()
 
 
 # -- MLX-only problems ------------------------------------------------------------------
