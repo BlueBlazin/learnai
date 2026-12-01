@@ -1,0 +1,16 @@
+id = "nabla-graph-recording"
+title = "Recording the Graph"
+track = "nabla"
+order = 10
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["autograd", "dag", "graph-recording", "from-scratch"]
+prerequisites = []
+requires = "cpu"
+entry = ["Node", "AccumulateGrad", "_make_edge", "Tensor", "AddBackward", "MulBackward"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

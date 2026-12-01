@@ -5,4 +5,5 @@ order = 10
 modules = [
     "dyad",
     "backprop-by-hand",
+    "nabla",
 ]

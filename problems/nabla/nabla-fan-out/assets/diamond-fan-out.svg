@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 312">
+  <title>Diamond DAG backward pass with gradient merging</title>
+  <desc>Incoming gradients from both paths of a diamond sum in each node buffer before apply runs once, producing a total leaf gradient of 26.</desc>
+  <!-- Row 1: Root AddBackward -->
+  <rect x="156" y="12" width="168" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="240" y="35" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">AddBackward</text>
+  <text x="336" y="35" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-accent)">seed: 1.0</text>
+
+  <!-- Arrow: AddBackward -> MulBackward(u, v) -->
+  <path d="M292 48 L356 87" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="361,90 357.2,83.8 353.8,89.4"/>
+  <text x="342" y="70" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-accent)">+1.0</text>
+
+  <!-- Row 2: MulBackward(u, v) -->
+  <rect x="276" y="92" width="172" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="362" y="115" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">MulBackward (u*v)</text>
+
+  <!-- Arrow: AddBackward -> MulBackward(u) (left direct branch) -->
+  <path d="M190 48 L92 167" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="88,171 94.7,168.1 89.7,163.9"/>
+  <text x="122" y="112" font-size="13" text-anchor="end" style="font-family: var(--figure-mono); fill: var(--figure-accent)">+1.0</text>
+
+  <!-- Arrow: MulBackward(u, v) -> MulBackward(u) (cross branch) -->
+  <path d="M312 128 L168 169" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="162,171 169.1,172.3 167.3,166"/>
+  <text x="228" y="146" font-size="13" text-anchor="end" style="font-family: var(--figure-mono); fill: var(--figure-accent)">+6.0</text>
+
+  <!-- Arrow: MulBackward(u, v) -> MulBackward(v) (right branch) -->
+  <path d="M366 128 V165" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="366,171 362.7,164.5 369.3,164.5"/>
+  <text x="378" y="155" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-accent)">+4.0</text>
+
+  <!-- Row 3: MulBackward(u) and MulBackward(v) -->
+  <rect x="20" y="172" width="188" height="44" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="114" y="191" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">MulBackward (u)</text>
+  <text x="114" y="210" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">buf: 1 + 6 = 7</text>
+
+  <rect x="272" y="172" width="188" height="44" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="366" y="191" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">MulBackward (v)</text>
+  <text x="366" y="210" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">buf: 4</text>
+
+  <!-- Arrows into AccumulateGrad(a) -->
+  <path d="M114 216 L186 253" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="192,256 187.7,250.2 184.7,256"/>
+  <text x="136" y="246" font-size="13" text-anchor="end" style="font-family: var(--figure-mono); fill: var(--figure-accent)">+14.0</text>
+
+  <path d="M366 216 L294 253" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="288,256 295.3,256 292.3,250.2"/>
+  <text x="344" y="246" font-size="13" text-anchor="start" style="font-family: var(--figure-mono); fill: var(--figure-accent)">+12.0</text>
+
+  <!-- Row 4: AccumulateGrad(a) -->
+  <rect x="136" y="256" width="208" height="44" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="240" y="275" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">AccumulateGrad (a)</text>
+  <text x="240" y="294" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">buf: 14 + 12 = 26</text>
+</svg>

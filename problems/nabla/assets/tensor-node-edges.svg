@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 184">
+  <title>Tensors, backward Nodes, and Edges in nabla</title>
+  <desc>A non-leaf Tensor points via grad_fn to its backward Node, which links by Edge tuples to predecessor nodes and leaf AccumulateGrad sinks.</desc>
+  <!-- Top row: Tensor layer -->
+  <rect x="16" y="16" width="156" height="48" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="94" y="35" font-size="13" text-anchor="middle">Leaf Tensor x</text>
+  <text x="94" y="54" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">data: dd.Tensor</text>
+
+  <rect x="308" y="16" width="156" height="48" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="386" y="35" font-size="13" text-anchor="middle">Tensor y</text>
+  <text x="386" y="54" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">data: dd.Tensor</text>
+
+  <!-- Bottom row: Backward Node DAG -->
+  <rect x="16" y="120" width="156" height="48" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="94" y="139" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">AccumulateGrad</text>
+  <text x="94" y="158" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">sink for x.grad</text>
+
+  <rect x="308" y="120" width="156" height="48" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="386" y="139" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">MulBackward</text>
+  <text x="386" y="158" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">saved: (x, w)</text>
+
+  <!-- Tensor y -> MulBackward via .grad_fn -->
+  <path d="M386 64 V113" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="386,119 382.7,112.5 389.3,112.5"/>
+  <text x="398" y="96" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-accent)">.grad_fn</text>
+
+  <!-- MulBackward -> AccumulateGrad via Edge(fn, 0) -->
+  <path d="M308 144 H179" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="173,144 179.5,140.7 179.5,147.3"/>
+  <text x="240" y="133" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">Edge(fn, 0)</text>
+
+  <!-- AccumulateGrad -> Leaf Tensor x (.grad update) -->
+  <path d="M94 120 V71" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="94,65 90.7,71.5 97.3,71.5"/>
+  <text x="106" y="96" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">+= .grad</text>
+</svg>

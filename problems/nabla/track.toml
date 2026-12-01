@@ -1,0 +1,11 @@
+id = "nabla"
+title = "Nabla: An Autodiff Engine"
+description = "Build a reverse-mode automatic differentiation engine on top of dyad with PyTorch's architecture: Nodes separate from Tensors, Edges with input slots, an AccumulateGrad sink, central un-broadcasting via sum_to_size, differentiable backward formulas ready for higher-order derivatives, multi-output nodes, custom Functions, and a full RNN whose backward pass matches hand-derived gradients."
+order = 330
+scene = "colossi"
+color = "#ed674a"
+core = [
+    "nabla-graph-recording",
+    "nabla-first-backward",
+    "nabla-fan-out",
+]

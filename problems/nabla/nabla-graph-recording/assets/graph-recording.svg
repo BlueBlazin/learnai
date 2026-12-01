@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 264">
+  <title>Backward graph recorded for y = (x * w) + b</title>
+  <desc>Tensor y points to AddBackward, which links to MulBackward and None, and MulBackward links to cached AccumulateGrad sinks for x and w.</desc>
+  <!-- Row 1: Output tensor and AddBackward -->
+  <rect x="16" y="14" width="96" height="38" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="64" y="38" font-size="13" text-anchor="middle">Tensor y</text>
+
+  <path d="M112 33 H189" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="195,33 188.5,29.7 188.5,36.3"/>
+  <text x="154" y="24" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">.grad_fn</text>
+
+  <rect x="196" y="14" width="140" height="38" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="266" y="38" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">AddBackward</text>
+
+  <!-- Edges from AddBackward to MulBackward and None -->
+  <path d="M236 52 L190 98" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="186,102 193,99.5 188.5,95"/>
+  <text x="194" y="80" font-size="13" text-anchor="end" style="font-family: var(--figure-mono); fill: var(--figure-accent)">Edge(fn, 0)</text>
+
+  <path d="M296 52 L392 98" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="397,101 392.5,94.8 389.5,100.6"/>
+  <text x="360" y="80" font-size="13" text-anchor="start" style="font-family: var(--figure-mono); fill: var(--figure-muted)">Edge(None, 0)</text>
+
+  <!-- Row 2: MulBackward and non-grad input b -->
+  <rect x="116" y="104" width="140" height="46" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="186" y="123" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">MulBackward</text>
+  <text x="186" y="142" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">saved: (x, w)</text>
+
+  <rect x="332" y="108" width="132" height="38" rx="5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="398" y="132" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">None (b)</text>
+
+  <!-- Edges from MulBackward to AccumulateGrad(x) and AccumulateGrad(w) -->
+  <path d="M156 150 L98 196" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="94,200 101.2,198.2 97.2,193"/>
+  <text x="110" y="177" font-size="13" text-anchor="end" style="font-family: var(--figure-mono); fill: var(--figure-accent)">Edge(fn, 0)</text>
+
+  <path d="M216 150 L274 196" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="278,200 274.8,193 270.8,198.2"/>
+  <text x="262" y="177" font-size="13" text-anchor="start" style="font-family: var(--figure-mono); fill: var(--figure-accent)">Edge(fn, 0)</text>
+
+  <!-- Row 3: Leaf AccumulateGrad sinks -->
+  <rect x="16" y="202" width="156" height="46" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="94" y="221" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">AccumulateGrad</text>
+  <text x="94" y="240" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">variable: x</text>
+
+  <rect x="200" y="202" width="156" height="46" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="278" y="221" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">AccumulateGrad</text>
+  <text x="278" y="240" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">variable: w</text>
+</svg>

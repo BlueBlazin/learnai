@@ -1,0 +1,16 @@
+id = "nabla-fan-out"
+title = "Fan-Out and Order"
+track = "nabla"
+order = 30
+difficulty = "medium"
+level = 3
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["autograd", "dag", "topological-sort", "fan-out", "from-scratch"]
+prerequisites = ["nabla-first-backward"]
+requires = "cpu"
+entry = ["topo_sort", "Engine"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]
