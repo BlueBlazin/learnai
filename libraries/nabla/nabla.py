@@ -1687,7 +1687,12 @@ class SumToSizeBackward(Node):
         self.input_shape = x.shape
 
     def apply(self, grad):
-        return (grad.expand(self.input_shape),)
+        """Expand ``grad`` back to ``self.input_shape`` using differentiable nabla ops."""
+        if self.next_edges[0].function is None:
+            return (None,)
+        if grad.shape == self.input_shape:
+            return (grad,)
+        return (grad + zeros(self.input_shape, dtype=grad.dtype, device=grad.device),)
 
 
 def sum_to_size(t, shape):

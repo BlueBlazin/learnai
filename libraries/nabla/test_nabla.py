@@ -230,6 +230,10 @@ class TestBroadcastArith:
         _assert_close(nb.sum_to_size(g, (3,)), torch.tensor([5.0, 7.0, 9.0], dtype=torch.float64))
         _assert_close(nb.sum_to_size(g, (2, 1)), torch.tensor([[6.0], [15.0]], dtype=torch.float64))
         _assert_close(nb.sum_to_size(g, ()), torch.tensor(21.0, dtype=torch.float64))
+        x = nb.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=dd.float64, requires_grad=True)
+        assert nb.gradcheck(lambda t: nb.sum_to_size(t, (1, 3)), x)
+        assert nb.gradcheck(lambda t: nb.sum_to_size(t, (2, 1)), x)
+        assert nb.gradcheck(lambda t: nb.sum_to_size(t, ()), x)
 
     def test_broadcast_add_sub_mul_div_neg(self):
         a, at = _pair([[1.5, -2.0, 0.7], [3.1, 0.4, -1.2]])
