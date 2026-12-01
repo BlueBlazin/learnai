@@ -16,11 +16,15 @@ describe("interactive figures", () => {
       "draft-overlap",
       "gather-scatter",
       "indexing-modes",
+      "odometer-loop",
       "quant-grid",
       "quant-grid-affine",
+      "ready-queue-backward",
       "reshape-strides",
+      "rnn-gradient-paths",
       "rope-shift",
       "sampler-order",
+      "strided-address",
     ]);
     for (const name of Object.keys(INTERACTIVE_FIGURES)) expect(name).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
   });

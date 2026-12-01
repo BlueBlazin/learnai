@@ -27,6 +27,8 @@ Between moves the position always equals `offset + sum(index[d] * strides[d])`. 
 
 ![The odometer walks a view `v` with offset 1, shape `(2, 3)`, and strides `(2, 4)` over a storage of twelve cells.](assets/odometer.svg)
 
+![Step the coordinate odometer across contiguous, transposed, sliced, and broadcast views to trace each advance, reset, and carry.](interactive:odometer-loop)
+
 Three kinds of record are worth holding against this description. A stride of 0 needs no special case: the wheel turns and the position stays. An axis of size 1 needs none either: it resets every time it is advanced. A shape with a 0 in it has no elements at all, and the walk above would visit the offset before looking at any size, so that case is tested first.
 
 > [!CHECK A view has offset 2, shape `(2, 2, 3)`, and strides `(1, 6, 2)`. The odometer is at index `(0, 1, 2)`, position 12. What is the next position?]

@@ -8,12 +8,13 @@ import { moduleFill, moduleMark } from "@/lib/module-colors";
 
 /** One square per core problem: solved ones in the module color, the rest quiet. */
 function Pips({ module }: { module: CurriculumModule }) {
+  const dense = module.core.length > 16;
   return (
-    <span aria-hidden className="flex gap-0.5">
+    <span aria-hidden className={cn("flex w-full min-w-0", dense ? "gap-px" : "gap-0.5")}>
       {module.core.map(({ problem }, pip) => (
         <span
           key={problem.id}
-          className={cn("size-1.5", pip >= module.coreSolved && "bg-input")}
+          className={cn("h-1.5 w-1.5 min-w-0 shrink", pip >= module.coreSolved && "bg-input")}
           style={pip < module.coreSolved ? { backgroundColor: moduleMark(module.number) } : undefined}
         />
       ))}
@@ -79,7 +80,7 @@ export function ModulePlates({
               </TooltipTrigger>
               {track.description ? <TooltipContent side="top">{track.description}</TooltipContent> : null}
             </Tooltip>
-            <span className="mt-3 flex h-1.5 items-center">
+            <span className="mt-3 flex h-1.5 w-full min-w-0 items-center">
               <Pips module={module} />
             </span>
             {/* As tall as the star, so a module that earns it keeps the same rows as its neighbors. */}

@@ -19,6 +19,8 @@ In `Engine._run_topo`, the engine precomputes one fixed topological list before 
 
 ![Dynamic Kahn's backward loop: compute_dependencies counts incoming edges, not_ready accumulates gradients per slot until deps reaches zero, and ReadyQueue pops highest sequence_nr first.](assets/ready-queue-loop.svg)
 
+![Step the backward pass on a fan-out diamond graph. Watch dependency counts drop, InputBuffer sum both branches, and ReadyQueue pop highest sequence_nr first.](interactive:ready-queue-backward)
+
 > [!CHECK In a diamond where `u = a * 2`, `v = a * 3`, and `z = u + v`, `Mul(u)` and `Mul(v)` both point to `AccumulateGrad(a)`. What happens if `compute_dependencies` visits `Mul(u)`'s outgoing edges twice when traversing from two downstream paths, and which of `Mul(u)` or `Mul(v)` should `ReadyQueue` pop first once both are ready?]
 > Visiting a node's outgoing edges more than once over-counts `deps[AccumulateGrad(a)]`, so its count never reaches `0` and `AccumulateGrad(a)` is silently skipped (a deadlock). Once both `Mul(u)` and `Mul(v)` have `deps == 0`, `ReadyQueue` pops `Mul(v)` first because `v` was created after `u` (`v.grad_fn.sequence_nr > u.grad_fn.sequence_nr`).
 

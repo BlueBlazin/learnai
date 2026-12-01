@@ -31,6 +31,8 @@ where `dh_out` comes from `affine_backward(dlogits[:, t], out_caches[t])` and `d
 
 ![Forward unrolls steps left to right; backward merges dh_out and dh_next at each hidden state and sums shared parameter gradients across time.](assets/bptt-unrolled.svg)
 
+![Compare the direct loss path and recurrent path entering any hidden state across vanishing, balanced, and exploding spectral scales.](interactive:rnn-gradient-paths)
+
 `rnn_loss_and_grads` connects the whole model: run `rnn_forward`, compute the mean cross-entropy loss across all `B * T` positions via `softmax_cross_entropy_forward`, get `dlogits` via `softmax_cross_entropy_backward`, and run `rnn_backward(dlogits, cache)`. Because `softmax_cross_entropy_backward` already divides by `N = B * T`, every parameter gradient matches the mean loss automatically.
 
 > [!CHECK In a 4-step RNN (`T = 4`) with `dh_last = None`, suppose you set `dlogits[:, 0:3] = 0` and only pass a non-zero gradient into `dlogits[:, 3]` (the final step). If your backward loop uses `dh_total = dh_out` instead of `dh_out + dh_next`, which steps contribute to `grads["U"]` and what is `dh0`?]

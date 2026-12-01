@@ -31,6 +31,8 @@ This is the **address formula**. Strides are counted in elements, as in PyTorch,
 
 ![Each cell holds its own position. The tensor covers cells 1, 3, 5, 7, 9, and 11, and its element `[1, 2]` is cell 11.](assets/address-formula.svg)
 
+![Explore the address formula on five strided views over flat storage. Pick a preset or click any cell to trace offset, row stride, and column stride.](interactive:strided-address)
+
 One layout is common enough to have a name. A tensor is laid out in **row-major** order when its elements sit in consecutive cells with the last index moving fastest. The strides of that layout are the **contiguous strides** of the shape: each stride is the product of the sizes to its right, and the last stride is 1. Shape `(2, 3, 4)` has contiguous strides `(12, 4, 1)`.
 
 > [!CHECK A storage holds the numbers 0 to 11, each in the cell of the same number. A tensor over it has offset 4, shape `(2, 2)`, and strides `(6, 1)`. What does `tolist()` return?]
