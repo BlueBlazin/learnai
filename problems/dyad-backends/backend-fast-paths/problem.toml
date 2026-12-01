@@ -1,0 +1,16 @@
+id = "backend-fast-paths"
+title = "Fast Paths"
+track = "dyad-backends"
+order = 50
+difficulty = "hard"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property", "speed"]
+tags = ["backends", "numpy", "fast-paths", "coalescing", "strides", "performance", "from-scratch"]
+prerequisites = ["backend-numpy-positions"]
+requires = "cpu"
+entry = ["is_contiguous", "coalesce_axes", "as_numpy_view", "FastNumpyDevice"]
+time_limit_s = 15
+chain = "backends"
+libraries = ["dyad"]
+forbidden_source = ["torch", "jax", "mlx", "tensorflow"]

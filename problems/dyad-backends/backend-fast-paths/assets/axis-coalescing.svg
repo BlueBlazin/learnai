@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 256">
+  <title>Multi-operand axis coalescing: contiguous merge versus broadcast stop</title>
+  <desc>Coalescing (2, 3, 4) views right to left merges adjacent axes only when every operand matches, collapsing contiguous views to (24,) while a broadcast operand stops at (6, 4).</desc>
+
+  <!-- Left panel: Both operands contiguous -->
+  <rect x="14" y="10" width="278" height="236" rx="6" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="153" y="30" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">Both operands contiguous</text>
+
+  <rect x="28" y="42" width="250" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="153" y="60" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">shape (2, 3, 4)</text>
+  <text x="153" y="78" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">a:(12,4,1)  b:(12,4,1)</text>
+
+  <path d="M153 86 V108" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="153,113 149.7,106.5 156.3,106.5"/>
+  <text x="163" y="102" font-size="13" style="fill: var(--figure-muted)">d=1: 4 == 4*1</text>
+
+  <rect x="28" y="114" width="250" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="153" y="132" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">shape (2, 12)</text>
+  <text x="153" y="150" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">a:(12,1)  b:(12,1)</text>
+
+  <path d="M153 158 V180" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="153,185 149.7,178.5 156.3,178.5"/>
+  <text x="163" y="174" font-size="13" style="fill: var(--figure-muted)">d=0: 12 == 12*1</text>
+
+  <rect x="28" y="186" width="250" height="46" rx="5" fill="none" stroke="currentColor" stroke-width="2"/>
+  <text x="153" y="205" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">coalesced (24,)</text>
+  <text x="153" y="224" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">a:(1,)  b:(1,)</text>
+
+  <!-- Right panel: Operand b broadcasts -->
+  <rect x="308" y="10" width="278" height="236" rx="6" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="447" y="30" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">Operand b broadcasts</text>
+
+  <rect x="322" y="42" width="250" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="447" y="60" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">shape (2, 3, 4)</text>
+  <text x="447" y="78" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">a:(12,4,1)  b:(0,0,1)</text>
+
+  <path d="M447 86 V108" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="447,113 443.7,106.5 450.3,106.5"/>
+  <text x="457" y="102" font-size="13" style="fill: var(--figure-muted)">d=1: 0 != 4*1</text>
+
+  <rect x="322" y="114" width="250" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="447" y="132" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">stop at d=1; test d=0</text>
+  <text x="447" y="150" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">12==3*4 and 0==3*0</text>
+
+  <path d="M447 158 V180" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="447,185 443.7,178.5 450.3,178.5"/>
+  <text x="457" y="174" font-size="13" style="fill: var(--figure-muted)">d=0 merges 2*3</text>
+
+  <rect x="322" y="186" width="250" height="46" rx="5" fill="none" stroke="currentColor" stroke-width="2"/>
+  <text x="447" y="205" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">coalesced (6, 4)</text>
+  <text x="447" y="224" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">a:(4,1)  b:(0,1)</text>
+</svg>

@@ -8,4 +8,6 @@ core = [
     "backend-numpy-memory",
     "backend-numpy-elementwise",
     "backend-numpy-reduce-matmul",
+    "backend-numpy-positions",
+    "backend-fast-paths",
 ]

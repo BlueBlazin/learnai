@@ -1,0 +1,16 @@
+id = "backend-numpy-positions"
+title = "`take`, `put`, `put_add`, and Conformance"
+track = "dyad-backends"
+order = 40
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["backends", "numpy", "gather", "scatter", "indexing", "conformance", "from-scratch"]
+prerequisites = ["backend-numpy-reduce-matmul"]
+requires = "cpu"
+entry = ["NumpyDevice"]
+time_limit_s = 10
+chain = "backends"
+libraries = ["dyad"]
+forbidden_source = ["torch", "jax", "mlx", "tensorflow"]
