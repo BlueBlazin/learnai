@@ -1,0 +1,423 @@
+# The lesson manifest of chain `nabla`: which lesson owns each definition of nabla.py.
+#
+#   id      the chain's id: the name of this directory, and `chain` in a lesson's problem.toml.
+#   module  the name the library is imported under; the library file is <module>.py.
+#
+# This single chain powers two tracks:
+#   - `nabla` (Module 3, order 330): lessons 10 to 150 (15 lessons)
+#   - `nabla-internals` (Module 4, order 340): lessons 160 to 270 (12 lessons)
+#
+# Names are written as they are defined: `matmul` is a module-level function,
+# `Tensor.backward` is a method, `AddBackward.apply` is a method on a Node subclass.
+# A bare class name owns the class statement and every member not named elsewhere.
+#
+#   pieces   what the learner writes in this lesson.
+#   extends  functions owned by an earlier lesson that this lesson changes.
+#   given    names the starter hands over complete.
+#
+# Every definition of nabla.py is in exactly one lesson's `pieces` or `given`.
+#
+# Conventions:
+#   - Built strictly on `dyad` (`import dyad as dd`) and Python stdlib. No numpy or torch.
+#   - `Tensor` wraps a `dd.Tensor` in `.data`, with `.requires_grad`, `.grad`, `.grad_fn`,
+#     `.output_nr`, `.is_leaf`, `_grad_accumulator`, `_retains_grad`.
+#   - Backward `Node`s are separate from `Tensor`, holding `next_edges` of
+#     `Edge(function, input_nr)`, `input_metadata` of `InputMetadata(shape, dtype, device)`,
+#     `num_inputs`, `sequence_nr`, `_saved`, `_freed`, and `_hooks`.
+#   - Backward formulas are written in differentiable `nabla` operations so enabling
+#     `create_graph=True` in `nabla-create-graph` supports higher-order derivatives with
+#     zero rewrites of earlier ops.
+#   - Central un-broadcasting (`sum_to_size`) runs once in the engine against
+#     `node.input_metadata`.
+#   - Size budget (docs/CURRICULUM.md 11.2): every lesson teaches one mechanism with
+#     <= 10 pieces (<= 6 needing thought). `nabla-modules-optimizers` is split into
+#     `nabla-modules` (240) and `nabla-optimizers` (250).
+#
+# Hand-off lines and extensions:
+#   Engine.backward           extended by nabla-fan-out (wires `_run_topo`) and
+#                             nabla-ready-queue (wires `_run_ready_queue`), marked on `if`
+#   Engine._run_topo          hand-off line to nabla-broadcast-arith (`sum_to_size`)
+#   Engine._run_ready_queue   extended by nabla-graph-lifetime (`release_variables`),
+#                             nabla-grad-function (`inputs` / `_needed_nodes` pruning),
+#                             and nabla-hooks (hand-off line `_apply_hooks`)
+#   Node.save_for_backward    extended by nabla-version-counters (records `data._version`)
+#   Node.saved_tensors        extended by nabla-graph-lifetime (`_freed` check) and
+#                             nabla-version-counters (`data._version` check)
+#   AccumulateGrad.apply      extended by nabla-create-graph (out-of-place when grad on)
+#   Tensor.backward           extended by nabla-create-graph (`create_graph=True` check)
+#
+# Cross-lesson private helpers (kept with stable names across lessons):
+#   _make_edge                nabla-graph-recording, used by every backward node and engine
+#   _expand_reduced_grad      nabla-sum-mean, used by nabla-max-relu-where and nabla-nonlinear-losses
+#   _check_inplace            nabla-version-counters, used by in-place ops
+#   _needed_nodes             nabla-grad-function, used by Engine._run_ready_queue
+#   _apply_hooks              nabla-hooks, used by Engine._run_ready_queue
+#
+# Given helpers and one-line forwarding wrappers:
+#   nabla-graph-recording     Edge, InputMetadata, _grad_enabled, _sequence_counter,
+#                             _next_sequence_nr, _ensure_tensor, _format_nabla_tensor,
+#                             metadata properties/methods on Tensor, __radd__, __rmul__,
+#                             tensor, zeros, ones, full, zeros_like, ones_like
+#   nabla-broadcast-arith     Tensor.__rsub__, Tensor.__rtruediv__, Tensor.sum_to_size
+#   nabla-pow-exp-log         Tensor.__rpow__, exp, log, sqrt
+#   nabla-shape-ops           Tensor.flatten, Tensor.T, Tensor.mT
+#   nabla-sum-mean            _normalize_reduce_dims
+#   nabla-max-relu-where      _ScatterAddBackward, minimum, Tensor.relu, Tensor.maximum,
+#                             Tensor.minimum, Tensor.amin, Tensor.masked_fill, Tensor.argmax,
+#                             Tensor.argmin, comparison operators (__eq__..__ge__)
+#   nabla-matmul              Tensor.matmul
+#   nabla-indexing            _unwrap_index, _is_basic_index, _scatter_index_add_dd,
+#                             _IndexScatterBackward, Tensor.index_select
+#   nabla-cat-stack-split     Tensor.chunk
+#   nabla-nonlinear-losses    Tensor.tanh, Tensor.sigmoid, Tensor.logsumexp,
+#                             Tensor.log_softmax, softmax
+#   nabla-rnn-backward        init_rnn_params
+#   nabla-version-counters    Tensor.sub_, Tensor.div_, __iadd__, __isub__, __imul__, __itruediv__
+#   nabla-forward-mode        DualTensor.shape, __radd__, __rsub__, __rmul__, __rtruediv__, __rpow__
+
+id = "nabla"
+module = "nabla"
+
+# ---- Module 3: nabla (orders 10..150) ----
+
+[[lesson]]
+id = "nabla-graph-recording"
+order = 10
+title = "Recording the Graph"
+pieces = [
+    "Node", "AccumulateGrad", "_make_edge",
+    "Tensor", "Tensor.__init__", "Tensor.is_leaf", "Tensor.__add__", "Tensor.__mul__",
+    "AddBackward", "MulBackward",
+]
+extends = []
+given = [
+    "Edge", "InputMetadata", "_grad_enabled", "_sequence_counter", "_next_sequence_nr",
+    "_ensure_tensor", "_format_nabla_tensor",
+    "Tensor.shape", "Tensor.dtype", "Tensor.ndim", "Tensor.device",
+    "Tensor.numel", "Tensor.size", "Tensor.stride", "Tensor.item", "Tensor.tolist",
+    "Tensor.__len__", "Tensor.__repr__", "Tensor.__hash__",
+    "Tensor.__radd__", "Tensor.__rmul__",
+    "tensor", "zeros", "ones", "full", "zeros_like", "ones_like",
+]
+
+[[lesson]]
+id = "nabla-first-backward"
+order = 20
+title = "The First `backward()`"
+pieces = [
+    "AccumulateGrad.apply", "AddBackward.apply", "MulBackward.apply",
+    "Engine", "Engine.backward", "Engine._run_chain", "Tensor.backward",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "nabla-fan-out"
+order = 30
+title = "Fan-Out and Order"
+pieces = [
+    "topo_sort", "Engine._run_topo",
+]
+extends = [
+    "Engine.backward",
+]
+given = []
+
+[[lesson]]
+id = "nabla-gradcheck"
+order = 40
+title = "`gradcheck`"
+pieces = [
+    "numerical_grad", "gradcheck",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "nabla-broadcast-arith"
+order = 50
+title = "Arithmetic and Un-Broadcasting"
+pieces = [
+    "SumToSizeBackward", "sum_to_size",
+    "NegBackward", "SubBackward", "DivBackward",
+    "Tensor.__neg__", "Tensor.__sub__", "Tensor.__truediv__",
+]
+extends = [
+    "Engine._run_topo",
+]
+given = [
+    "Tensor.__rsub__", "Tensor.__rtruediv__", "Tensor.sum_to_size",
+]
+
+[[lesson]]
+id = "nabla-pow-exp-log"
+order = 60
+title = "Powers, `exp`, and `log`"
+pieces = [
+    "PowScalarBackward", "PowTensorBackward", "SqrtBackward", "ExpBackward", "LogBackward",
+    "Tensor.__pow__", "Tensor.sqrt", "Tensor.exp", "Tensor.log",
+]
+extends = []
+given = [
+    "Tensor.__rpow__", "exp", "log", "sqrt",
+]
+
+[[lesson]]
+id = "nabla-shape-ops"
+order = 70
+title = "Shape Operations"
+pieces = [
+    "ViewBackward", "PermuteBackward", "ExpandBackward",
+    "Tensor.reshape", "Tensor.view", "Tensor.permute", "Tensor.transpose",
+    "Tensor.squeeze", "Tensor.unsqueeze", "Tensor.expand",
+]
+extends = []
+given = [
+    "Tensor.flatten", "Tensor.T", "Tensor.mT",
+]
+
+[[lesson]]
+id = "nabla-sum-mean"
+order = 80
+title = "`sum` and `mean`"
+pieces = [
+    "_expand_reduced_grad", "SumBackward", "MeanBackward",
+    "Tensor.sum", "Tensor.mean",
+]
+extends = []
+given = [
+    "_normalize_reduce_dims",
+]
+
+[[lesson]]
+id = "nabla-max-relu-where"
+order = 90
+title = "`max`, `relu`, and `where`"
+pieces = [
+    "AmaxBackward", "MaxDimBackward", "MaximumBackward", "ReluBackward", "WhereBackward",
+    "Tensor.amax", "Tensor.max", "maximum", "relu", "where",
+]
+extends = []
+given = [
+    "_ScatterAddBackward", "minimum",
+    "Tensor.relu", "Tensor.maximum", "Tensor.minimum", "Tensor.amin", "Tensor.masked_fill",
+    "Tensor.argmax", "Tensor.argmin",
+    "Tensor.__eq__", "Tensor.__ne__", "Tensor.__lt__", "Tensor.__le__", "Tensor.__gt__",
+    "Tensor.__ge__",
+]
+
+[[lesson]]
+id = "nabla-matmul"
+order = 100
+title = "`matmul`"
+pieces = [
+    "MatmulBackward", "matmul", "Tensor.__matmul__",
+]
+extends = []
+given = [
+    "Tensor.matmul",
+]
+
+[[lesson]]
+id = "nabla-indexing"
+order = 110
+title = "Indexing"
+pieces = [
+    "SliceBackward", "IndexBackward", "GatherBackward",
+    "Tensor.__getitem__", "Tensor.gather",
+]
+extends = []
+given = [
+    "_unwrap_index", "_is_basic_index", "_scatter_index_add_dd",
+    "_IndexScatterBackward", "Tensor.index_select",
+]
+
+[[lesson]]
+id = "nabla-cat-stack-split"
+order = 120
+title = "`cat`, `stack`, and Nodes with Several Outputs"
+pieces = [
+    "CatBackward", "StackBackward", "SplitBackward", "UnbindBackward",
+    "cat", "stack", "Tensor.split", "Tensor.unbind",
+]
+extends = []
+given = [
+    "Tensor.chunk",
+]
+
+[[lesson]]
+id = "nabla-nonlinear-losses"
+order = 130
+title = "Nonlinearities and Stable Losses"
+pieces = [
+    "TanhBackward", "SigmoidBackward", "LogSumExpBackward", "LogSoftmaxBackward",
+    "CrossEntropyBackward", "tanh", "sigmoid", "logsumexp", "log_softmax", "cross_entropy",
+]
+extends = []
+given = [
+    "Tensor.tanh", "Tensor.sigmoid", "Tensor.logsumexp", "Tensor.log_softmax", "softmax",
+]
+
+[[lesson]]
+id = "nabla-custom-function"
+order = 140
+title = "Custom Functions"
+pieces = [
+    "FunctionContext", "CustomFunctionNode", "Function",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "nabla-rnn-backward"
+order = 150
+title = "The RNN, Forward Only"
+pieces = [
+    "rnn_forward", "rnn_loss", "train_rnn_sgd",
+]
+extends = []
+given = [
+    "init_rnn_params",
+]
+
+# ---- Module 4: nabla-internals (orders 160..270) ----
+
+[[lesson]]
+id = "nabla-ready-queue"
+order = 160
+title = "Dependency Counts and the Ready Queue"
+pieces = [
+    "InputBuffer", "ReadyQueue", "compute_dependencies", "Engine._run_ready_queue",
+]
+extends = [
+    "Engine.backward",
+]
+given = []
+
+[[lesson]]
+id = "nabla-graph-lifetime"
+order = 170
+title = "The Graph's Lifetime"
+pieces = [
+    "Node.release_variables",
+]
+extends = [
+    "Node.saved_tensors", "Engine._run_ready_queue",
+]
+given = []
+
+[[lesson]]
+id = "nabla-no-grad-detach"
+order = 180
+title = "`no_grad` and `detach`"
+pieces = [
+    "is_grad_enabled", "set_grad_enabled", "no_grad", "enable_grad",
+    "Tensor.detach", "Tensor.requires_grad_",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "nabla-version-counters"
+order = 190
+title = "In-Place Writes and Version Counters"
+pieces = [
+    "_check_inplace", "FillBackward", "CopyBackward",
+    "Tensor.add_", "Tensor.mul_", "Tensor.fill_", "Tensor.zero_", "Tensor.copy_",
+]
+extends = [
+    "Node.save_for_backward", "Node.saved_tensors",
+]
+given = [
+    "Tensor.sub_", "Tensor.div_",
+    "Tensor.__iadd__", "Tensor.__isub__", "Tensor.__imul__", "Tensor.__itruediv__",
+]
+
+[[lesson]]
+id = "nabla-grad-function"
+order = 200
+title = "`nabla.grad`"
+pieces = [
+    "_needed_nodes", "grad",
+]
+extends = [
+    "Engine._run_ready_queue",
+]
+given = []
+
+[[lesson]]
+id = "nabla-create-graph"
+order = 210
+title = "Gradients of Gradients"
+pieces = [
+    "hvp", "gradgradcheck",
+]
+extends = [
+    "AccumulateGrad.apply", "Tensor.backward",
+]
+given = []
+
+[[lesson]]
+id = "nabla-hooks"
+order = 220
+title = "Hooks and `retain_grad`"
+pieces = [
+    "HookHandle", "_apply_hooks", "Tensor.register_hook", "Tensor.retain_grad",
+]
+extends = [
+    "Engine._run_ready_queue",
+]
+given = []
+
+[[lesson]]
+id = "nabla-forward-mode"
+order = 230
+title = "Forward Mode"
+pieces = [
+    "DualTensor", "jvp",
+]
+extends = []
+given = [
+    "DualTensor.shape", "DualTensor.__radd__", "DualTensor.__rsub__",
+    "DualTensor.__rmul__", "DualTensor.__rtruediv__", "DualTensor.__rpow__",
+]
+
+[[lesson]]
+id = "nabla-modules"
+order = 240
+title = "Parameters and Modules"
+pieces = [
+    "Parameter", "Module", "Linear", "Embedding",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "nabla-optimizers"
+order = 250
+title = "Optimizers: SGD and Adam"
+pieces = [
+    "Optimizer", "SGD", "Adam",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "nabla-training-loop"
+order = 260
+title = "Truncated Backpropagation and Clipping"
+pieces = [
+    "clip_grad_norm_", "RNNLanguageModel", "train_truncated_bptt",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "nabla-gated-cells"
+order = 270
+title = "A GRU and an LSTM for Free"
+pieces = [
+    "GRUCell", "LSTMCell", "train_gated_lm",
+]
+extends = []
+given = []
