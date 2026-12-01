@@ -1,0 +1,16 @@
+id = "nabla-max-relu-where"
+title = "`max`, `relu`, and `where`"
+track = "nabla"
+order = 90
+difficulty = "medium"
+level = 3
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["autograd", "max", "amax", "relu", "where", "subgradients", "from-scratch"]
+prerequisites = ["nabla-sum-mean"]
+requires = "cpu"
+entry = ["Tensor", "AmaxBackward", "MaxDimBackward", "MaximumBackward", "ReluBackward", "WhereBackward", "maximum", "relu", "where"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

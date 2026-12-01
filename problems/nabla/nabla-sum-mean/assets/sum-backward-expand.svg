@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 264">
+  <title>Reduction forward and axis re-insertion before expand in backward</title>
+  <desc>Forward sums (2, 3, 4) along axis 1 to (2, 4); backward unsqueezes axis 1 to (2, 1, 4) before expanding to (2, 3, 4).</desc>
+
+  <!-- Left panel: Forward sum -->
+  <text x="106" y="26" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">Forward (keepdim=False)</text>
+
+  <rect x="42" y="44" width="128" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-embed)"/>
+  <text x="106" y="67" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">x (2, 3, 4)</text>
+
+  <path d="M106 80 V118" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="106,124 102.7,117.5 109.3,117.5"/>
+
+  <rect x="42" y="126" width="128" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-norm)"/>
+  <text x="106" y="149" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">sum(dim=1)</text>
+
+  <path d="M106 162 V200" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="106,206 102.7,199.5 109.3,199.5"/>
+
+  <rect x="52" y="208" width="108" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="106" y="231" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">y (2, 4)</text>
+
+  <!-- Vertical divider -->
+  <line x1="212" y1="16" x2="212" y2="248" fill="none" stroke-width="1" stroke-dasharray="4 4" style="stroke: var(--figure-faint)"/>
+
+  <!-- Right panel: Backward re-insert + expand -->
+  <text x="344" y="26" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">Backward (re-insert + expand)</text>
+
+  <rect x="262" y="44" width="116" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="320" y="67" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">g (2, 4)</text>
+
+  <path d="M320 80 V118" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="320,124 316.7,117.5 323.3,117.5"/>
+  <text x="332" y="106" font-size="13" text-anchor="start" style="font-family: var(--figure-mono); fill: var(--figure-accent)">unsqueeze(1)</text>
+
+  <rect x="252" y="126" width="136" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-norm)"/>
+  <text x="320" y="149" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">g' (2, 1, 4)</text>
+
+  <path d="M320 162 V200" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="320,206 316.7,199.5 323.3,199.5"/>
+  <text x="332" y="188" font-size="13" text-anchor="start" style="font-family: var(--figure-mono); fill: var(--figure-accent)">expand(2, 3, 4)</text>
+
+  <rect x="252" y="208" width="136" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="320" y="231" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">gx (2, 3, 4)</text>
+</svg>

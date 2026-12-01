@@ -1,0 +1,16 @@
+id = "nabla-sum-mean"
+title = "`sum` and `mean`"
+track = "nabla"
+order = 80
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["autograd", "reductions", "sum", "mean", "keepdim", "from-scratch"]
+prerequisites = ["nabla-shape-ops"]
+requires = "cpu"
+entry = ["Tensor", "_expand_reduced_grad", "SumBackward", "MeanBackward"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

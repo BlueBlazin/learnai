@@ -11,4 +11,7 @@ core = [
     "nabla-gradcheck",
     "nabla-broadcast-arith",
     "nabla-pow-exp-log",
+    "nabla-shape-ops",
+    "nabla-sum-mean",
+    "nabla-max-relu-where",
 ]

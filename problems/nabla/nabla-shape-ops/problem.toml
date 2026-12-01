@@ -1,0 +1,16 @@
+id = "nabla-shape-ops"
+title = "Shape Operations"
+track = "nabla"
+order = 70
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["autograd", "shape-ops", "permute", "expand", "view", "from-scratch"]
+prerequisites = ["nabla-pow-exp-log"]
+requires = "cpu"
+entry = ["Tensor", "ViewBackward", "PermuteBackward", "ExpandBackward"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]
