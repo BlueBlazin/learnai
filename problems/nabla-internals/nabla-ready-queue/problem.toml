@@ -1,0 +1,16 @@
+id = "nabla-ready-queue"
+title = "Dependency Counts and the Ready Queue"
+track = "nabla-internals"
+order = 10
+difficulty = "hard"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["autograd", "scheduler", "priority-queue", "dag", "from-scratch"]
+prerequisites = ["nabla-rnn-backward"]
+requires = "cpu"
+entry = ["InputBuffer", "ReadyQueue", "compute_dependencies", "Engine"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

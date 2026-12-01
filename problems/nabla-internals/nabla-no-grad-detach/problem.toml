@@ -1,0 +1,16 @@
+id = "nabla-no-grad-detach"
+title = "`no_grad` and `detach`"
+track = "nabla-internals"
+order = 30
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["autograd", "grad-mode", "detach", "leaf-tensors", "from-scratch"]
+prerequisites = ["nabla-graph-lifetime"]
+requires = "cpu"
+entry = ["Tensor", "is_grad_enabled", "set_grad_enabled", "no_grad", "enable_grad"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

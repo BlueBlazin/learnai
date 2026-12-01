@@ -6,4 +6,5 @@ modules = [
     "dyad",
     "backprop-by-hand",
     "nabla",
+    "nabla-internals",
 ]

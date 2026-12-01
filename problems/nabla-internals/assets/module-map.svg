@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 276">
+  <title>The four groups of nabla-internals</title>
+  <desc>Four lesson groups upgrade nabla from top to bottom: engine and lifetime, safety and higher order, hooks and forward mode, and the training stack with gated cells.</desc>
+  <!-- Group 1: engine and lifetime -->
+  <rect x="20" y="12" width="440" height="48" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="32" y="31" font-size="13">Engine and lifetime</text>
+  <text x="448" y="31" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">lessons 1 to 3</tspan></text>
+  <text x="32" y="50" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">ReadyQueue  InputBuffer  retain_graph  detach</text>
+  <!-- Arrow 1 to 2 -->
+  <path d="M240 60 V73" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="240,79 236.7,72.5 243.3,72.5"/>
+  <!-- Group 2: safety and higher order -->
+  <rect x="20" y="80" width="440" height="48" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="32" y="99" font-size="13">Safety and higher order</text>
+  <text x="448" y="99" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">lessons 4 to 6</tspan></text>
+  <text x="32" y="118" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">_version  add_  nabla.grad  create_graph  hvp</text>
+  <!-- Arrow 2 to 3 -->
+  <path d="M240 128 V141" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="240,147 236.7,140.5 243.3,140.5"/>
+  <!-- Group 3: hooks and forward mode -->
+  <rect x="20" y="148" width="440" height="48" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="32" y="167" font-size="13">Hooks and forward mode</text>
+  <text x="448" y="167" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">lessons 7 to 8</tspan></text>
+  <text x="32" y="186" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">register_hook  retain_grad  DualTensor  jvp</text>
+  <!-- Arrow 3 to 4 -->
+  <path d="M240 196 V209" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="240,215 236.7,208.5 243.3,208.5"/>
+  <!-- Group 4: training stack and gated cells -->
+  <rect x="20" y="216" width="440" height="48" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="32" y="235" font-size="13">Training stack and gated cells</text>
+  <text x="448" y="235" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">lessons 9 to 12</tspan></text>
+  <text x="32" y="254" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">Module  Linear  SGD  Adam  GRUCell  LSTMCell</text>
+</svg>

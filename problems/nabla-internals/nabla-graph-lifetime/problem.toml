@@ -1,0 +1,16 @@
+id = "nabla-graph-lifetime"
+title = "The Graph's Lifetime"
+track = "nabla-internals"
+order = 20
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["autograd", "memory-lifetime", "retain-graph", "from-scratch"]
+prerequisites = ["nabla-ready-queue"]
+requires = "cpu"
+entry = ["Node", "Engine"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 248">
+  <title>Dynamic ready-queue backward scheduler</title>
+  <desc>compute_dependencies counts incoming edges, not_ready buffers gradients until a node's count hits zero, and ReadyQueue pops the highest sequence_nr node to run apply.</desc>
+  <!-- Top: compute_dependencies -->
+  <rect x="70" y="14" width="340" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="240" y="33" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">compute_dependencies(roots)</text>
+  <text x="240" y="50" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">count incoming edges iteratively</text>
+
+  <!-- Arrows down from compute_dependencies -->
+  <path d="M110 58 V84" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="110,90 106.7,83.5 113.3,83.5"/>
+  <text x="118" y="77" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-accent)">deps == 0</text>
+
+  <path d="M370 58 V84" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="370,90 366.7,83.5 373.3,83.5"/>
+  <text x="362" y="77" font-size="13" text-anchor="end" style="font-family: var(--figure-mono); fill: var(--figure-muted)">deps &gt; 0</text>
+
+  <!-- Middle-left: ReadyQueue -->
+  <rect x="20" y="90" width="180" height="52" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="110" y="111" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">ReadyQueue</text>
+  <text x="110" y="130" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">max-heap (seq_nr)</text>
+
+  <!-- Middle-right: not_ready -->
+  <rect x="280" y="90" width="180" height="52" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="370" y="111" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">not_ready</text>
+  <text x="370" y="130" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">InputBuffer + deps</text>
+
+  <!-- Arrow from not_ready to ReadyQueue -->
+  <path d="M280 116 H206" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="200,116 206.5,112.7 206.5,119.3"/>
+  <text x="240" y="108" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">deps = 0</text>
+
+  <!-- Arrow down: ReadyQueue -> node.apply -->
+  <path d="M110 142 V180" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="110,186 106.7,179.5 113.3,179.5"/>
+  <text x="118" y="168" font-size="13" style="fill: var(--figure-accent)">pop max seq</text>
+
+  <!-- Arrow up: node.apply -> not_ready -->
+  <path d="M370 186 V148" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="370,142 366.7,148.5 373.3,148.5"/>
+  <text x="362" y="168" font-size="13" text-anchor="end" style="fill: var(--figure-muted)">add(slot, g); deps -= 1</text>
+
+  <!-- Bottom: node.apply -->
+  <rect x="70" y="186" width="340" height="48" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="240" y="206" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">node.apply(*slots) -&gt; sum_to_size</text>
+  <text x="240" y="224" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">deliver grads along next_edges</text>
+</svg>
