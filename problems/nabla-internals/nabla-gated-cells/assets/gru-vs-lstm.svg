@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 580 236">
+  <title>GRUCell and LSTMCell gate dataflow</title>
+  <desc>GRUCell splits projections into three gates to update one hidden state, while LSTMCell splits into four gates to update separate cell and hidden states.</desc>
+
+  <!-- Left panel: GRUCell -->
+  <rect x="12" y="12" width="270" height="212" rx="6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="147" y="32" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">GRUCell (3 gates: r, z, n)</text>
+
+  <rect x="26" y="46" width="112" height="32" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="82" y="66" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">gi = x W_ih^T</text>
+
+  <rect x="156" y="46" width="112" height="32" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="212" y="66" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">gh = h W_hh^T</text>
+
+  <path d="M82 78 V96" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="82,102 78.7,95.5 85.3,95.5"/>
+  <path d="M212 78 V96" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="212,102 208.7,95.5 215.3,95.5"/>
+
+  <rect x="26" y="102" width="242" height="50" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="147" y="122" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">r = sig(i_r + h_r), z = sig(i_z + h_z)</text>
+  <text x="147" y="142" font-size="13" text-anchor="middle" style="fill: var(--figure-accent); font-family: var(--figure-mono)">n = tanh(i_n + r * h_n)</text>
+
+  <path d="M147 152 V170" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="147,176 143.7,169.5 150.3,169.5"/>
+
+  <rect x="34" y="176" width="226" height="34" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="147" y="197" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">h' = (1 - z) * n + z * h</text>
+
+  <!-- Right panel: LSTMCell -->
+  <rect x="298" y="12" width="270" height="212" rx="6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="433" y="32" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">LSTMCell (4 gates: i, f, g, o)</text>
+
+  <rect x="312" y="46" width="242" height="32" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="433" y="66" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">gates = x W_ih^T + h W_hh^T + b</text>
+
+  <path d="M433 78 V96" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="433,102 429.7,95.5 436.3,95.5"/>
+
+  <rect x="312" y="102" width="242" height="50" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="433" y="122" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">i, f, o = sig(...); g = tanh(...)</text>
+  <text x="433" y="142" font-size="13" text-anchor="middle" style="fill: var(--figure-accent); font-family: var(--figure-mono)">c' = f * c + i * g (cell highway)</text>
+
+  <path d="M433 152 V170" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="433,176 429.7,169.5 436.3,169.5"/>
+
+  <rect x="320" y="176" width="226" height="34" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="433" y="197" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">h' = o * tanh(c')</text>
+</svg>

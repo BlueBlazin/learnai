@@ -1,0 +1,16 @@
+id = "nabla-training-loop"
+title = "Truncated Backpropagation and Clipping"
+track = "nabla-internals"
+order = 110
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["autograd", "rnn", "bptt", "gradient-clipping", "detach", "from-scratch"]
+prerequisites = ["nabla-optimizers"]
+requires = "cpu"
+entry = ["clip_grad_norm_", "RNNLanguageModel", "train_truncated_bptt"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

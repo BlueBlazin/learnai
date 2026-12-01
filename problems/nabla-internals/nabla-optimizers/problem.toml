@@ -1,0 +1,16 @@
+id = "nabla-optimizers"
+title = "Optimizers: SGD and Adam"
+track = "nabla-internals"
+order = 100
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["autograd", "optimizers", "sgd", "momentum", "adam", "weight-decay", "from-scratch"]
+prerequisites = ["nabla-modules"]
+requires = "cpu"
+entry = ["Optimizer", "SGD", "Adam"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

@@ -14,4 +14,7 @@ core = [
     "nabla-hooks",
     "nabla-forward-mode",
     "nabla-modules",
+    "nabla-optimizers",
+    "nabla-training-loop",
+    "nabla-gated-cells",
 ]

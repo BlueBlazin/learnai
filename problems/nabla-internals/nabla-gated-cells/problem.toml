@@ -1,0 +1,16 @@
+id = "nabla-gated-cells"
+title = "A GRU and an LSTM for Free"
+track = "nabla-internals"
+order = 120
+difficulty = "medium"
+level = 3
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["autograd", "gru", "lstm", "rnn", "milestone", "from-scratch"]
+prerequisites = ["nabla-training-loop"]
+requires = "cpu"
+entry = ["GRUCell", "LSTMCell", "train_gated_lm"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

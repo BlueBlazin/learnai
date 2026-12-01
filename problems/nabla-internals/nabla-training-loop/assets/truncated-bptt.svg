@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 190">
+  <title>Truncated BPTT across two chunks</title>
+  <desc>Forward hidden states flow across chunks through detach(), while backward gradients stop at the chunk boundary before clipping and stepping.</desc>
+
+  <!-- Chunk 1 container -->
+  <rect x="14" y="16" width="212" height="158" rx="6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="120" y="34" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">Chunk 1 (t = 0..T-1)</text>
+
+  <!-- Chunk 1 states -->
+  <rect x="28" y="54" width="68" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="62" y="76" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">h0 = 0</text>
+
+  <path d="M96 72 H130" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="136,72 129.5,68.7 129.5,75.3"/>
+
+  <rect x="136" y="54" width="76" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="174" y="76" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">RNN -> h1</text>
+
+  <!-- Chunk 1 backward + step -->
+  <path d="M174 90 V118" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="174,124 170.7,117.5 177.3,117.5"/>
+  <rect x="34" y="124" width="176" height="36" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="122" y="146" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">loss1.backward + clip</text>
+
+  <!-- Detach barrier -->
+  <path d="M280 20 V174" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="6 4"/>
+  <rect x="236" y="54" width="88" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-accent); fill-opacity: 0.16"/>
+  <text x="280" y="76" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">h.detach()</text>
+
+  <!-- Forward arrow through detach -->
+  <path d="M212 72 H230" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="236,72 229.5,68.7 229.5,75.3"/>
+  <path d="M324 72 H346" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="352,72 345.5,68.7 345.5,75.3"/>
+
+  <!-- Backward wall label -->
+  <text x="280" y="112" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">grads stop here</text>
+
+  <!-- Chunk 2 container -->
+  <rect x="338" y="16" width="208" height="158" rx="6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="442" y="34" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">Chunk 2 (t = T..2T-1)</text>
+
+  <!-- Chunk 2 states -->
+  <rect x="352" y="54" width="68" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="386" y="76" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">h1_det</text>
+
+  <path d="M420 72 H450" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="456,72 449.5,68.7 449.5,75.3"/>
+
+  <rect x="456" y="54" width="76" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="494" y="76" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">RNN -> h2</text>
+
+  <!-- Chunk 2 backward + step -->
+  <path d="M494 90 V118" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="494,124 490.7,117.5 497.3,117.5"/>
+  <rect x="356" y="124" width="176" height="36" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="444" y="146" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">loss2.backward + clip</text>
+</svg>
