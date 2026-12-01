@@ -1,0 +1,16 @@
+id = "nabla-pow-exp-log"
+title = "Powers, `exp`, and `log`"
+track = "nabla"
+order = 60
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["autograd", "pow", "exp", "log", "sqrt", "from-scratch"]
+prerequisites = ["nabla-broadcast-arith"]
+requires = "cpu"
+entry = ["Tensor", "PowScalarBackward", "PowTensorBackward", "SqrtBackward", "ExpBackward", "LogBackward"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

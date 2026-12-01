@@ -1,0 +1,16 @@
+id = "nabla-gradcheck"
+title = "`gradcheck`"
+track = "nabla"
+order = 40
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["autograd", "gradcheck", "finite-differences", "testing", "from-scratch"]
+prerequisites = ["nabla-fan-out"]
+requires = "cpu"
+entry = ["numerical_grad", "gradcheck"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

@@ -8,4 +8,7 @@ core = [
     "nabla-graph-recording",
     "nabla-first-backward",
     "nabla-fan-out",
+    "nabla-gradcheck",
+    "nabla-broadcast-arith",
+    "nabla-pow-exp-log",
 ]

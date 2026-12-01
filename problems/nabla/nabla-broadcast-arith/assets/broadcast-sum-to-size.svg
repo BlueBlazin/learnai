@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 264">
+  <title>Broadcast forward and central sum_to_size backward</title>
+  <desc>Forward broadcasts (3, 1) and (1, 4) into (3, 4); backward runs sum_to_size along axis 1 to (3, 1) and axis 0 to (1, 4).</desc>
+
+  <!-- Left panel: Forward broadcast -->
+  <text x="106" y="26" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">Forward (broadcast)</text>
+
+  <rect x="18" y="44" width="80" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-embed)"/>
+  <text x="58" y="67" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">a (3, 1)</text>
+
+  <rect x="114" y="44" width="80" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-embed)"/>
+  <text x="154" y="67" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">b (1, 4)</text>
+
+  <!-- Arrows into + -->
+  <path d="M58 80 L94 123" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="98,128 96.4,120.7 91.3,125"/>
+
+  <path d="M154 80 L118 123" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="114,128 120.7,125 115.6,120.7"/>
+
+  <circle cx="106" cy="142" r="14" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="106" y="147" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">+</text>
+
+  <!-- Arrow from + to y -->
+  <path d="M106 156 V198" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="106,204 102.7,197.5 109.3,197.5"/>
+
+  <rect x="52" y="206" width="108" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="106" y="229" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">y (3, 4)</text>
+
+  <!-- Vertical divider -->
+  <line x1="212" y1="16" x2="212" y2="248" fill="none" stroke-width="1" stroke-dasharray="4 4" style="stroke: var(--figure-faint)"/>
+
+  <!-- Right panel: Backward sum_to_size -->
+  <text x="348" y="26" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">Backward (sum_to_size)</text>
+
+  <rect x="294" y="44" width="108" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="348" y="67" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">g (3, 4)</text>
+
+  <!-- Arrows from g to sum_to_size blocks -->
+  <path d="M324 80 L290 124" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="286,129 292.6,125.9 287.4,121.9"/>
+  <text x="296" y="108" font-size="13" text-anchor="end" style="font-family: var(--figure-mono); fill: var(--figure-accent)">axis 1</text>
+
+  <path d="M372 80 L406 124" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="410,129 408.6,121.9 403.4,125.9"/>
+  <text x="400" y="108" font-size="13" text-anchor="start" style="font-family: var(--figure-mono); fill: var(--figure-accent)">axis 0</text>
+
+  <rect x="230" y="130" width="110" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-norm)"/>
+  <text x="285" y="153" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">sum_to(3, 1)</text>
+
+  <rect x="356" y="130" width="110" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-norm)"/>
+  <text x="411" y="153" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">sum_to(1, 4)</text>
+
+  <!-- Arrows to reduced leaf gradients -->
+  <path d="M285 166 V198" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="285,204 281.7,197.5 288.3,197.5"/>
+
+  <path d="M411 166 V198" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="411,204 407.7,197.5 414.3,197.5"/>
+
+  <rect x="240" y="206" width="90" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="285" y="229" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">ga (3, 1)</text>
+
+  <rect x="366" y="206" width="90" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="411" y="229" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">gb (1, 4)</text>
+</svg>

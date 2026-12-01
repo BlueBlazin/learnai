@@ -1,0 +1,16 @@
+id = "nabla-broadcast-arith"
+title = "Arithmetic and Un-Broadcasting"
+track = "nabla"
+order = 50
+difficulty = "medium"
+level = 3
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["autograd", "broadcasting", "sum-to-size", "arithmetic", "from-scratch"]
+prerequisites = ["nabla-gradcheck"]
+requires = "cpu"
+entry = ["Tensor", "SumToSizeBackward", "sum_to_size", "NegBackward", "SubBackward", "DivBackward"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]
