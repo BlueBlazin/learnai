@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 230">
+  <title>WebGPU host and GPU storage buffer memory transfers</title>
+  <desc>Host Python values pack into 4-byte little-endian buffers for GPU allocation, upload, and write; download and read pull bytes back and increment readbacks.</desc>
+
+  <!-- Host box -->
+  <rect x="14" y="16" width="210" height="198" rx="6" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="119" y="38" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">Host (CPU / Python)</text>
+  <rect x="28" y="54" width="182" height="44" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="119" y="72" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">Python lists / scalars</text>
+  <text x="119" y="90" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">f32:f  i32:i  bool:I</text>
+  <rect x="28" y="114" width="182" height="44" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="119" y="132" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">4 bytes per element</text>
+  <text x="119" y="150" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">byte_offset = pos * 4</text>
+  <text x="119" y="192" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">dev.readbacks counter</text>
+
+  <!-- GPU box -->
+  <rect x="396" y="16" width="210" height="198" rx="6" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="501" y="38" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">GPU (WebGPU VRAM)</text>
+  <rect x="410" y="54" width="182" height="58" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="501" y="73" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">WebGPUBuffer</text>
+  <text x="501" y="91" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">size = n, dtype</text>
+  <text x="501" y="106" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">bytes = max(4, n*4)</text>
+  <rect x="410" y="128" width="182" height="70" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="501" y="148" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">GPUBufferUsage flags</text>
+  <text x="501" y="167" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">STORAGE | COPY_SRC</text>
+  <text x="501" y="186" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">| COPY_DST</text>
+
+  <!-- Arrows Host -> GPU -->
+  <path d="M224 72 H388" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="394,72 387.5,68.7 387.5,75.3"/>
+  <text x="310" y="64" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">allocate / upload</text>
+  <text x="310" y="90" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">write (0 readbacks)</text>
+
+  <!-- Arrows GPU -> Host -->
+  <path d="M396 154 H232" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="226,154 232.5,150.7 232.5,157.3"/>
+  <text x="310" y="146" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">download / read</text>
+  <text x="310" y="172" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">readbacks += 1</text>
+  <text x="310" y="192" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">(size == 0 skips GPU)</text>
+</svg>

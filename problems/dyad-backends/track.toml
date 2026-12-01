@@ -10,4 +10,7 @@ core = [
     "backend-numpy-reduce-matmul",
     "backend-numpy-positions",
     "backend-fast-paths",
+    "backend-webgpu-memory",
+    "backend-webgpu-binary",
+    "backend-webgpu-templates",
 ]
