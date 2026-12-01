@@ -338,10 +338,16 @@ class HookHandle:
 def _apply_hooks(handles, grad):
     """Run registered hook handles on ``grad`` in registration order.
 
+    User hooks run first in registration order, followed by ``retain_grad`` hooks
+    (marked with ``_is_retain_grad = True``), matching PyTorch's hook ordering.
     Each hook receives the current gradient and may return ``None`` (leave unchanged)
-    or a replacement ``Tensor`` of the same shape. Returns the final gradient.
+    or a replacement ``Tensor`` of the same shape and dtype. Returns the final gradient.
     """
-    for handle in list(handles):
+    snapshot = list(handles)
+    ordered = [h for h in snapshot if not getattr(h.hook, "_is_retain_grad", False)] + [
+        h for h in snapshot if getattr(h.hook, "_is_retain_grad", False)
+    ]
+    for handle in ordered:
         updated = handle.hook(grad)
         if updated is not None:
             if not isinstance(updated, Tensor):
@@ -352,6 +358,11 @@ def _apply_hooks(handles, grad):
                 raise RuntimeError(
                     f"backward hook returned Tensor with shape {list(updated.shape)}, "
                     f"expected {list(grad.shape)}"
+                )
+            if updated.dtype != grad.dtype:
+                raise RuntimeError(
+                    f"backward hook returned Tensor with dtype {updated.dtype.name}, "
+                    f"expected {grad.dtype.name}"
                 )
             grad = updated
     return grad
@@ -1414,6 +1425,7 @@ class Tensor:
                 else:
                     self.grad.data.add_(grad.data)
 
+        _retain._is_retain_grad = True
         self.register_hook(_retain)
 
 
@@ -3035,7 +3047,10 @@ class DualTensor:
             )
             return DualTensor(p, t)
         if isinstance(exponent, Tensor):
-            return self ** DualTensor(exponent, zeros_like(exponent))
+            zero_mask = exponent == 0.0
+            safe_exp = where(zero_mask, ones_like(exponent), exponent - 1.0)
+            factor = where(zero_mask, zeros_like(exponent), exponent * (self.primal ** safe_exp))
+            return DualTensor(self.primal ** exponent, factor * self.tangent)
         if exponent == 0:
             return DualTensor(self.primal ** 0, zeros_like(self.tangent))
         if exponent == 1:
@@ -3156,16 +3171,31 @@ class Module:
     def __setattr__(self, name, value):
         params = self.__dict__.get("_parameters")
         mods = self.__dict__.get("_modules")
-        if params is not None and mods is not None:
-            if isinstance(value, Parameter):
-                params[name] = value
-                mods.pop(name, None)
-            elif isinstance(value, Module):
-                mods[name] = value
-                params.pop(name, None)
-            else:
-                params.pop(name, None)
-                mods.pop(name, None)
+        if isinstance(value, Parameter):
+            if params is None:
+                raise AttributeError("cannot assign parameters before Module.__init__() call")
+            params[name] = value
+            mods.pop(name, None)
+        elif isinstance(value, Module):
+            if mods is None:
+                raise AttributeError("cannot assign module before Module.__init__() call")
+            mods[name] = value
+            params.pop(name, None)
+        else:
+            if params is not None and name in params:
+                if value is not None:
+                    raise TypeError(
+                        f"cannot assign '{type(value).__name__}' as parameter '{name}' "
+                        "(Parameter or None expected)"
+                    )
+                params[name] = None
+            if mods is not None and name in mods:
+                if value is not None:
+                    raise TypeError(
+                        f"cannot assign '{type(value).__name__}' as child module '{name}' "
+                        "(Module or None expected)"
+                    )
+                mods[name] = None
         super().__setattr__(name, value)
 
     def __call__(self, *args, **kwargs):

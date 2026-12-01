@@ -1078,13 +1078,20 @@ class TestHooks:
         (a * 3.0).sum().backward()
         _assert_close(a.grad, [3.0, 3.0])
 
-        # retain_grad on non-leaf (implemented as a hook).
+        # retain_grad on non-leaf (implemented as a hook; runs after user hooks like PyTorch 2.15).
         u = nb.tensor([2.0, 3.0], dtype=dd.float64, requires_grad=True)
         v = u * 2.0
         v.retain_grad()
+        v.register_hook(lambda g: g * 10.0)
         (v ** 2).sum().backward()
-        _assert_close(v.grad, [8.0, 12.0])
-        _assert_close(u.grad, [16.0, 24.0])
+        _assert_close(v.grad, [80.0, 120.0])
+        _assert_close(u.grad, [160.0, 240.0])
+
+        # Hook returning wrong dtype must raise RuntimeError (PyTorch 2.15).
+        d = nb.tensor([1.0, 2.0], dtype=dd.float64, requires_grad=True)
+        d.register_hook(lambda g: nb.Tensor(g.data.to(dd.float32), requires_grad=False))
+        with pytest.raises(RuntimeError, match="dtype"):
+            (d * 2.0).sum().backward()
 
 
 class TestForwardMode:
@@ -1117,6 +1124,14 @@ class TestForwardMode:
         _p_mm, t_mm = nb.jvp(lambda u, w: (u @ w).sum(), (a, b), (va, vb))
         ga, gb = nb.grad((a @ b).sum(), (a, b))
         _assert_close(t_mm, (ga * va).sum() + (gb * vb).sum(), label="matmul jvp")
+
+        # Constant Tensor exponent at x <= 0 and e == 0 must not produce NaN (PyTorch 2.15).
+        xp = nb.tensor([0.0, 2.0, -2.0], dtype=dd.float64)
+        vp = nb.tensor([1.0, 1.0, 1.0], dtype=dd.float64)
+        ep = nb.tensor([0.0, 2.0, 2.0], dtype=dd.float64)
+        pp, tp = nb.jvp(lambda t: t ** ep, xp, vp)
+        _assert_close(pp, [1.0, 4.0, 4.0], label="pow tensor exp primal")
+        _assert_close(tp, [0.0, 4.0, -4.0], label="pow tensor exp tangent")
 
 
 class TestModules:
@@ -1168,6 +1183,28 @@ class TestModules:
         assert all(p.grad is None for p in net.parameters())
         net.to(dd.float32)
         assert all(p.dtype is dd.float32 for p in net.parameters())
+
+        # Module.__setattr__ enforces super().__init__() and Parameter/Module type checks.
+        class BadParamMod(nb.Module):
+            def __init__(self):
+                self.w = nb.Parameter(nb.zeros(2))
+
+        class BadChildMod(nb.Module):
+            def __init__(self):
+                self.sub = nb.Linear(2, 2)
+
+        with pytest.raises(AttributeError, match="Module.__init__"):
+            BadParamMod()
+        with pytest.raises(AttributeError, match="Module.__init__"):
+            BadChildMod()
+        with pytest.raises(TypeError, match="Parameter or None"):
+            net.tied = 5
+        net.tied = None
+        assert net._parameters["tied"] is None
+        with pytest.raises(TypeError, match="Module or None"):
+            net.fc1 = 5
+        net.fc1 = None
+        assert net._modules["fc1"] is None
 
 
 class TestOptimizers:
