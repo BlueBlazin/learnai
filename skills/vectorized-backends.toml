@@ -1,0 +1,15 @@
+id = "vectorized-backends"
+title = "At Full Tilt"
+name = "Vectorized Backends"
+summary = "A NumPy device implementing the full dyad kernel contract, accelerated with contiguous fast paths and coalesced axes."
+color = "#e9c411"
+requires = ["tensor-indexing-and-devices"]
+problems = [
+    "backend-numpy-memory",
+    "backend-numpy-elementwise",
+    "backend-numpy-reduce-matmul",
+    "backend-numpy-positions",
+    "backend-fast-paths",
+]
+row = 9
+x = 280

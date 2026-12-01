@@ -1,0 +1,25 @@
+id = "reverse-mode-autodiff"
+title = "Trace It Back"
+name = "Reverse-Mode Autodiff"
+summary = "A dynamic computation graph over dyad tensors whose backward pass reproduces hand-derived RNN gradients from a forward pass alone."
+color = "#ed674a"
+requires = ["manual-backpropagation"]
+problems = [
+    "nabla-graph-recording",
+    "nabla-first-backward",
+    "nabla-fan-out",
+    "nabla-gradcheck",
+    "nabla-broadcast-arith",
+    "nabla-pow-exp-log",
+    "nabla-shape-ops",
+    "nabla-sum-mean",
+    "nabla-max-relu-where",
+    "nabla-matmul",
+    "nabla-indexing",
+    "nabla-cat-stack-split",
+    "nabla-nonlinear-losses",
+    "nabla-custom-function",
+    "nabla-rnn-backward",
+]
+row = 7
+x = 720

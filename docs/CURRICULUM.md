@@ -4,9 +4,10 @@ The complete catalog plan: every problem Learn AI will ship, with the milestone 
 each is authored. Sections 1 to 8 are the fifteen tracks of the "Inference and serving"
 area (213 problems); section 9 is the five tracks of the "Model architectures" area (24
 problems), added on 2026-11-21; section 10 is the `tensors` module (15 problems), added in
-front of the first area on 2026-11-27. The catalog has 252 problems in 21 tracks. Authors write problems from this document, five at
-a time, without further coordination; if a spec here is ambiguous, fix the spec here
-first, then write the problem.
+front of the first area on 2026-11-27; section 11 is the five modules of the "From Scratch"
+area (75 lessons), completed on 2026-12-02. The catalog has 327 problems in 26 tracks.
+Authors write problems from this document, five at a time, without further coordination;
+if a spec here is ambiguous, fix the spec here first, then write the problem.
 
 Read with `docs/ARCHITECTURE.md` section 3 (format, judges) and
 `docs/PROBLEM_AUTHORING.md` (test API, kit, house style). Facts about models and
@@ -70,11 +71,14 @@ The table covers the fifteen tracks of sections 4 to 7. The five tracks of secti
 (milestone M6) add 24 problems, 11 easy, 11 medium, and 2 hard: `recurrent-mixers` 6,
 `sparse-attention` 5, `block-components` 7, `drafts-and-diffusion` 3, `real-hybrid-model`
 3. With them the catalog has 237 problems: 102 easy, 93 medium, 42 hard. The `tensors`
-module of section 10 adds 15 (14 easy, 1 medium), for 252: 116 easy, 94 medium, 42 hard. The
-"From Scratch" area of section 11 is planned at 60 lessons in five modules and is not
-counted here until its lessons exist.
+module of section 10 adds 15 (14 easy, 1 medium), for 252: 116 easy, 94 medium, 42 hard.
+The five modules of the "From Scratch" area of section 11 add 75 lessons (7 easy, 58
+medium, 10 hard): `dyad` 30 (7 easy, 22 medium, 1 hard), `backprop-by-hand` 8 (7 medium,
+1 hard), `nabla` 15 (15 medium), `nabla-internals` 12 (9 medium, 3 hard), `dyad-backends`
+10 (5 medium, 5 hard). Across all 26 tracks the catalog has 327 problems: 123 easy, 152
+medium, 52 hard.
 
-Difficulty split: 43% easy, 39% medium, 18% hard. Each difficulty has three levels (`level` in `problem.toml`); how a problem is placed is in `docs/PROBLEM_AUTHORING.md` section 2. At the end of M2 the catalog has 81 problems. M3 is the 18 MLX problems plus 10 real-model problems in other tracks (two more real-model problems are inside the MLX track).
+Difficulty split across the 213-problem table above: 43% easy, 39% medium, 18% hard (across all 327 problems: 38% easy, 46% medium, 16% hard). Each difficulty has three levels (`level` in `problem.toml`); how a problem is placed is in `docs/PROBLEM_AUTHORING.md` section 2. At the end of M2 the catalog has 81 problems. M3 is the 18 MLX problems plus 10 real-model problems in other tracks (two more real-model problems are inside the MLX track).
 
 ## 2. Real models for milestone 3
 
@@ -1485,7 +1489,7 @@ named `nabla`. Both names are the owner's.
 | 310 | `dyad` | Dyad: A Tensor Library | 30 | pure Python | a network's forward pass on `dyad` matches the reference |
 | 320 | `backprop-by-hand` | Backpropagation by Hand | 8 | NumPy, float64 | an RNN memorizes a sequence with hand-derived gradients |
 | 330 | `nabla` | Nabla: An Autodiff Engine | 15 | Python on `dyad` | `backward()` reproduces the hand-derived RNN gradients |
-| 340 | `nabla-internals` | Nabla: Inside a Real Engine | 11 | Python on `dyad` | a gated cell trains with no new backward code |
+| 340 | `nabla-internals` | Nabla: Inside a Real Engine | 12 | Python on `dyad` | a gated cell trains with no new backward code |
 | 350 | `dyad-backends` | Dyad Backends | 10 | NumPy kernels, then WGSL | `nabla` trains on the GPU with no change to `nabla` |
 
 The modules do not depend on each other's completion (owner, 2026-11-30: "a full working
@@ -1567,50 +1571,55 @@ These replace or add to the rules of section 1.
 
 ### 11.3 Platform additions needed
 
-None of this exists yet. Each item is kit and judge work, core work, or front-end work,
-done before the batch that needs it.
+All eleven items are complete as of 2026-12-02 (two intentional holdouts noted below:
+`uv lock --project python` for the `webgpu` extra is pending network access, and skill art
+for the From Scratch skills is intentionally omitted per owner instruction).
 
-1. **Chains** [core, judge, front end]. `problem.toml` gains `chain` (the chain's id) and
-   `pieces` (the names this lesson owns). The chain's complete reference library is one
-   file in the track directory. A tool cuts each lesson's `reference/python.py` (the
-   library without later pieces) and stub file (this lesson's pieces with bodies replaced
-   by `raise NotImplementedError`), and checks that the committed files match. Opening a
-   lesson with no saved file seeds it from the learner's last accepted file of the
-   previous lesson plus the stubs (merged by name: methods into their class, functions
-   at the end), or from the previous lesson's reference when there is none. Each lesson
-   keeps its own file.
-2. **Regression cases** [judge]. A chain lesson's submit also runs the cases of the
+1. **Chains** [core, judge, front end] (done). `problem.toml` has `chain` (the chain's id)
+   and `pieces` (the names this lesson owns). The chain's complete reference library is one
+   file under `libraries/<chain>/`. `learnai chain build` cuts each lesson's
+   `reference/python.py` (the library without later pieces) and stub file (this lesson's
+   pieces with bodies replaced by `raise NotImplementedError`), and `--check` verifies that
+   the committed files match. Opening a lesson with no saved file seeds it from the
+   learner's last accepted file of the previous lesson plus the stubs (merged by name:
+   methods into their class, functions at the end), or from the previous lesson's reference
+   when there is none. Each lesson keeps its own file.
+2. **Regression cases** [judge] (done). A chain lesson's submit also runs the cases of the
    earlier lessons, shown as one group.
-3. **Adopt a piece** [core, front end]. After the editorial is open, the learner can
+3. **Adopt a piece** [core, front end] (done). After the editorial is open, the learner can
    replace their definitions of this lesson's piece with the reference's. The lesson is
    recorded as adopted.
-4. **Overlay mutants** [judge]. A mutant of a chain lesson is a file holding only the
+4. **Overlay mutants** [judge] (done). A mutant of a chain lesson is a file holding only the
    definitions it changes, applied over the reference by name.
-5. **Provided libraries** [judge, editor]. `problem.toml` gains `libraries`; the harness
-   makes each named chain's reference importable under its name (`dyad`) before the
+5. **Provided libraries** [judge, editor] (done). `problem.toml` has `libraries`; the harness
+   makes each named chain's reference importable under its name (`dyad`, `nabla`) before the
    solution is imported. The scratchpad and the editor's language server see the same
    module.
-6. **`requires = "webgpu"`** [judge, core] and an optional `webgpu` extra (`wgpu`), on
-   the pattern of `mlx-gpu`: cases are skipped, and the lesson cannot be accepted, where
-   no adapter is found.
-7. **Area order** [core]. Areas are listed in file-name order, which would put
-   `from-scratch` first. An optional `order` key keeps the existing areas where they are.
-8. **Reviews** [core]. A spaced review of a chain lesson reopens the learner's file with
-   that lesson's piece blanked (rule 15).
-9. **Kit**. A torch-backed comparison helper for `dyad` tensors (values and metadata,
-   with messages per the rule above), the opaque-buffer device, and a kernel-call
-   counter.
-10. **Figures** [front end]. Interactive: the address formula on a strided view (extends
-    `reshape-strides`), the odometer loop, a backward pass through a graph with the ready
-    queue, an unrolled RNN with its two gradient paths.
-11. **Scenes and skills.** Five banners and a set of skills for the Accomplishments
-    page, made last. The five banners were made on 2026-11-30 (the desert series:
-    `spires` for `dyad`, `campfire` for `backprop-by-hand`, `colossi` for `nabla`,
-    `gate` for `nabla-internals`, `yachts` for `dyad-backends`); the skills are not.
-    Until a module has its scene it is listed in `areas/from-scratch.toml` with a
-    color and no scene, and is named in `AWAITING_SCENE` in `crates/core/tests/areas.rs`
-    (added 2026-11-30, when the owner could not find the module outside an area). A
-    module joins the area file when its track exists.
+6. **`requires = "webgpu"`** [judge, core] (done; `uv lock --project python` pending
+   network). Added alongside `mlx-gpu` with the optional `webgpu` extra (`wgpu`) in
+   `python/pyproject.toml`: cases are skipped, and the lesson cannot be accepted, where no
+   adapter is found.
+7. **Area order** [core] (done). An optional `order` key on area files keeps the existing
+   areas in place and places `from-scratch` (`order = 10`) after them.
+8. **Reviews** [core] (done). A spaced review of a chain lesson reopens the learner's file
+   with that lesson's piece blanked (rule 15).
+9. **Kit** (done). `learnai.kit.dyadcheck` provides the torch-backed comparison helper for
+   `dyad` tensors (values and metadata, with messages per the rule above), the
+   opaque-buffer device, and a kernel-call counter.
+10. **Figures** [front end] (done). All four interactive figures are built and registered
+    in `src/components/figures/registry.ts`: `strided-address` (address formula on a strided
+    view), `odometer-loop` (strided carry loop), `ready-queue-backward` (backward pass with
+    dependency counts and ready queue), and `rnn-gradient-paths` (unrolled RNN with direct
+    and recurrent gradient paths).
+11. **Scenes and skills** (done; skill art intentionally omitted). All five desert banners
+    were made on 2026-11-30 (`spires` for `dyad`, `campfire` for `backprop-by-hand`,
+    `colossi` for `nabla`, `gate` for `nabla-internals`, `yachts` for `dyad-backends`), and
+    `AWAITING_SCENE` in `crates/core/tests/areas.rs` is empty. Nine skills covering all 75
+    From Scratch lessons were added under `skills/` on 2026-12-02 (`strided-views`,
+    `tensor-kernels`, `tensor-indexing-and-devices`, `manual-backpropagation`,
+    `reverse-mode-autodiff`, `autograd-engine-internals`, `neural-nets-from-scratch`,
+    `vectorized-backends`, `webgpu-compute-shaders`, placed on rows 6 to 10 with no `art`
+    field so tiles render as flat module-color blocks until art is made).
 
 ### 11.4 The device contract
 
@@ -1654,11 +1663,20 @@ specified, because a parallel kernel cannot promise an order. PyTorch documents 
 result as undefined. `put_add` takes every value, and in a bool buffer its sum is a
 logical or. `unary` writes a bool destination for the operation `isnan`, as `binary`
 does for a comparison; `bitwise_and`, `bitwise_or`, `bitwise_xor`, and `bitwise_not`
-are the operations of `&`, `|`, `^`, and `~` on int64. Known to
-be hard for a WGSL backend, to settle in 11.9: positions and indices are int64 and WGSL
-has 32-bit integers; `put_add` with repeated positions races; an in-place `binary` binds
-one buffer as input and output; `read` and `download` are readbacks, and indexing with
-tensors reads two elements per index tensor for its bounds check.
+are the operations of `&`, `|`, `^`, and `~` on int64.
+
+**Settled WGSL design (2026-12-02, `libraries/backends/backends.py`, section 11.9).**
+`WebGPUDevice` supports `(float32, int64, bool)` as 4-byte storage elements (`f32`, `i32`,
+and `u32` holding `0u`/`1u`; `float64` is unsupported), up to `_MAX_DIMS = 8` dimensions
+packed into a storage `Meta` struct of little-endian `u32` words. In-place aliasing
+(`dst.buffer` equal to a read buffer) is resolved inside `_dispatch` by copying each
+aliased read buffer to a temporary GPU storage buffer (`copy_buffer_to_buffer`) before
+binding so one buffer is never bound both read-only and read-write in a compute pass.
+`reduce` runs one thread per output element (looping over reduced axes inside the shader,
+race-free). `put_add` is race-free via atomics: `atomicAdd` for `i32`, `atomicOr` for
+`bool` (`u32`), and an `atomicCompareExchangeWeak` compare-and-swap loop over
+`atomic<u32>` bitcasts for `f32`. `read` and `download` increment `readbacks` and
+`_dispatch` increments `dispatches`, so host-GPU sync stalls are directly measurable.
 
 ### 11.5 Track `dyad` Dyad: A Tensor Library (order 310)
 
@@ -1953,110 +1971,132 @@ same sequence as input but shifted"). The judge's oracles are central difference
 
 | order | id | title | diff | builds |
 |---|---|---|---|---|
-| 10 | `gradient-checker` | A Gradient Checker | medium 1 | `numeric_grad(f, x, h)` by central differences and `rel_error`; judged by accepting a correct derivative and rejecting planted wrong ones |
-| 20 | `affine-tanh-backward` | Backward Through an Affine Layer and `tanh` | medium 1 | `forward` with a cache and `backward` for `h = tanh(x @ W + b)`, batched; the derivation goes numbers, indices, matrix form |
-| 30 | `softmax-xent-backward` | Softmax Cross-Entropy from Logits | medium 1 | a stable forward and `(p - onehot) / N` |
-| 40 | `rnn-step-backward` | One RNN Step | medium 2 | `step_forward` and `step_backward` for an embedding input, returning parameter gradients and the gradient of the previous state; `np.add.at` for repeated token ids |
-| 50 | `bptt` | Backpropagation Through Time | medium 3 | the unrolled forward and backward over `T` steps: shared weights accumulate, each state has two gradient paths |
-| 60 | `gradient-norms-and-clipping` | Vanishing, Exploding, and Clipping | medium 2 | the norm of the state gradient `k` steps back for several scales of the recurrent matrix, from the learner's own backward pass; clipping by global norm |
-| 70 | `rnn-memorize` | Train It: Memorize a Sequence | medium 2 | Adam and a training loop that drives the loss on a short sequence (the input shifted by one) near zero, then generates the sequence from its first token (milestone) |
-| 80 | `lstm-step-backward` | An LSTM Cell by Hand | hard 1 | forward and backward of one LSTM step; the norms of lesson 60 rerun on the cell path (further) |
+| 10 | `gradient-checker` | A Gradient Checker | medium 1 | `numeric_grad`, `rel_error`, `check_grad` by central differences in float64; judged by accepting a correct derivative and rejecting planted wrong ones |
+| 20 | `affine-tanh-backward` | Backward Through an Affine Layer and `tanh` | medium 1 | `affine_forward`/`backward`, `tanh_forward`/`backward`, and `affine_tanh_forward`/`backward`, batched |
+| 30 | `softmax-xent-backward` | Softmax Cross-Entropy from Logits | medium 2 | `softmax`, `log_softmax`, and `softmax_cross_entropy_forward`/`backward` with stable log-sum-exp and `(p - onehot) / N` |
+| 40 | `rnn-step-backward` | One RNN Step | medium 2 | `embedding_forward`/`backward` (`np.add.at` for repeated token ids) and `rnn_step_forward`/`backward` |
+| 50 | `bptt` | Backpropagation Through Time | medium 3 | `rnn_forward`, `rnn_backward`, and `rnn_loss_and_grads`: unrolled over `T` steps with shared weight accumulation and two gradient paths per hidden state |
+| 60 | `gradient-norms-and-clipping` | Vanishing, Exploding, and Clipping | medium 2 | `global_grad_norm`, `clip_grad_norm` (PyTorch's `total_norm + 1e-6`), and `rnn_state_grad_norms` |
+| 70 | `rnn-memorize` | Train It: Memorize a Sequence | medium 2 | `Adam`, `train_rnn`, and `greedy_generate` (`init_rnn_params` given) driving loss near zero on a shifted sequence (milestone) |
+| 80 | `lstm-step-backward` | An LSTM Cell by Hand | hard 1 | `sigmoid`, `lstm_step_forward`/`backward` (gate order `[i, f, g, o]` matching `torch.nn.LSTMCell`), and `lstm_state_grad_norms` (further) |
 
-Mutants named for the group: the derivative checked one-sided; `dW` overwritten at each
-step instead of accumulated; the state path `dh_next` dropped; `h_t` in place of
-`h_{t-1}` in the recurrent gradient; a plain indexed `+=` on the embedding gradient; the
-mean taken in the loss and not in the gradient; clipping each array by its own norm.
+**As built (`libraries/backprop/backprop.py`, 8 lessons, reviewed cold and fixed).**
+Parameter dicts share the keys of `dyad-forward-pass` (`E`, `W`, `U`, `b`, `V`, `c`).
+Each forward/backward pair exchanges an opaque cache consumed only within its own lesson,
+so reference pieces can replace learner pieces cleanly. `softmax-xent-backward` was scored
+`medium 2` on authoring. Mutants cover one-sided finite differences, overwriting `dW`
+instead of accumulating, dropping `dh_next`, using `h_t` in place of `h_{t-1}`, plain
+indexed `+=` on embedding gradients, omitting `1/N` in the cross-entropy gradient, and
+per-array norm clipping.
 
 ### 11.7 Track `nabla` Nabla: An Autodiff Engine (order 330)
 
-Chain `nabla`, `fw` python, `libraries = ["dyad"]`. `nabla.Tensor` holds a `dyad` tensor
-in `data`, with `requires_grad`, `grad`, `grad_fn`, and `is_leaf`. A `Function` is the
-backward node of one operation, with `next_edges` of `(node, input_nr)`; backward
-formulas are written with `nabla` operations, so lesson 60 of the next module needs no
-rewrite. The API is PyTorch's.
+Chain `nabla`, `fw` python, `libraries = ["dyad"]`. `nabla.Tensor` wraps a `dyad` tensor
+in `data`, with `requires_grad`, `grad`, `grad_fn`, `output_nr`, and `is_leaf`. Backward
+`Node`s live separately from `Tensor` and hold `next_edges` of `Edge(function, input_nr)`
+and `input_metadata` of `InputMetadata(shape, dtype, device)`. Backward formulas are
+written with differentiable `nabla` operations so `create_graph=True` in `nabla-internals`
+works with no rewrite of earlier ops. The API is PyTorch's.
 
 | order | id | title | diff | builds |
 |---|---|---|---|---|
-| 10 | `nabla-graph-recording` | Recording the Graph | medium 2 | `Tensor`, `Function`, edges with input slots, `requires_grad` propagation, leaves; `add` and `mul`; judged on the graph's structure |
-| 20 | `nabla-first-backward` | The First `backward()` | medium 2 | the seed gradient, a walk down one chain, accumulation into a leaf's `grad`, the scalar-output rule |
-| 30 | `nabla-fan-out` | Fan-Out and Order | medium 3 | a topological order; contributions to one node summed before it runs; `x * x` and a diamond |
-| 40 | `nabla-gradcheck` | `gradcheck` | medium 2 | finite differences over tensor inputs in float64; judged against planted wrong backward functions |
-| 50 | `nabla-broadcast-arith` | Arithmetic and Un-Broadcasting | medium 3 | `add`, `sub`, `neg`, `mul`, `div` with broadcast operands; `sum_to` first inside two formulas, then once in the engine, where PyTorch does it |
-| 60 | `nabla-pow-exp-log` | Powers, `exp`, and `log` | medium 1 | `pow` with a scalar and a tensor exponent, `sqrt`, `exp`, `log`, and their values at the edges of the domain |
-| 70 | `nabla-shape-ops` | Shape Operations | medium 2 | `reshape`, `view`, `permute` (the inverse permutation), `transpose`, `squeeze`, `unsqueeze`, `expand` |
-| 80 | `nabla-sum-mean` | `sum` and `mean` | medium 2 | reductions with `dim` and `keepdim`; the reduced axes go back before the expand |
-| 90 | `nabla-max-relu-where` | `max`, `relu`, and `where` | medium 3 | `amax` (ties share), `max(dim)` (the index takes all), `relu` at zero, `maximum`, `where`, `masked_fill`; comparisons carry no gradient |
-| 100 | `nabla-matmul` | `matmul` | medium 3 | 2-D, batched with broadcast batch axes, and 1-D operands |
-| 110 | `nabla-indexing` | Indexing | hard 1 | slices (the gradient is written into zeros), integer-tensor indexing and `gather` (accumulating writes; the embedding gradient) |
-| 120 | `nabla-cat-stack-split` | `cat`, `stack`, and Nodes with Several Outputs | medium 3 | `cat` and `stack`; `split` and `unbind` as one node with several outputs, which is what `input_nr` is for |
-| 130 | `nabla-nonlinear-losses` | Nonlinearities and Stable Losses | medium 3 | `tanh`, `sigmoid`, `logsumexp`, `log_softmax`, `cross_entropy`, composed and as single functions; where the composed form loses precision |
-| 140 | `nabla-custom-function` | Custom Functions | medium 2 | the public `Function` API with `forward`, `backward`, and `save_for_backward`; a new operation that passes the learner's `gradcheck` |
-| 150 | `nabla-rnn-backward` | The RNN, Forward Only | medium 3 | the RNN of `backprop-by-hand` written as a forward pass; `backward()` matches the hand-derived gradients and PyTorch, and the model trains (milestone) |
+| 10 | `nabla-graph-recording` | Recording the Graph | medium 2 | `Node`, `AccumulateGrad`, `_make_edge`, `Tensor`, `AddBackward`, `MulBackward`; graph structure and `requires_grad` propagation |
+| 20 | `nabla-first-backward` | The First `backward()` | medium 2 | `AccumulateGrad.apply`, `AddBackward.apply`, `MulBackward.apply`, `Engine`, `Engine._run_chain`, `Tensor.backward` |
+| 30 | `nabla-fan-out` | Fan-Out and Order | medium 3 | `topo_sort` and `Engine._run_topo` (extends `Engine.backward`): contributions to one node summed before it runs |
+| 40 | `nabla-gradcheck` | `gradcheck` | medium 3 | `numerical_grad` and `gradcheck` in float64; judged against planted wrong backward functions |
+| 50 | `nabla-broadcast-arith` | Arithmetic and Un-Broadcasting | medium 3 | `SumToSizeBackward`, `sum_to_size`, `NegBackward`, `SubBackward`, `DivBackward`, and central un-broadcasting in `Engine._run_topo` |
+| 60 | `nabla-pow-exp-log` | Powers, `exp`, and `log` | medium 2 | `PowScalarBackward`, `PowTensorBackward`, `SqrtBackward`, `ExpBackward`, `LogBackward` and domain-edge handling |
+| 70 | `nabla-shape-ops` | Shape Operations | medium 2 | `ViewBackward`, `PermuteBackward`, `ExpandBackward`, and `reshape`, `view`, `permute`, `transpose`, `squeeze`, `unsqueeze`, `expand` |
+| 80 | `nabla-sum-mean` | `sum` and `mean` | medium 2 | `_expand_reduced_grad`, `SumBackward`, `MeanBackward`, `Tensor.sum`, `Tensor.mean` |
+| 90 | `nabla-max-relu-where` | `max`, `relu`, and `where` | medium 3 | `AmaxBackward`, `MaxDimBackward`, `MaximumBackward`, `ReluBackward`, `WhereBackward`, `amax`, `max`, `maximum`, `relu`, `where` |
+| 100 | `nabla-matmul` | `matmul` | medium 3 | `MatmulBackward`, `matmul`, `Tensor.__matmul__` (2-D, batched broadcast, and 1-D operands) |
+| 110 | `nabla-indexing` | Indexing | medium 3 | `SliceBackward`, `IndexBackward`, `GatherBackward`, `Tensor.__getitem__`, `Tensor.gather` |
+| 120 | `nabla-cat-stack-split` | `cat`, `stack`, and Nodes with Several Outputs | medium 3 | `CatBackward`, `StackBackward`, `SplitBackward`, `UnbindBackward`, `cat`, `stack`, `split`, `unbind` (`input_nr` multi-output nodes) |
+| 130 | `nabla-nonlinear-losses` | Nonlinearities and Stable Losses | medium 3 | `TanhBackward`, `SigmoidBackward`, `LogSumExpBackward`, `LogSoftmaxBackward`, `CrossEntropyBackward`, `tanh`, `sigmoid`, `logsumexp`, `log_softmax`, `cross_entropy` |
+| 140 | `nabla-custom-function` | Custom Functions | medium 2 | `FunctionContext`, `CustomFunctionNode`, and the public `Function` API (`forward`, `backward`, `save_for_backward`) |
+| 150 | `nabla-rnn-backward` | The RNN, Forward Only | medium 2 | `rnn_forward`, `rnn_loss`, and `train_rnn_sgd` (`init_rnn_params` given): `backward()` matches hand-derived RNN gradients and PyTorch (milestone) |
+
+**As built (`libraries/nabla/nabla.py`, orders 10 to 150, 15 lessons, reviewed cold and
+fixed).** Pure Python on provided `dyad` (no NumPy or PyTorch). Central un-broadcasting
+(`sum_to_size`) runs once in the engine against `node.input_metadata`. Five difficulties
+were adjusted on authoring (`nabla-gradcheck` medium 3, `nabla-pow-exp-log` medium 2,
+`nabla-indexing` medium 3, `nabla-rnn-backward` medium 2).
 
 ### 11.8 Track `nabla-internals` Nabla: Inside a Real Engine (order 340)
 
-Continues chain `nabla`.
+Continues chain `nabla` (chain orders 160 to 270 in `libraries/nabla/chain.toml`).
 
 | order | id | title | diff | builds |
 |---|---|---|---|---|
-| 10 | `nabla-ready-queue` | Dependency Counts and the Ready Queue | hard 1 | PyTorch's scheduler: count each node's incoming edges, run a node when its count reaches zero, newest first; input buffers; a chain of 10,000 nodes with no recursion |
-| 20 | `nabla-graph-lifetime` | The Graph's Lifetime | medium 3 | saved tensors freed after `backward`, `retain_graph`, the error on a second pass, `grad` accumulating across calls |
-| 30 | `nabla-no-grad-detach` | `no_grad` and `detach` | medium 2 | `no_grad`, `enable_grad`, `detach`, `requires_grad_`, the leaf rules |
-| 40 | `nabla-version-counters` | In-Place Writes and Version Counters | hard 1 | saved tensors record the storage version; a stale one raises PyTorch's error; in-place on a leaf that requires grad is refused; in-place on a non-leaf replaces its `grad_fn` |
-| 50 | `nabla-grad-function` | `nabla.grad` | medium 3 | gradients of chosen outputs with respect to chosen inputs, `grad_outputs` for non-scalars, `allow_unused`, the graph pruned to what reaches the inputs |
-| 60 | `nabla-create-graph` | Gradients of Gradients | hard 1 | `create_graph`; a second derivative; a Hessian-vector product checked against differences of the gradient |
-| 70 | `nabla-hooks` | Hooks and `retain_grad` | medium 2 | `register_hook` on a tensor; `retain_grad` written as a hook |
-| 80 | `nabla-forward-mode` | Forward Mode | medium 3 | dual tensors and Jacobian-vector products for a set of operations; `jvp(f, x, v)` equals the gradient dotted with `v`; forward over reverse (further) |
-| 90 | `nabla-modules-optimizers` | Parameters, Modules, and Optimizers | medium 2 | `Parameter`, `Module` with `parameters()` and `to(device)`, `Linear`, `Embedding`, SGD with momentum, Adam, `zero_grad` |
-| 100 | `nabla-training-loop` | Truncated Backpropagation and Clipping | medium 2 | a state carried across chunks with `detach`, `clip_grad_norm_`, a loop that reproduces the hand-written training run step for step |
-| 110 | `nabla-gated-cells` | A GRU and an LSTM for Free | medium 3 | both cells as forward passes; gradients match PyTorch; each trains with no backward code (milestone) |
+| 10 | `nabla-ready-queue` | Dependency Counts and the Ready Queue | hard 1 | `InputBuffer`, `ReadyQueue`, `compute_dependencies`, `Engine._run_ready_queue` (extends `Engine.backward`): iterative newest-first scheduling up to 10,000 nodes |
+| 20 | `nabla-graph-lifetime` | The Graph's Lifetime | medium 2 | `Node.release_variables`, `retain_graph`, freed-graph error on a second pass (extends `Node.saved_tensors`, `Engine._run_ready_queue`) |
+| 30 | `nabla-no-grad-detach` | `no_grad` and `detach` | medium 2 | `is_grad_enabled`, `set_grad_enabled`, `no_grad`, `enable_grad`, `Tensor.detach`, `Tensor.requires_grad_` |
+| 40 | `nabla-version-counters` | In-Place Writes and Version Counters | hard 1 | `_check_inplace`, `FillBackward`, `CopyBackward`, `add_`, `mul_`, `fill_`, `zero_`, `copy_` (extends `Node.save_for_backward`, `Node.saved_tensors`) |
+| 50 | `nabla-grad-function` | `nabla.grad` | medium 3 | `_needed_nodes` graph pruning and `grad` with `grad_outputs` and `allow_unused` (extends `Engine._run_ready_queue`) |
+| 60 | `nabla-create-graph` | Gradients of Gradients | hard 1 | `hvp`, `gradgradcheck`, and `create_graph=True` (extends `AccumulateGrad.apply`, `Tensor.backward`) |
+| 70 | `nabla-hooks` | Hooks and `retain_grad` | medium 2 | `HookHandle`, `_apply_hooks`, `Tensor.register_hook`, `Tensor.retain_grad` (extends `Engine._run_ready_queue`) |
+| 80 | `nabla-forward-mode` | Forward Mode | medium 3 | `DualTensor`, `jvp`, and forward-over-reverse (further) |
+| 90 | `nabla-modules` | Parameters and Modules | medium 2 | `Parameter`, `Module` (`parameters()`, `to()`), `Linear`, `Embedding` |
+| 100 | `nabla-optimizers` | Optimizers: SGD and Adam | medium 2 | `Optimizer`, `SGD` (with momentum), `Adam`, `zero_grad` |
+| 110 | `nabla-training-loop` | Truncated Backpropagation and Clipping | medium 2 | `clip_grad_norm_`, `RNNLanguageModel`, `train_truncated_bptt` with `detach` across chunks |
+| 120 | `nabla-gated-cells` | A GRU and an LSTM for Free | medium 3 | `GRUCell`, `LSTMCell`, and `train_gated_lm`: both cells train with no new backward code (milestone) |
+
+**As built (`libraries/nabla/nabla.py`, orders 160 to 270, 12 lessons, reviewed cold and
+fixed).** The planned `nabla-modules-optimizers` lesson was split into `nabla-modules`
+(order 90) and `nabla-optimizers` (order 100) to stay within the size budget of 11.2,
+moving `nabla-training-loop` to 110 and `nabla-gated-cells` to 120 (12 lessons total).
+`nabla-graph-lifetime` was scored `medium 2`.
 
 ### 11.9 Track `dyad-backends` Dyad Backends (order 350)
 
-Chain `backends`, `libraries = ["dyad"]`. A backend is a file that registers a device
-with the provided `dyad`. Lessons 60 to 100 have `requires = "webgpu"`.
+Chain `backends`, `libraries = ["dyad"]` (lesson 100 adds `"nabla"`). A backend is a file
+that registers a device with the provided `dyad`. Lessons 60 to 100 have
+`requires = "webgpu"`.
 
 | order | id | title | diff | builds |
 |---|---|---|---|---|
-| 10 | `backend-numpy-memory` | A Second Device: Memory and Copies | medium 2 | a device whose buffers are flat NumPy arrays; `copy` and `fill` by computing every storage position at once from the strides |
-| 20 | `backend-numpy-elementwise` | Vectorized Elementwise Kernels | medium 2 | `unary`, `binary`, `where` |
-| 30 | `backend-numpy-reduce-matmul` | Vectorized Reductions and `matmul` | medium 3 | `reduce` into a stride-0 destination; `matmul` |
-| 40 | `backend-numpy-positions` | `take`, `put`, `put_add`, and Conformance | medium 2 | the position kernels; the whole `dyad` test battery passes on the new device |
-| 50 | `backend-fast-paths` | Fast Paths | hard 1 | contiguous operands skip the position arrays; axes merged where every operand allows it; judged by speed against the plain kernels |
-| 60 | `backend-webgpu-memory` | GPU Buffers | medium 3 | an adapter and a device, storage buffers, upload and readback, the dtypes the GPU has |
-| 70 | `backend-webgpu-binary` | The First Compute Shader | hard 1 | a strided, broadcast `binary` kernel in WGSL with the shape and strides passed as data |
-| 80 | `backend-webgpu-templates` | One Shader per Operation | hard 1 | `unary`, comparisons, `where`, `copy`, and `fill` from one WGSL template; pipelines cached by operation |
-| 90 | `backend-webgpu-reduce-matmul` | Reductions and `matmul` on the GPU | hard 2 | both kernels in WGSL |
-| 100 | `backend-webgpu-training` | Training on the GPU | hard 1 | the position kernels; where a readback forces a wait; `nabla` trains the RNN on `webgpu` with no change to `nabla` (milestone) |
+| 10 | `backend-numpy-memory` | A Second Device: Memory and Copies | medium 2 | `_view_positions`, `NumpyDevice` (`allocate`, `upload`, `download`, `read`, `write`, `fill`, `copy`) on flat NumPy buffers |
+| 20 | `backend-numpy-elementwise` | Vectorized Elementwise Kernels | medium 2 | `_np_unary`, `_np_binary`, `NumpyDevice.unary`, `NumpyDevice.binary`, `NumpyDevice.where` |
+| 30 | `backend-numpy-reduce-matmul` | Vectorized Reductions and `matmul` | medium 3 | `NumpyDevice.reduce` into a stride-0 destination and `NumpyDevice.matmul` |
+| 40 | `backend-numpy-positions` | `take`, `put`, `put_add`, and Conformance | medium 2 | `NumpyDevice.take`, `put`, `put_add`, and full `dyad` conformance on `"numpy"` |
+| 50 | `backend-fast-paths` | Fast Paths | hard 1 | `is_contiguous`, `coalesce_axes`, `as_numpy_view`, and `FastNumpyDevice` (subclasses `NumpyDevice`; judged by speed against the plain kernels) |
+| 60 | `backend-webgpu-memory` | GPU Buffers | medium 3 | `WebGPUDevice` (`_ensure_device`, `allocate`, `upload`, `download`, `read`, `write`) over 4-byte GPU storage buffers (`float32`, `int64`, `bool`) |
+| 70 | `backend-webgpu-binary` | The First Compute Shader | hard 1 | `_pack_strided_meta`, `_wgsl_binary_expr`, `_wgsl_binary_source`, `WebGPUDevice._get_pipeline`, `_dispatch` (with GPU-side aliasing copy), `binary` |
+| 80 | `backend-webgpu-templates` | One Shader per Operation | hard 1 | `_wgsl_fill_source`, `_wgsl_copy_source`, `_wgsl_unary_source`, `_wgsl_where_source`, and cached `fill`, `copy`, `unary`, `where` kernels |
+| 90 | `backend-webgpu-reduce-matmul` | Reductions and `matmul` on the GPU | hard 2 | `_wgsl_reduce_source` (one thread per output element), `reduce`, `_wgsl_matmul_source`, `matmul` |
+| 100 | `backend-webgpu-training` | Training on the GPU | hard 1 | `_wgsl_take_source`, `_wgsl_put_source`, `_wgsl_put_add_source` (atomics and f32 CAS loop), `take`/`put`/`put_add`, and `train_rnn_on_device` running unmodified `nabla` on `webgpu` (milestone) |
+
+**As built (`libraries/backends/backends.py`, 10 lessons, reviewed cold and fixed).** Zero
+`extends` or hand-off lines: `FastNumpyDevice` subclasses `NumpyDevice` in lesson 50,
+re-registering `"numpy"` while keeping `NumpyDevice` intact as the plain baseline for speed
+comparisons. `wgpu`, `struct`, `array`, and `nabla` are pruned automatically by
+`chain.py` from earlier lessons that do not reference them. The WGSL backend settles every
+item flagged in 11.4 (see the "Settled WGSL design" paragraph there): 4-byte `f32`/`i32`/`u32`
+elements, 8-axis `Meta` structs, GPU-side aliasing copies in `_dispatch`, race-free
+one-thread-per-output reductions, atomic `put_add` (`atomicAdd`, `atomicOr`, and an `f32`
+CAS loop), and `readbacks`/`dispatches` counters.
 
 ### 11.10 Order of work
 
-1. This section and the research notes.
+1. This section and the research notes. Done.
 2. The complete reference `dyad` with the `python` device, checked against PyTorch by a
-   differential battery. Its interface is then the contract of 11.4.
-3. Platform items 1 to 5 and 9 of 11.3.
+   differential battery. Its interface is then the contract of 11.4. Done.
+3. Platform items 1 to 5 and 9 of 11.3. Done.
 4. `dyad` lessons 10 to 50 (first cut), then a stop for the owner's review. Done.
 5. The rest of `dyad`; `backprop-by-hand`; the reference `nabla`, then its two modules;
-   `dyad-backends` with platform item 6; items 7, 8, 10, and 11 along the way.
+   `dyad-backends` with platform item 6; items 7, 8, 10, and 11 along the way. Done.
 
-**State on 2026-11-30.** Branch `build-from-scratch`, local only. Steps 1 to 4 are done,
-and so are platform items 1 to 5, 7 to 9, and the banners of item 11. `dyad` was re-cut
-to the size budget of 11.2 and has 30 lessons. Orders 10 to 225 (24 lessons) are
-written, reviewed cold, and fixed. Of the rest: `dyad-gather` and `dyad-index-put`
-validate but their author was stopped before reporting, so they are unchecked;
-`dyad-scatter` is a scaffold that does not validate; `dyad-join-split` lacks the fixes
-from its review; `dyad-devices` and `dyad-forward-pass` are not written. The full gate
-(every problem, the Rust and front-end suites) has not been rerun since the pilot. No
-other module is started. Platform items 6 and 10 and the skills of item 11 are open.
-
-Next, in order: finish orders 230 to 250 (the pending points are in
-`PROBLEM_PROCESS.md` section 9.3); write 260 and 270; one more cold review and its
-fixes; the full gate and a look at the lessons in the app on a throwaway content root;
-then step 5's other modules, each cut to the size budget when its reference library
-exists.
-
-The spec paragraphs of 11.6 to 11.9 are the tables above until the reference libraries
-exist; each module's paragraphs are written before its first batch.
+**State on 2026-12-02.** Branch `build-from-scratch`, local only. All five modules of the
+"From Scratch" area (75 lessons across four chains: `dyad` 30, `backprop-by-hand` 8,
+`nabla` 15, `nabla-internals` 12, `dyad-backends` 10) are authored, reviewed cold, and
+fixed, with all four reference libraries passing their differential test batteries and
+prefix checks. All eleven platform items of 11.3 are complete: all five desert banners are
+shipped (`AWAITING_SCENE` is empty), all four interactive figures (`strided-address`,
+`odometer-loop`, `ready-queue-backward`, `rnn-gradient-paths`) are built and registered,
+and nine From Scratch skills (`skills/*.toml`, rows 6 to 10) cover all 75 lessons cleanly.
+Two known intentional holdouts remain: `uv lock --project python` for the `webgpu` extra
+awaits network access, and skill art for the nine From Scratch skills is omitted per owner
+instruction.
 
 ### 11.11 Decisions
 

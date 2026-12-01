@@ -1,0 +1,21 @@
+id = "tensor-kernels"
+title = "Full Stride"
+name = "Tensor Kernels"
+summary = "Broadcasting, reshapes, dtypes, elementwise kernels, in-place overlap checks, reductions, and batched matrix multiplication."
+color = "#b92836"
+requires = ["strided-views"]
+problems = [
+    "dyad-expand-broadcast",
+    "dyad-view-reshape",
+    "dyad-dtypes",
+    "dyad-elementwise",
+    "dyad-comparisons",
+    "dyad-masks",
+    "dyad-overlap",
+    "dyad-inplace",
+    "dyad-reductions",
+    "dyad-argmax",
+    "dyad-matmul",
+]
+row = 7
+x = 280

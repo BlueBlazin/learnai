@@ -781,36 +781,23 @@ Abbreviate `uv run --project python --extra jax --extra mlx --extra models --ext
 Findings ranked most serious first. For each: the lesson, what is wrong, the evidence (the input, the code, or the sentence), and the smallest fix. Use these kinds: WRONG (a false statement or a wrong expected value), HOLE (a wrong solution accepted; include the code), UNFAIR (a correct solution rejected), SILENT (tested but not stated), UNCLEAR (you had to guess), TEACHING (breaks a rule of the course or teaches poorly), STYLE. Then: how long each lesson took you and how many submits; whether you would keep the difficulty labels; the three things you would change first; what you did not check.
 ```
 
-### 9.3 Open points for `dyad` orders 230 to 270 (2026-11-30)
+### 9.3 Completion record for From Scratch (2026-12-02)
 
-The batch that moves `dyad-gather`, `dyad-index-put`, `dyad-scatter`, and
-`dyad-join-split` onto the 30-lesson cut was stopped part way. What it still owes, from
-the library engineer's pass and the cold review of orders 200 to 250:
+All pending `dyad` points from 2026-11-30 (orders 230 to 270: `dyad-gather`,
+`dyad-index-put`, `dyad-scatter`, `dyad-join-split`, `dyad-devices`, and
+`dyad-forward-pass`) and all five modules of the "From Scratch" area (`dyad` 30,
+`backprop-by-hand` 8, `nabla` 15, `nabla-internals` 12, `dyad-backends` 10; 75 lessons
+total) have been authored, reviewed cold, and fixed.
 
-- `dyad-index-put` centers on `Tensor.index_put_(indices, values, accumulate=False)`.
-  When an index repeats, a plain write keeps one of the values and which one is not
-  specified (the `put` contract of `CURRICULUM.md` 11.4), so no case may require
-  last-wins, of the kernel or of a method; an accumulating write adds them all.
-- `dyad-scatter` owns `_scatter`, `scatter_`, `scatter_add_`, and `index_add_`. A case
-  must reject an `index_add_` that broadcasts a `source` of size 1 off `dim` (PyTorch
-  raises). The editorial's quoted line from `ScatterGatherChecks.h` must match the
-  source (`index.numel() == 0`).
-- `dyad-gather`: a case with an index on another device (`dc.opaque_device`); the rule
-  for which error `index_select` raises out of range (`RuntimeError` on axis 1 of two or
-  more axes or for an empty tensor, else `IndexError`).
-- `dyad-join-split`: a case that rejects off-`dim` sizes compared by their product only;
-  the label rescored (the reviewer scored medium 3).
-- Every mutant overlay of these four lessons rebuilt on the current reference;
-  `dyad-scatter` added to `core` in `problems/dyad/track.toml`.
-- `dyad-devices`: `rand` and `randn` are given there; the `to` docstring is to be reread;
-  an index tensor on another device raises in `dyad` where PyTorch moves a CPU index:
-  decide there whether to match.
-- `dyad-forward-pass` owns `Tensor.logsumexp`, `rnn_language_model_logits`, and
-  `rnn_language_model_loss`. Float32 logits differ from PyTorch's by up to 1.6e-5, so
-  they are judged relative to the largest logit.
-- Known leftovers in finished lessons: five statements a little over 1,500 words
-  (`dyad-index-views`, `dyad-elementwise`, `dyad-inplace`, `dyad-reductions`,
-  `dyad-matmul`); differences from PyTorch still open (`x[mask] = ` a one-element view
-  of `x`; `fill_(tensor(nan))` on int64; a Python int outside int64 beside a tensor;
-  `x[..., 0, ..., 1]`; data ragged in both depth and length); the editorial of
+What remains intentionally open or documented as known leftovers:
+
+- Known minor leftovers from earlier finished `dyad` batches: five statements a little over
+  1,500 words (`dyad-index-views`, `dyad-elementwise`, `dyad-inplace`, `dyad-reductions`,
+  `dyad-matmul`); three documented differences from PyTorch where `dyad` raises instead of
+  matching (`x[mask] = ` a one-element view of `x`, `fill_` of int64 from a tensor holding
+  `nan`, and an index tensor on another device); `x[..., 0, ..., 1]`, a Python int outside
+  int64 beside a tensor, and data ragged in both depth and length; and the editorial of
   `dyad-index-masks` was not checked against PyTorch's source.
+- Two intentional platform holdouts recorded in `CURRICULUM.md` 11.3 and 11.10: `uv lock
+  --project python` for the `webgpu` extra awaits network access, and skill art for the
+  nine From Scratch skills is omitted per owner instruction.

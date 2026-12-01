@@ -1,0 +1,15 @@
+id = "webgpu-compute-shaders"
+title = "Full Sail"
+name = "WebGPU Compute Shaders"
+summary = "WGSL compute shaders for strided ops, reductions, matmul, and atomic scatters that train unmodified nabla models on the GPU."
+color = "#e9c411"
+requires = ["vectorized-backends", "neural-nets-from-scratch"]
+problems = [
+    "backend-webgpu-memory",
+    "backend-webgpu-binary",
+    "backend-webgpu-templates",
+    "backend-webgpu-reduce-matmul",
+    "backend-webgpu-training",
+]
+row = 10
+x = 500

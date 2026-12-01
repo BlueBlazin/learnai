@@ -1,0 +1,18 @@
+id = "manual-backpropagation"
+title = "By Hand"
+name = "Manual Backpropagation"
+summary = "Gradients derived on paper, checked by finite differences, and unrolled through time to train an RNN and inspect an LSTM."
+color = "#d14e15"
+requires = []
+problems = [
+    "gradient-checker",
+    "affine-tanh-backward",
+    "softmax-xent-backward",
+    "rnn-step-backward",
+    "bptt",
+    "gradient-norms-and-clipping",
+    "rnn-memorize",
+    "lstm-step-backward",
+]
+row = 6
+x = 720

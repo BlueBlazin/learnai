@@ -1,0 +1,21 @@
+id = "strided-views"
+title = "Flat Ground"
+name = "Strided Views"
+summary = "Flat storage underneath, and every view, slice, permutation, and window built from an offset, a shape, and strides."
+color = "#b92836"
+requires = []
+problems = [
+    "dyad-device-memory",
+    "dyad-storage-and-strides",
+    "dyad-from-nested-lists",
+    "dyad-index-views",
+    "dyad-write-element",
+    "dyad-index-newaxis",
+    "dyad-permute-squeeze",
+    "dyad-strided-loop",
+    "dyad-factories",
+    "dyad-contiguity",
+    "dyad-as-strided",
+]
+row = 6
+x = 280

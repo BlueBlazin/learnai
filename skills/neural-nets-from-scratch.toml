@@ -1,0 +1,16 @@
+id = "neural-nets-from-scratch"
+title = "All of a Piece"
+name = "Neural Nets from Scratch"
+summary = "Hooks, forward-mode dual numbers, modules, optimizers, truncated BPTT, and GRU and LSTM cells trained with no new backward code."
+color = "#6d35bc"
+requires = ["autograd-engine-internals"]
+problems = [
+    "nabla-hooks",
+    "nabla-forward-mode",
+    "nabla-modules",
+    "nabla-optimizers",
+    "nabla-training-loop",
+    "nabla-gated-cells",
+]
+row = 9
+x = 720

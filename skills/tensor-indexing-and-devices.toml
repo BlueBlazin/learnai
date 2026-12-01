@@ -1,0 +1,18 @@
+id = "tensor-indexing-and-devices"
+title = "Any Ground"
+name = "Indexing and Devices"
+summary = "Tensor and mask indexing, gather, scatter, joining, device abstraction, and a full RNN forward pass on your own library."
+color = "#b92836"
+requires = ["tensor-kernels"]
+problems = [
+    "dyad-index-tensors",
+    "dyad-index-masks",
+    "dyad-gather",
+    "dyad-index-put",
+    "dyad-scatter",
+    "dyad-join-split",
+    "dyad-devices",
+    "dyad-forward-pass",
+]
+row = 8
+x = 280
