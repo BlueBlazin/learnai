@@ -234,6 +234,80 @@ def multi_output_input_nr(ctx):
         label="x.grad through 2-output node (3*2 + 4*5 = 26)",
     )
 
+    # Only slot 1 populated (slot 0 is None) must still execute node.apply.
+    received.clear()
+    x2 = nb.tensor(1.5, dtype=dd.float64, requires_grad=True)
+    node2 = PairSplitNode(x2)
+    out1_only = nb.Tensor(x2.data * 5.0, requires_grad=True, grad_fn=node2, output_nr=1)
+    y2 = out1_only * 4.0
+    y2.backward()
+    check.equal(
+        len(received),
+        1,
+        label="2-output node apply call count when only slot 1 receives a gradient",
+    )
+    check.that(
+        received[0][0] is None and received[0][1] is not None,
+        f"expected (None, 4.0) for slot-1-only backward, got {received[0]!r}",
+    )
+    check.allclose(
+        np.asarray([received[0][1]], dtype=np.float64),
+        np.asarray([4.0], dtype=np.float64),
+        rtol=1e-9,
+        atol=1e-9,
+        label="slot 1 gradient when slot 0 is None",
+    )
+    check.allclose(
+        np.asarray(x2.grad.tolist(), dtype=np.float64),
+        np.asarray(20.0, dtype=np.float64),
+        rtol=1e-9,
+        atol=1e-9,
+        label="x2.grad when only slot 1 is differentiated (4*5 = 20)",
+    )
+
+    # All-None seed gradient must skip node.apply completely.
+    received.clear()
+    x3 = nb.tensor(1.5, dtype=dd.float64, requires_grad=True)
+    node3 = PairSplitNode(x3)
+    out0_skip = nb.Tensor(x3.data * 2.0, requires_grad=True, grad_fn=node3, output_nr=0)
+    nb.Engine.backward([out0_skip], [None])
+    check.equal(
+        len(received),
+        0,
+        label="node.apply must not be called when all gradient slots are None",
+    )
+    check.that(x3.grad is None, "x3.grad must remain None when seed gradient is None")
+
+    # Direct backward on a root with output_nr=1 must seed slot 1, not slot 0.
+    received.clear()
+    x4 = nb.tensor(1.5, dtype=dd.float64, requires_grad=True)
+    node4 = PairSplitNode(x4)
+    out1_root = nb.Tensor(x4.data * 5.0, requires_grad=True, grad_fn=node4, output_nr=1)
+    out1_root.backward()
+    check.equal(
+        len(received),
+        1,
+        label="2-output node apply call count on direct out1.backward()",
+    )
+    check.that(
+        received[0][0] is None and received[0][1] is not None,
+        f"direct out1.backward() must seed slot 1 (None, 1.0), got {received[0]!r}",
+    )
+    check.allclose(
+        np.asarray([received[0][1]], dtype=np.float64),
+        np.asarray([1.0], dtype=np.float64),
+        rtol=1e-9,
+        atol=1e-9,
+        label="slot 1 seed for direct out1.backward()",
+    )
+    check.allclose(
+        np.asarray(x4.grad.tolist(), dtype=np.float64),
+        np.asarray(5.0, dtype=np.float64),
+        rtol=1e-9,
+        atol=1e-9,
+        label="x4.grad for direct out1.backward()",
+    )
+
 
 @case("deep chained diamonds stay linear in node evaluations")
 def deep_chained_diamonds(ctx):
@@ -350,13 +424,23 @@ def broadcast_shape_handoff(ctx):
     a = nb.tensor(a_v, dtype=dd.float64, requires_grad=True)
     b = nb.tensor(b_v, dtype=dd.float64, requires_grad=True)
     y = a + b
+    prev_grad = nb._grad_enabled
     try:
-        y.backward(nb.tensor(seed_v, dtype=dd.float64))
-    except NotImplementedError as exc:
-        # Hand-off line before nabla-broadcast-arith raises bare NotImplementedError.
-        if str(exc):
-            raise
-        return
+        try:
+            y.backward(nb.tensor(seed_v, dtype=dd.float64))
+        except NotImplementedError:
+            check.that(
+                nb._grad_enabled is True,
+                "_grad_enabled must be restored in a finally block even when backward raises",
+            )
+            return
+    finally:
+        nb._grad_enabled = prev_grad
+
+    check.that(
+        nb._grad_enabled is True,
+        "_grad_enabled must be restored to True after backward",
+    )
 
     # From nabla-broadcast-arith onward, un-broadcasting runs and must match PyTorch.
     at = torch.tensor(a_v, dtype=torch.float64, requires_grad=True)

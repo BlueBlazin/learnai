@@ -19,7 +19,7 @@
 
   <path d="M296 52 L392 98" fill="none" stroke="currentColor" stroke-width="1.5"/>
   <polygon points="397,101 392.5,94.8 389.5,100.6"/>
-  <text x="360" y="80" font-size="13" text-anchor="start" style="font-family: var(--figure-mono); fill: var(--figure-muted)">Edge(None, 0)</text>
+  <text x="368" y="76" font-size="13" text-anchor="start" style="font-family: var(--figure-mono); fill: var(--figure-muted)">Edge(None, 0)</text>
 
   <!-- Row 2: MulBackward and non-grad input b -->
   <rect x="116" y="104" width="140" height="46" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>

@@ -45,16 +45,22 @@ def worked_example(ctx):
         )
         check.that(t.grad is None, f"leaf tensor {name}: expected initial grad=None")
         check.equal(t.output_nr, 0, label=f"{name}.output_nr")
+        check.that(
+            t._retains_grad is False,
+            f"leaf tensor {name}: expected _retains_grad=False",
+        )
 
     p = x * w
     pt = xt * wt
     _assert_tensor_close(p, pt, "p = x * w")
     check.that(p.requires_grad is True, "p = x * w must have requires_grad=True")
     check.that(p.is_leaf is False, "p = x * w is a recorded output, so is_leaf must be False")
+    check.that(p._retains_grad is False, "p = x * w must initialize _retains_grad=False")
     check.that(
         isinstance(p.grad_fn, nb.MulBackward),
         f"p.grad_fn: expected MulBackward, got {type(p.grad_fn).__name__}",
     )
+    check.equal(p.grad_fn.num_inputs, 1, label="p.grad_fn.num_inputs")
     check.equal(len(p.grad_fn.next_edges), 2, label="len(p.grad_fn.next_edges)")
     acc_x = p.grad_fn.next_edges[0].function
     acc_w = p.grad_fn.next_edges[1].function
@@ -73,6 +79,10 @@ def worked_example(ctx):
         "recording an op must leave leaf grad_fn as None",
     )
     saved = p.grad_fn.saved_tensors
+    check.that(
+        isinstance(saved, tuple),
+        f"p.grad_fn.saved_tensors must return a tuple, got {type(saved).__name__}",
+    )
     check.equal(len(saved), 2, label="len(p.grad_fn.saved_tensors)")
     check.that(
         saved[0] is x and saved[1] is w,
@@ -87,6 +97,11 @@ def worked_example(ctx):
     check.that(
         isinstance(y.grad_fn, nb.AddBackward),
         f"y.grad_fn: expected AddBackward, got {type(y.grad_fn).__name__}",
+    )
+    check.equal(y.grad_fn.num_inputs, 1, label="y.grad_fn.num_inputs")
+    check.that(
+        isinstance(y.grad_fn.saved_tensors, tuple) and y.grad_fn.saved_tensors == (),
+        f"AddBackward must not save tensors (expected ()), got {y.grad_fn.saved_tensors!r}",
     )
     check.equal(len(y.grad_fn.next_edges), 2, label="len(y.grad_fn.next_edges)")
     check.that(
@@ -210,10 +225,19 @@ def node_and_make_edge(ctx):
     )
     check.that(n._freed is False, "Node._freed must start False")
     check.equal(n._hooks, {}, label="Node._hooks")
+    empty_saved = n.saved_tensors
+    check.that(
+        isinstance(empty_saved, tuple) and empty_saved == (),
+        f"fresh Node.saved_tensors must be () before save_for_backward, got {empty_saved!r}",
+    )
     check.raises(NotImplementedError, lambda: n.apply(a), label="Node.apply")
 
     n.save_for_backward(a, None, b)
     saved = n.saved_tensors
+    check.that(
+        isinstance(saved, tuple),
+        f"Node.saved_tensors must return a tuple, got {type(saved).__name__}",
+    )
     check.equal(len(saved), 3, label="len(saved_tensors)")
     check.that(
         saved[0] is a and saved[1] is None and saved[2] is b,

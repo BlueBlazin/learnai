@@ -151,8 +151,10 @@ class AccumulateGrad(Node):
         """Accumulate ``grad`` into ``self.variable.grad`` and return ``()``.
 
         When gradient recording is enabled (``create_graph=True`` in lesson
-        nabla-create-graph), accumulates out of place so the accumulated gradient
-        remains part of the graph. Otherwise accumulates in place without recording.
+        nabla-create-graph), accumulates differentiably out of place so the accumulated
+        gradient remains part of the graph. Otherwise accumulates into a non-grad
+        ``Tensor`` (in place on a detached clone or out of place) without mutating the
+        caller's gradient tensor.
         """
         if grad is None:
             return ()
@@ -453,7 +455,7 @@ class Tensor:
 
 
 # =====================================================================================
-# Tensor factories (given in lesson 10).
+# Tensor factories (given).
 # =====================================================================================
 
 # ---- nabla-graph-recording (given) ----
@@ -547,7 +549,7 @@ class MulBackward(Node):
     # ---- nabla-first-backward ----
 
     def apply(self, grad):
-        """Return ``(grad * b, grad * a)``."""
+        """Return ``(grad * b, grad * a)``, substituting ``None`` for any input edge with ``function is None``."""
         a, b = self.saved_tensors
         ga = grad * b if self.next_edges[0].function is not None else None
         gb = grad * a if self.next_edges[1].function is not None else None

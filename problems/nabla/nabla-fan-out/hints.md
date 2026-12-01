@@ -1,13 +1,13 @@
-For iterative post-order DFS in `topo_sort`, push `(node, False)` to explore a node and `(node, True)` to emit it after its children finish. When popping `(node, False)`, check `if node in visited: continue` first (because two paths in a diamond can push the same node before either pops it), mark it visited, push `(node, True)`, and then push each unvisited non-`None` `edge.function` as `(child, False)`. Reversing the collected post-order puts every consumer before its inputs.
+Think of the backward graph as a directed acyclic graph where edges point from each consumer node to its inputs. Reversing a post-order depth-first traversal places every consumer strictly before all of its inputs; drive the traversal with an explicit stack rather than recursion so graphs deeper than Python's call-stack limit still work.
 
 ---
 
-Think carefully about why `buffers[node]` is a list of length `node.num_inputs` indexed by `edge.input_nr`, rather than a single tensor per node. Single-output ops always have `num_inputs == 1` and `input_nr == 0`, while multi-output ops (such as `split` and `unbind` later) create one node with multiple input gradient slots.
+Think carefully about why each node's gradient buffer holds one slot per `node.num_inputs` indexed by `edge.input_nr`, rather than a single tensor per node. Single-output ops always have `num_inputs == 1` and `input_nr == 0`, while multi-output ops (such as `split` and `unbind` later) share one node across multiple output indices.
 
 ---
 
-Both root seeding and edge forwarding must **sum** into a slot when it is already non-`None` (`slots[slot] = g if slots[slot] is None else slots[slot] + g`). Overwriting drops one branch of `x * x`, a diamond, or a repeated root.
+To write iterative post-order DFS without recursion, push each node onto the stack in two phases: an unexpanded visit that marks the node visited, re-pushes it as ready to emit, and pushes any unvisited non-`None` children, followed by an emit phase that appends the node to the post-order list. Remember to re-check membership in the visited set when popping an unexpanded node, since two branches of a diamond can push the same node before either is processed. During the backward pass, both root seeding and edge forwarding must accumulate into a slot by adding whenever a tensor is already present rather than overwriting it.
 
 ---
 
-Check two edge cases in `Engine._run_topo`: keep the `_grad_enabled = False` guard inside `try / finally` (just like `_run_chain`), and check `if i < len(node.input_metadata) and g_in.shape != node.input_metadata[i].shape: raise NotImplementedError` before forwarding `g_in` to `buffers[edge.function]`.
+Check three edge cases in `Engine._run_topo`: keep the `_grad_enabled` disable-and-restore guard inside a `try`/`finally` block (just like `_run_chain`), skip calling `apply` on a node only when every one of its input slots is `None`, and raise `NotImplementedError` before forwarding an input gradient whenever its shape does not match the corresponding entry in `node.input_metadata`.

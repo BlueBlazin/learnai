@@ -22,7 +22,7 @@ Two pieces solve both problems together:
 
 ![Diamond DAG backward pass for out = u * v + u where u = 2a and v = 3a, summing gradients before each node runs once.](assets/diamond-fan-out.svg)
 
-> [!CHECK In a chain of 20 diamonds `h = (h + 0.5) * (h + k)` built from one leaf `x`, how many times does `Engine._run_topo` invoke the first `AddBackward.apply`, compared with `Engine._run_chain`?]
+> [!CHECK In a chain of 20 diamonds `h = (h + 0.5) * (h + k)` built from one leaf `x`, how many times does `Engine._run_topo` invoke the first `MulBackward.apply`, compared with `Engine._run_chain`?]
 > `Engine._run_topo` invokes it **once**, after both downstream branches have summed into its buffer. `Engine._run_chain` pushes it onto the stack along every path from the output, invoking it $2^{19} = 524{,}288$ times.
 
 ## Specification
@@ -59,24 +59,23 @@ class Engine:
 
 - **`Engine.backward`** dispatches to `Engine._run_topo(roots, grad_outputs)`.
 - **`Engine._run_topo(roots, grad_outputs)`**:
-  - Saves module-level `_grad_enabled`, sets `_grad_enabled = False`, and restores the previous value in a `finally` block.
-  - Builds `root_edges = [_make_edge(r) for r in roots]` and `root_nodes = [e.function for e in root_edges if e.function is not None]`.
-  - Computes `order = topo_sort(root_nodes)` and allocates `buffers = {node: [None] * node.num_inputs for node in order}`.
-  - Seeds root gradients: for each `(edge, g)` in `zip(root_edges, grad_outputs)`, if `edge.function is not None and g is not None`, accumulates `g` into `buffers[edge.function][edge.input_nr]` (storing `g` if the slot is `None`, or adding `slots[slot] + g` if already populated).
-  - Iterates `for node in order:`:
-    - Reads `slots = buffers[node]`. If all entries in `slots` are `None`, skips `node`.
-    - Calls `grads_out = node.apply(*slots)`.
-    - For each `i, (edge, g_in)` in `enumerate(zip(node.next_edges, grads_out))`:
-      - Skips if `edge.function is None or g_in is None`.
-      - If `i < len(node.input_metadata)` and `g_in.shape != node.input_metadata[i].shape`, raises `NotImplementedError` (one line; the arithmetic and un-broadcasting lesson replaces this line with `sum_to_size`).
-      - Accumulates `g_in` into `buffers[edge.function][edge.input_nr]` (storing `g_in` if `None`, else `dst_slots[slot] + g_in`).
+  - Temporarily disables module-level `_grad_enabled` for the backward walk and restores the previous value in a `finally` block.
+  - Maps each root tensor through `_make_edge` to obtain its target node and input slot, collects all non-`None` root nodes, and computes a reverse topological order with `topo_sort`.
+  - Maintains a per-node list of `node.num_inputs` gradient slots (initially `None`) for every node in the topological order.
+  - Seeds root gradients: for each `(root, grad)` pair whose root edge has a non-`None` `function` and `grad is not None`, accumulates `grad` into that node's `edge.input_nr` slot (storing it if empty, or adding to the existing tensor otherwise).
+  - Visits each node in reverse topological order:
+    - If every slot for the node is `None`, skips the node without calling `apply`.
+    - Otherwise invokes `node.apply(*slots)` with its accumulated input gradients.
+    - Pairs each returned input gradient with its matching entry in `node.next_edges` (skipping any entry where `edge.function is None` or the gradient is `None`):
+      - If a matching `node.input_metadata[i]` entry exists and the gradient's shape differs from `node.input_metadata[i].shape`, raises `NotImplementedError` (the arithmetic and un-broadcasting lesson replaces this with `sum_to_size`).
+      - Accumulates the gradient into `edge.function`'s slot `edge.input_nr` (storing it if empty, or adding to the existing tensor otherwise).
 
 ## Example (faded)
 
 Consider two fan-out graphs:
 
-1. **Self-multiplication.** `y = x * x` at `x = 3.0`: `MulBackward` has `next_edges = (Edge(acc_x, 0), Edge(acc_x, 0))` targeting the same `AccumulateGrad(x)`. `MulBackward.apply(1.0)` returns `(3.0, 3.0)`. Both edges accumulate into `buffers[acc_x][0]`, yielding `3.0 + 3.0 = 6.0` before `acc_x.apply(6.0)` runs once.
-2. **Diamond (your turn).** In Figure 1, `a = 2.0`, `u = a * 2.0` (`4.0`), `v = a * 3.0` (`6.0`), and `out = u * v + u` (`28.0`). Trace the buffer values in reverse topological order and verify that `MulBackward(u)` runs once with summed gradient `7.0` and `AccumulateGrad(a)` runs once with `26.0`.
+1. **Self-multiplication.** `y = x * x` at `x = 3.0`: `MulBackward` has `next_edges = (Edge(acc_x, 0), Edge(acc_x, 0))` targeting the same `AccumulateGrad(x)`. `MulBackward.apply(1.0)` returns `(3.0, 3.0)`. Both edges accumulate into `acc_x`'s slot `0`, yielding `3.0 + 3.0 = 6.0` before `acc_x.apply(6.0)` runs once.
+2. **Diamond (your turn).** Using the same graph shape as the diagram above (`u = a * 2.0`, `v = a * 3.0`, `out = u * v + u`), trace the buffer values at `a = 3.0` (`u = 6.0`, `v = 9.0`, `out = 60.0`) in reverse topological order and verify what summed gradients arrive at `MulBackward(u)` and `AccumulateGrad(a)` (you should obtain `10.0` and `38.0`).
 
 ## Constraints
 

@@ -112,6 +112,40 @@ def leaf_accumulation_across_passes(ctx):
         label="caller seed tensor must not be mutated",
     )
 
+    # Also verify seed is not mutated when forwarded directly to AccumulateGrad
+    # (via leaf.backward(seed) twice and via AddBackward, which passes seed unchanged).
+    x2 = nb.tensor([1.0, -2.0, 3.5], dtype=dd.float64, requires_grad=True)
+    seed2 = nb.tensor([0.5, 2.0, -1.5], dtype=dd.float64)
+    x2.backward(seed2)
+    x2.backward(seed2)
+    check.allclose(
+        np.asarray(x2.grad.tolist(), dtype=np.float64),
+        np.asarray([1.0, 4.0, -3.0], dtype=np.float64),
+        rtol=1e-9,
+        atol=1e-9,
+        label="direct leaf.backward(seed) twice accumulates to 2 * seed",
+    )
+    check.allclose(
+        np.asarray(seed2.tolist(), dtype=np.float64),
+        np.asarray([0.5, 2.0, -1.5], dtype=np.float64),
+        rtol=0.0,
+        atol=0.0,
+        label="caller seed tensor must not be mutated by direct leaf.backward(seed)",
+    )
+
+    x3 = nb.tensor([1.0, -2.0, 3.5], dtype=dd.float64, requires_grad=True)
+    b3 = nb.tensor([0.25, -0.5, 1.0], dtype=dd.float64, requires_grad=False)
+    seed3 = nb.tensor([0.5, 2.0, -1.5], dtype=dd.float64)
+    (x3 + b3).backward(seed3)
+    (x3 + b3).backward(seed3)
+    check.allclose(
+        np.asarray(seed3.tolist(), dtype=np.float64),
+        np.asarray([0.5, 2.0, -1.5], dtype=np.float64),
+        rtol=0.0,
+        atol=0.0,
+        label="caller seed tensor must not be mutated through AddBackward",
+    )
+
 
 @case("non-grad tensor raises RuntimeError and direct leaf.backward() seeds 1.0", public=True)
 def non_grad_error_and_leaf_backward(ctx):
@@ -204,4 +238,74 @@ def restores_grad_enabled_on_error(ctx):
     check.that(
         nb._grad_enabled is True,
         "_grad_enabled must be restored in a finally block even when apply raises",
+    )
+
+
+@case("MulBackward.apply and AccumulateGrad.apply respect _grad_enabled and edge guards")
+def mul_and_accum_grad_enabled_and_edge_guard(ctx):
+    nb = ctx.solution
+    a = nb.tensor([2.0, -3.0], dtype=dd.float64, requires_grad=True)
+    b = nb.tensor([4.0, 5.0], dtype=dd.float64, requires_grad=False)
+    p = a * b
+    seed = nb.tensor([1.5, -2.0], dtype=dd.float64, requires_grad=True)
+
+    prev = nb._grad_enabled
+    nb._grad_enabled = True
+    try:
+        ga, gb = p.grad_fn.apply(seed)
+        check.that(
+            isinstance(ga, nb.Tensor) and ga.requires_grad is True and ga.grad_fn is not None,
+            "MulBackward.apply must use differentiable nabla arithmetic when _grad_enabled=True",
+        )
+        check.allclose(
+            np.asarray(ga.tolist(), dtype=np.float64),
+            np.asarray([6.0, -10.0], dtype=np.float64),
+            rtol=1e-9,
+            atol=1e-9,
+            label="MulBackward.apply grad for a",
+        )
+        check.that(
+            gb is None,
+            "MulBackward.apply must return None for an operand whose edge has function is None",
+        )
+
+        leaf = nb.tensor([1.0, 2.0], dtype=dd.float64, requires_grad=True)
+        acc = nb.AccumulateGrad(leaf)
+        g1 = nb.tensor([0.5, -1.0], dtype=dd.float64, requires_grad=True)
+        g2 = nb.tensor([1.5, 2.0], dtype=dd.float64, requires_grad=True)
+        acc.apply(g1)
+        check.that(
+            leaf.grad is not None and leaf.grad.requires_grad is True,
+            "AccumulateGrad.apply with _grad_enabled=True must preserve requires_grad on leaf.grad",
+        )
+        acc.apply(g2)
+        check.that(
+            leaf.grad.requires_grad is True and leaf.grad.grad_fn is not None,
+            "AccumulateGrad.apply with _grad_enabled=True must accumulate differentiably (grad_fn is not None)",
+        )
+        check.allclose(
+            np.asarray(leaf.grad.tolist(), dtype=np.float64),
+            np.asarray([2.0, 1.0], dtype=np.float64),
+            rtol=1e-9,
+            atol=1e-9,
+            label="AccumulateGrad.apply differentiable sum",
+        )
+    finally:
+        nb._grad_enabled = prev
+
+
+@case("Engine._run_chain is iterative and handles a 1,500-node chain without RecursionError")
+def deep_chain_no_recursion(ctx):
+    nb = ctx.solution
+    x = nb.tensor(1.5, dtype=dd.float64, requires_grad=True)
+    y = x
+    for _ in range(1500):
+        y = y + 1.0
+    y.backward()
+    check.allclose(
+        np.asarray(x.grad.tolist(), dtype=np.float64),
+        np.asarray(1.0, dtype=np.float64),
+        rtol=1e-9,
+        atol=1e-9,
+        label="1,500-node chain x.grad",
     )

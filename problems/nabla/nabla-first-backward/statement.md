@@ -73,12 +73,12 @@ class Engine:
 
 - **`Engine.backward(roots, grad_outputs, ...)`** calls `Engine._run_chain(roots[0], grad_outputs[0])` in this lesson. (The extra keyword parameters stay in the signature for later lessons.)
 - **`Engine._run_chain(root, grad)`**:
-  - Saves the current module-level `_grad_enabled`, sets `_grad_enabled = False`, and restores the saved value in a `finally` block.
-  - Starts from `root_edge = _make_edge(root)`. If `root_edge.function is None`, returns immediately. (Using `_make_edge(root)` handles both non-leaf outputs and calling `leaf.backward()` directly on a leaf that requires grad.)
-  - Walks iteratively (using a stack or queue, no recursion) over `(node, g)` pairs:
-    - Skip if `g is None`.
-    - If `isinstance(node, AccumulateGrad)`, call `node.apply(g)`.
-    - Otherwise call `grads_in = node.apply(g)`, pair each `(edge, g_in)` from `zip(node.next_edges, grads_in)`, and push `(edge.function, g_in)` whenever `edge.function is not None and g_in is not None`.
+  - Temporarily disables module-level `_grad_enabled` for the backward walk and restores the previous value in a `finally` block.
+  - Resolves the starting edge via `_make_edge(root)` (which handles both non-leaf outputs and direct `leaf.backward()` calls); if its `function` is `None`, returns immediately.
+  - Traverses the backward graph iteratively (using an explicit stack or queue, without recursion), carrying `(node, upstream_grad)` work items:
+    - Skips any item whose upstream gradient is `None`.
+    - Invokes `node.apply(upstream_grad)` to obtain the input gradients (or `()` for an `AccumulateGrad` sink).
+    - Pairs each returned input gradient with its matching entry in `node.next_edges` and enqueues `(edge.function, input_grad)` whenever both `edge.function` and `input_grad` are non-`None`.
 
 ### `Tensor.backward`
 

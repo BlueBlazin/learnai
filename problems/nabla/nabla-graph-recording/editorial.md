@@ -24,17 +24,11 @@ class Node:
         self._hooks = {}
 
     def save_for_backward(self, *tensors):
-        saved = []
-        for t in tensors:
-            if isinstance(t, Tensor):
-                saved.append((t, t.data._version))
-            else:
-                saved.append((t, None))
-        self._saved = tuple(saved)
+        self._saved = tuple(tensors)
 
     @property
     def saved_tensors(self):
-        return tuple(t for t, _ in self._saved)
+        return tuple(self._saved)
 
     def apply(self, *grad_outputs):
         raise NotImplementedError
@@ -118,7 +112,7 @@ class MulBackward(Node):
         self.save_for_backward(a, b)
 ```
 
-Notice that `Tensor.__init__` checks `grad_fn is not None` before checking `is_floating_point`, so passing a `grad_fn` always implies `requires_grad=True` and still enforces the floating-point invariant. In `Node.save_for_backward`, storing `(t, t.data._version)` prepares for version-counter validation later; storing `(t, ...)` or plain tensors both satisfy this lesson's contract.
+Notice that `Tensor.__init__` checks `grad_fn is not None` before checking `is_floating_point`, so passing a `grad_fn` always implies `requires_grad=True` and still enforces the floating-point invariant.
 
 ## Common mistakes
 
@@ -138,7 +132,7 @@ Recording one binary operation does $O(1)$ graph work on top of the underlying `
 
 ## In the wild
 
-PyTorch's backward node base class is `torch::autograd::Node` in `torch/csrc/autograd/node.h`, and edge collection happens through `collect_next_edges` and `compute_requires_grad` in `torch/csrc/autograd/VariableTypeUtils.h`.
+PyTorch's backward node base class is `torch::autograd::Node` in `torch/csrc/autograd/node.h`, edge collection happens through `collect_next_edges` in `torch/csrc/autograd/function.h`, and gradient-requirement checks go through `compute_requires_grad` in `torch/csrc/autograd/functions/utils.h`.
 
 - **The same.** Every PyTorch `Node` stores `next_edges_` as a list of `Edge(function, input_nr)`, assigns a monotonically increasing `sequence_nr_`, and connects leaves to a lazily cached `AccumulateGrad` sink (`grad_accumulator`) rather than storing a `grad_fn` on the leaf itself. Operations inspect `compute_requires_grad(self, other)` (which checks grad mode and whether any input requires gradients) before allocating a `Node` and calling `collect_next_edges`.
-- **Different.** In PyTorch's C++ runtime, `AutogradMeta` holds `grad_accumulator_` as a `std::weak_ptr<Node>` so the sink does not create a reference cycle keeping unused graphs alive, and `SavedVariable` wraps each saved tensor with hooks and version metadata in C++. `nabla` stores a direct Python reference on `_grad_accumulator` and plain tuples in `_saved`, which keeps the core graph mechanics readable in pure Python while preserving the exact DAG topology you can inspect with `y.grad_fn.next_functions` in PyTorch 2.15.
+- **Different.** In PyTorch's C++ runtime, `AutogradMeta` (in `torch/csrc/autograd/variable.h`) holds `grad_accumulator_` as a `c10::weak_intrusive_ptr<Node>` so the sink does not create a reference cycle keeping unused graphs alive, and `SavedVariable` wraps each saved tensor with hooks and version metadata in C++. `nabla` stores a direct Python reference on `_grad_accumulator` and plain tuples in `_saved`, which keeps the core graph mechanics readable in pure Python while preserving the exact DAG topology you can inspect with `y.grad_fn.next_functions` in PyTorch 2.15.
