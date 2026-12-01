@@ -1571,9 +1571,8 @@ These replace or add to the rules of section 1.
 
 ### 11.3 Platform additions needed
 
-All eleven items are complete as of 2026-12-02 (two intentional holdouts noted below:
-`uv lock --project python` for the `webgpu` extra is pending network access, and skill art
-for the From Scratch skills is intentionally omitted per owner instruction).
+All eleven items are complete as of 2026-12-02 (skill art for the From Scratch skills is
+intentionally omitted per owner instruction).
 
 1. **Chains** [core, judge, front end] (done). `problem.toml` has `chain` (the chain's id)
    and `pieces` (the names this lesson owns). The chain's complete reference library is one
@@ -1595,10 +1594,9 @@ for the From Scratch skills is intentionally omitted per owner instruction).
    makes each named chain's reference importable under its name (`dyad`, `nabla`) before the
    solution is imported. The scratchpad and the editor's language server see the same
    module.
-6. **`requires = "webgpu"`** [judge, core] (done; `uv lock --project python` pending
-   network). Added alongside `mlx-gpu` with the optional `webgpu` extra (`wgpu`) in
-   `python/pyproject.toml`: cases are skipped, and the lesson cannot be accepted, where no
-   adapter is found.
+6. **`requires = "webgpu"`** [judge, core] (done). Added alongside `mlx-gpu` with the
+   optional `webgpu` extra (`wgpu`) in `python/pyproject.toml` and `python/uv.lock`: cases
+   are skipped, and the lesson cannot be accepted, where no adapter is found.
 7. **Area order** [core] (done). An optional `order` key on area files keeps the existing
    areas in place and places `from-scratch` (`order = 10`) after them.
 8. **Reviews** [core] (done). A spaced review of a chain lesson reopens the learner's file
@@ -2094,9 +2092,7 @@ prefix checks. All eleven platform items of 11.3 are complete: all five desert b
 shipped (`AWAITING_SCENE` is empty), all four interactive figures (`strided-address`,
 `odometer-loop`, `ready-queue-backward`, `rnn-gradient-paths`) are built and registered,
 and nine From Scratch skills (`skills/*.toml`, rows 6 to 10) cover all 75 lessons cleanly.
-Two known intentional holdouts remain: `uv lock --project python` for the `webgpu` extra
-awaits network access, and skill art for the nine From Scratch skills is omitted per owner
-instruction.
+Skill art for the nine From Scratch skills is intentionally omitted per owner instruction.
 
 ### 11.11 Decisions
 

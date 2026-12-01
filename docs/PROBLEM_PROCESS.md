@@ -798,6 +798,5 @@ What remains intentionally open or documented as known leftovers:
   `nan`, and an index tensor on another device); `x[..., 0, ..., 1]`, a Python int outside
   int64 beside a tensor, and data ragged in both depth and length; and the editorial of
   `dyad-index-masks` was not checked against PyTorch's source.
-- Two intentional platform holdouts recorded in `CURRICULUM.md` 11.3 and 11.10: `uv lock
-  --project python` for the `webgpu` extra awaits network access, and skill art for the
-  nine From Scratch skills is omitted per owner instruction.
+- Skill art for the nine From Scratch skills is intentionally omitted per owner
+  instruction (`CURRICULUM.md` 11.3 and 11.10).
