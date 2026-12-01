@@ -228,6 +228,25 @@ def adam_matches_torch_multi_step(ctx):
     opt_zero.step({"W": rng.normal(size=init["W"].shape)})
     check.allclose(np_zero_lr["W"], init["W"], rtol=0.0, atol=0.0, label="Adam lr=0.0 unchanged")
 
+    # Zero-beta edge cases: betas=(0.0, 0.999) and betas=(0.9, 0.0) are valid in [0, 1)
+    for zero_betas in [(0.0, 0.999), (0.9, 0.0)]:
+        np_zb = {"W": init["W"].copy()}
+        pt_zb = _torch_f64(init["W"], requires_grad=True)
+        opt_np_zb = bp.Adam(np_zb, lr=1e-2, betas=zero_betas, eps=1e-8)
+        opt_pt_zb = torch.optim.Adam([pt_zb], lr=1e-2, betas=zero_betas, eps=1e-8)
+        for step in range(1, 4):
+            g = rng.normal(scale=0.5, size=init["W"].shape)
+            opt_np_zb.step({"W": g})
+            pt_zb.grad = _torch_f64(g)
+            opt_pt_zb.step()
+            check.allclose(
+                np_zb["W"],
+                pt_zb.detach().numpy(),
+                rtol=ADAM_RTOL,
+                atol=ADAM_ATOL,
+                label=f"Adam betas={zero_betas} step {step} vs torch",
+            )
+
     # float32 and Python-list grads are promoted cleanly to float64
     np_f32 = {"W": init["W"].copy(), "b": init["b"].copy()}
     pt_f32 = {k: _torch_f64(v, requires_grad=True) for k, v in init.items()}
@@ -400,12 +419,28 @@ def validation_errors(ctx):
     check.raises(
         ValueError, opt.step, {"W": np.ones((2, 3), dtype=np.float64)}, label="Adam grad shape"
     )
+    check.raises(
+        ValueError, opt.step, {"W": np.ones((1, 2), dtype=np.float64)}, label="Adam broadcastable grad (1, 2)"
+    )
+    check.raises(
+        ValueError, opt.step, {"W": np.ones((2,), dtype=np.float64)}, label="Adam broadcastable grad (2,)"
+    )
 
     params = bp.init_rnn_params(5, 3, 4, np.random.default_rng(1))
     tok = np.array([[0, 1, 2]], dtype=np.int64)
     tgt = np.array([[1, 2, 3]], dtype=np.int64)
     check.raises(
         ValueError, lambda: bp.train_rnn(params, tok, tgt, steps=-1), label="train_rnn steps < 0"
+    )
+    check.raises(
+        ValueError,
+        lambda: bp.train_rnn(params, np.array([0, 1, 2], dtype=np.int64), tgt, steps=0),
+        label="train_rnn steps=0 1-D tokens",
+    )
+    check.raises(
+        ValueError,
+        lambda: bp.train_rnn(params, tok, tgt, steps=0, lr=-1e-2),
+        label="train_rnn steps=0 lr < 0",
     )
     check.raises(
         ValueError,

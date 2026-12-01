@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 248">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 258">
   <title>Forward and backward dataflow for one RNN step</title>
   <desc>Forward embeds tokens, combines x@W and h_prev@U with b, and applies tanh. Backward runs tanh_backward, splits to dh_prev, dW, dU, db, and scatter-adds dx into dE.</desc>
   <!-- Forward row (top) -->
@@ -31,12 +31,12 @@
   <text x="136" y="127" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">emb_cache</text>
   <path d="M136 136 V165" fill="none" stroke="currentColor" stroke-width="1.5"/>
   <polygon points="136,171 132.7,164.5 139.3,164.5"/>
-  <path d="M298 54 V101" fill="none" stroke="currentColor" stroke-width="1.5"/>
-  <polygon points="298,107 294.7,100.5 301.3,100.5"/>
-  <rect x="242" y="108" width="112" height="28" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
-  <text x="298" y="127" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">x, h_prev, W, U</text>
-  <path d="M298 136 V165" fill="none" stroke="currentColor" stroke-width="1.5"/>
-  <polygon points="298,171 294.7,164.5 301.3,164.5"/>
+  <path d="M290 54 V101" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="290,107 286.7,100.5 293.3,100.5"/>
+  <rect x="218" y="108" width="144" height="28" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="290" y="127" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">x, h_prev, W, U</text>
+  <path d="M290 136 V165" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="290,171 286.7,164.5 293.3,164.5"/>
   <path d="M429 54 V101" fill="none" stroke="currentColor" stroke-width="1.5"/>
   <polygon points="429,107 425.7,100.5 432.3,100.5"/>
   <rect x="386" y="108" width="86" height="28" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>

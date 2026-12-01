@@ -294,6 +294,9 @@ def validation_errors(ctx):
     check.raises(
         ValueError, bp.rnn_backward, np.ones((2, 3, vocab)), cache, np.ones((1, H)), label="dh_last broadcastable B"
     )
+    check.raises(
+        ValueError, bp.rnn_backward, np.ones((2, 3, vocab)), cache, np.ones((H,)), label="dh_last broadcastable 1-D (H,)"
+    )
 
     # rnn_loss_and_grads target errors
     check.raises(
@@ -301,6 +304,24 @@ def validation_errors(ctx):
     )
     check.raises(
         ValueError, bp.rnn_loss_and_grads, tokens, targets[:, :2], h0, params, label="targets T mismatch"
+    )
+    check.raises(
+        ValueError,
+        bp.rnn_loss_and_grads,
+        tokens,
+        np.array([[1.0, 2.0, 3.0], [3.0, 4.0, 0.0]]),
+        h0,
+        params,
+        label="float targets",
+    )
+    check.raises(
+        ValueError,
+        bp.rnn_loss_and_grads,
+        tokens,
+        np.array([[True, False, True], [False, True, False]]),
+        h0,
+        params,
+        label="bool targets",
     )
 
 

@@ -142,6 +142,23 @@ def global_norm_edges_and_overflow(ctx):
     )
     check.allclose(np.array(n_huge), np.array(5e200), rtol=CLIP_RTOL, atol=0.0, label="1e200 global_grad_norm")
 
+    # Non-finite values: +inf and -inf must return +inf (not nan from inf/inf), nan must return nan
+    n_pos_inf = bp.global_grad_norm({"a": np.array([np.inf, 1.0], dtype=np.float64)})
+    check.that(
+        isinstance(n_pos_inf, float) and np.isposinf(n_pos_inf),
+        f"global_grad_norm on +inf must return +inf float, got {n_pos_inf!r}",
+    )
+    n_neg_inf = bp.global_grad_norm({"a": np.array([-np.inf, 2.0], dtype=np.float64)})
+    check.that(
+        isinstance(n_neg_inf, float) and np.isposinf(n_neg_inf),
+        f"global_grad_norm on -inf must return +inf float, got {n_neg_inf!r}",
+    )
+    n_nan = bp.global_grad_norm({"a": np.array([np.nan, 1.0], dtype=np.float64)})
+    check.that(
+        isinstance(n_nan, float) and np.isnan(n_nan),
+        f"global_grad_norm on nan must return nan float, got {n_nan!r}",
+    )
+
 
 @case("clip_grad_norm matches PyTorch across regimes, custom eps, non-mutation, and direction", public=True)
 def clip_matches_pytorch_and_preserves_direction(ctx):
@@ -194,6 +211,19 @@ def clip_matches_pytorch_and_preserves_direction(ctx):
     expected_coef = 5.0 / (5.0 + 0.5)
     check.allclose(np.array(t_eps), np.array(5.0), rtol=CLIP_RTOL, atol=CLIP_ATOL, label="custom eps total_norm")
     check.allclose(c_eps["a"], g_eps["a"] * expected_coef, rtol=CLIP_RTOL, atol=CLIP_ATOL, label="custom eps clipped")
+
+    # Boundary where max_norm - eps < total_norm < max_norm: PyTorch still scales by max_norm / (total_norm + eps)
+    g_near = {"a": np.array([4.8, 0.0], dtype=np.float64)}
+    c_near, t_near = bp.clip_grad_norm(g_near, max_norm=5.0, eps=0.5)
+    expected_near_coef = 5.0 / (4.8 + 0.5)
+    check.allclose(np.array(t_near), np.array(4.8), rtol=CLIP_RTOL, atol=CLIP_ATOL, label="near-boundary total_norm")
+    check.allclose(
+        c_near["a"],
+        g_near["a"] * expected_near_coef,
+        rtol=CLIP_RTOL,
+        atol=CLIP_ATOL,
+        label="near-boundary clipped (total_norm < max_norm but total_norm + eps > max_norm)",
+    )
 
     # Direction preservation vs per-array clipping and elementwise clipping
     g_dir = {"a": np.array([6.0, 0.0], dtype=np.float64), "b": np.array([0.0, 8.0], dtype=np.float64)}

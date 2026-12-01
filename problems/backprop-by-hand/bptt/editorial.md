@@ -77,7 +77,7 @@ def rnn_loss_and_grads(tokens, targets, h0, params):
     return loss, grads, h_last
 ```
 
-Because `rnn_forward` only stores the opaque `step_caches` and `out_caches` returned by earlier lessons without unpacking them, any correct implementation of lessons 20 and 40 drops in cleanly.
+Because `rnn_forward` only stores the opaque `step_caches` and `out_caches` returned by earlier lessons without unpacking them, any correct implementation of `affine-tanh-backward` and `rnn-step-backward` drops in cleanly.
 
 ## Common mistakes
 

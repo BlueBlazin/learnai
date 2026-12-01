@@ -16,6 +16,7 @@ Which case is written for which mutant:
     swapped_weight_grads      worked_example, lstm_step_matches_numeric_and_torch
     reversed_norms_order      lstm_state_grad_norms_vs_torch_and_cell_highway
     wrong_norms_length        lstm_state_grad_norms_vs_torch_and_cell_highway
+    missing_shape_check       validation_errors
     uses_autograd             forbidden_source guard on every case
 """
 
@@ -353,6 +354,12 @@ def validation_errors(ctx):
         ValueError, bp.lstm_step_forward, x, np.ones((B + 1, H)), c, Wx, Wh, b, label="h batch"
     )
     check.raises(
+        ValueError, bp.lstm_step_forward, x, np.ones((1, H)), c, Wx, Wh, b, label="broadcastable h_prev (1, H)"
+    )
+    check.raises(
+        ValueError, bp.lstm_step_forward, x, h, np.ones((1, H)), Wx, Wh, b, label="broadcastable c_prev (1, H)"
+    )
+    check.raises(
         ValueError, bp.lstm_step_forward, x, h, np.ones((B, H + 1)), Wx, Wh, b, label="c hidden"
     )
     check.raises(
@@ -367,11 +374,17 @@ def validation_errors(ctx):
     check.raises(
         ValueError, bp.lstm_step_forward, x, h, c, Wx, Wh, np.ones((3 * H,)), label="b length"
     )
+    check.raises(
+        ValueError, bp.lstm_step_forward, x, h, c, Wx, Wh, np.ones((1,)), label="broadcastable b (1,)"
+    )
 
     # lstm_step_backward shape errors
     _, _, cache = bp.lstm_step_forward(x, h, c, Wx, Wh, b)
     check.raises(
         ValueError, bp.lstm_step_backward, np.ones((B, H + 1)), c, cache, label="dh_next shape"
+    )
+    check.raises(
+        ValueError, bp.lstm_step_backward, np.ones((1, H)), c, cache, label="broadcastable dh_next (1, H)"
     )
     check.raises(
         ValueError, bp.lstm_step_backward, h, np.ones((1, H)), cache, label="dc_next shape"

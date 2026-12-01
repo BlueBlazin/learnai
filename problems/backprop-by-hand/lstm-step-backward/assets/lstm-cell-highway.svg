@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 272">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 296">
   <title>LSTM cell forward dataflow and additive cell-state highway</title>
-  <desc>An LSTM cell fuses x and h_prev into gates [i, f, g, o], updates c_next additively along the top highway, and outputs h_next through o times tanh(c_next).</desc>
+  <desc>An LSTM cell splits fused gates [i, f, g, o] by slice, updates c_next additively along the top highway, and outputs h_next through o times tanh(c_next).</desc>
   <!-- Top label for additive cell highway -->
   <text x="204" y="22" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">dc_prev = dc_total * f</text>
   <!-- Additive cell highway (top row, y = 44) -->
@@ -51,19 +51,23 @@
   <text x="396" y="191" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">o (σ)</text>
   <path d="M396 172 V161" fill="none" stroke="currentColor" stroke-width="1.5"/>
   <polygon points="396,155 392.7,161.5 399.3,161.5"/>
-  <!-- Bottom fused gate projection box (y = 226..256) -->
-  <text x="12" y="246" font-size="13" style="font-family: var(--figure-mono)">x, h_prev</text>
-  <path d="M88 241 H101" fill="none" stroke="currentColor" stroke-width="1.5"/>
-  <polygon points="107,241 100.5,237.7 100.5,244.3"/>
-  <rect x="108" y="226" width="320" height="30" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
-  <text x="268" y="246" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">x@W_x + h_prev@W_h + b [i,f,g,o]</text>
-  <!-- Four feeds from fused gate projection up to gate boxes -->
-  <path d="M140 226 V206" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <!-- Bottom fused gate projection box (y = 248..278) -->
+  <text x="12" y="268" font-size="13" style="font-family: var(--figure-mono)">x, h_prev</text>
+  <path d="M88 263 H101" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="107,263 100.5,259.7 100.5,266.3"/>
+  <rect x="108" y="248" width="320" height="30" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="268" y="268" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">x@W_x + h_prev@W_h + b [i,f,g,o]</text>
+  <!-- Four explicitly sliced feeds from fused gate projection up to gate boxes -->
+  <path d="M140 248 V206" fill="none" stroke="currentColor" stroke-width="1.5"/>
   <polygon points="140,200 136.7,206.5 143.3,206.5"/>
-  <path d="M224 226 V206" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="146" y="231" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">[H:2H]</text>
+  <path d="M224 248 V206" fill="none" stroke="currentColor" stroke-width="1.5"/>
   <polygon points="224,200 220.7,206.5 227.3,206.5"/>
-  <path d="M312 226 V206" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="230" y="231" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">[0:H]</text>
+  <path d="M312 248 V206" fill="none" stroke="currentColor" stroke-width="1.5"/>
   <polygon points="312,200 308.7,206.5 315.3,206.5"/>
-  <path d="M396 226 V206" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="318" y="231" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">[2H:3H]</text>
+  <path d="M396 248 V206" fill="none" stroke="currentColor" stroke-width="1.5"/>
   <polygon points="396,200 392.7,206.5 399.3,206.5"/>
+  <text x="402" y="231" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">[3H:4H]</text>
 </svg>

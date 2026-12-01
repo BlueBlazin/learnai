@@ -296,8 +296,10 @@ def validation_errors(ctx):
     # rnn_step_forward errors
     check.raises(ValueError, bp.rnn_step_forward, np.array([[0, 1]]), h_prev, E, W, U, b, label="rnn_step 2-D tokens_t")
     check.raises(ValueError, bp.rnn_step_forward, np.array([0.0, 1.0]), h_prev, E, W, U, b, label="rnn_step float tokens_t")
+    check.raises(ValueError, bp.rnn_step_forward, np.array([True, False]), h_prev, E, W, U, b, label="rnn_step bool tokens_t")
     check.raises(ValueError, bp.rnn_step_forward, np.array([0, -1]), h_prev, E, W, U, b, label="rnn_step negative token")
     check.raises(ValueError, bp.rnn_step_forward, tok, np.ones((3, 4)), E, W, U, b, label="rnn_step h_prev batch mismatch")
+    check.raises(ValueError, bp.rnn_step_forward, tok, np.ones((1, 4)), E, W, U, b, label="rnn_step broadcastable h_prev (1, H)")
     check.raises(ValueError, bp.rnn_step_forward, tok, np.ones((2, 4, 1)), E, W, U, b, label="rnn_step 3-D h_prev")
     check.raises(ValueError, bp.rnn_step_forward, tok, h_prev, E, np.ones((4, 4)), U, b, label="rnn_step W input dim mismatch")
     check.raises(ValueError, bp.rnn_step_forward, tok, h_prev, E, W, np.ones((4, 5)), b, label="rnn_step non-square U")

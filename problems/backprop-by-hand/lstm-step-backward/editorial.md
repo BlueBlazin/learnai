@@ -133,6 +133,7 @@ def lstm_state_grad_norms(xs, h0, c0, W_x, W_h, b, dh_last, dc_last):
 - **Swapping `dW_x` and `dW_h` in the return tuple** (`swapped_weight_grads`): produces wrong shapes whenever `D != H` and wrong gradients whenever `D == H`.
 - **Returning `h_norms` and `c_norms` in forward time order** (`reversed_norms_order`): places `||dc_0||` at index `0` and `||dc_last||` at index `T`.
 - **Returning norm arrays of length `T` instead of `T + 1`** (`wrong_norms_length`): omits the `k = 0` entry (`||dh_last||_2`, `||dc_last||_2`).
+- **Skipping shape checks in `lstm_step_forward` or `lstm_step_backward`** (`missing_shape_check`): allows mismatched or broadcastable inputs (such as `(1, H)` states or `(1,)` bias) to broadcast silently instead of raising `ValueError`.
 - **Importing an autograd library** (`uses_autograd`): violates the module's no-autograd rule.
 
 ## Complexity
@@ -146,4 +147,4 @@ The LSTM cell with its constant error carousel was introduced in Hochreiter and 
 In PyTorch 2.15, `torch.nn.LSTMCell` lives in `torch/nn/modules/rnn.py` and dispatches to `_VF.lstm_cell`:
 
 - **The same.** PyTorch packs all four gates into fused weights in `[i, f, g, o]` order and computes the exact equations $c' = f \odot c + i \odot g$ and $h' = o \odot \tanh(c')$.
-- **Different.** PyTorch stores `weight_ih` and `weight_hh` transposed as `(4*H, D)` and `(4*H, H)` with two separate bias vectors `bias_ih` and `bias_hh`, initializes all weights and biases uniformly from $\mathcal{U}(-1/\sqrt{H}, 1/\sqrt{H})$ in `RNNCellBase.reset_parameters` (meaning users who want positive forget-gate bias set `bias_ih[H:2*H]` explicitly), and executes the four-gate pointwise update and backward pass inside a fused C++/CUDA kernel to avoid reading and writing intermediate gate tensors to memory.
+- **Different.** PyTorch stores `weight_ih` and `weight_hh` transposed as `(4*H, D)` and `(4*H, H)` with two separate bias vectors `bias_ih` and `bias_hh`, initializes all weights and biases uniformly from $\mathcal{U}(-1/\sqrt{H}, 1/\sqrt{H})$ in `RNNCellBase.reset_parameters` (meaning users who want positive forget-gate bias set `bias_ih[H:2*H]` explicitly), and executes the four-gate pointwise update and backward pass inside a fused CUDA kernel on GPU (and decomposed ATen pointwise ops on CPU).
