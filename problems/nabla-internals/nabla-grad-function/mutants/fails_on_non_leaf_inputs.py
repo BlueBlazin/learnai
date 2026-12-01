@@ -68,6 +68,14 @@ class Engine:
                                 captured[idx] = g_slot
 
                 if all(g is None for g in slots):
+                    for edge in node.next_edges:
+                        child = edge.function
+                        if child is None or (needed is not None and child not in needed):
+                            continue
+                        deps[child] -= 1
+                        if deps[child] == 0:
+                            buffers.setdefault(child, InputBuffer(child.num_inputs))
+                            ready.push(child)
                     continue
 
                 if isinstance(node, AccumulateGrad):

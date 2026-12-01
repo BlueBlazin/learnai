@@ -7,9 +7,9 @@ Your file already defines:
 - `Node` (with `_saved`, `_freed`, `save_for_backward`, `saved_tensors`, `release_variables`), `InputMetadata`, `_make_edge`, `_ensure_tensor`, `_grad_enabled`, and `zeros_like`.
 - `AddBackward`, `SubBackward`, `MulBackward`, and `DivBackward`.
 - `dyad.Storage._version` (exposed on every `dyad.Tensor` as `t.data._version`), which `dyad` automatically increments on every in-place write to that storage, regardless of which view or detached tensor performed the write.
-- Given in-place wrappers already complete in your file: `Tensor.sub_`, `Tensor.div_`, `__iadd__`, `__isub__`, `__imul__`, and `__itruediv__`. Notice that `sub_` and `div_` call `_check_inplace(self)`, so keep that exact helper name.
+- Given in-place wrappers already complete in your file: `Tensor.sub_`, `Tensor.div_`, `__iadd__`, `__isub__`, `__imul__`, and `__itruediv__` (forwarding to `add_` and `mul_`).
 
-Search the file for `# ---- nabla-version-counters ----`: your new stubs sit in two places (`Tensor.add_`, `Tensor.mul_`, `Tensor.fill_`, `Tensor.zero_`, and `Tensor.copy_` inside `Tensor`, and `_check_inplace`, `FillBackward`, `CopyBackward` near the end of the file). You also extend `Node.save_for_backward` and `Node.saved_tensors` inside `Node`.
+Search the file for `# ---- nabla-version-counters ----`: your new stubs sit in two places (`Tensor.add_`, `Tensor.mul_`, `Tensor.fill_`, `Tensor.zero_`, and `Tensor.copy_` inside `Tensor`, and `_check_inplace`, `FillBackward`, `CopyBackward` near the end of the file). You also replace the `# nabla-version-counters` stub lines inside `Node.save_for_backward` and `Node.saved_tensors`.
 
 ## Mental model
 
@@ -60,7 +60,7 @@ class Tensor:
 ### `_check_inplace(t)`
 
 - If `_grad_enabled` is true, `t.is_leaf` is true, and `t.requires_grad` is true, raises `RuntimeError("a leaf Variable that requires grad is being used in an in-place operation.")`. Otherwise returns `None`.
-- Must keep the name `_check_inplace` because the given `Tensor.sub_` and `Tensor.div_` call it.
+- Must keep the exact name `_check_inplace` (required by the test harness and the starter's `Node.save_for_backward` guard).
 
 ### `FillBackward` and `CopyBackward`
 

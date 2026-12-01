@@ -102,12 +102,17 @@ def input_buffer_and_ready_queue(ctx):
 
     # InputBuffer: multi-slot accumulation, None ignored, fan-out summed.
     buf = nb.InputBuffer(3)
+    check.that(
+        hasattr(buf, "slots") and isinstance(buf.slots, list) and len(buf.slots) == 3,
+        "InputBuffer must store a 3-element list on self.slots",
+    )
     check.equal(buf.to_tuple(), (None, None, None), label="fresh InputBuffer slots")
     buf.add(0, None)
     check.equal(buf.to_tuple()[0], None, label="adding None leaves slot empty")
     buf.add(0, nb.tensor([1.0, -2.0], dtype=dd.float64))
     buf.add(0, nb.tensor([3.5, 4.0], dtype=dd.float64))
     buf.add(2, nb.tensor([5.0, 6.0], dtype=dd.float64))
+    check.that(buf.slots[0] is not None and buf.slots[1] is None, "InputBuffer.slots updated in place")
     g0, g1, g2 = buf.to_tuple()
     check.allclose(
         np.asarray(g0.tolist(), dtype=np.float64),
@@ -311,6 +316,20 @@ def multi_output_and_none_grad_propagation(ctx):
         label="a.grad when one diamond edge returns None",
     )
 
+    # 4. Intermediate node receiving all-None grads must still decrement deps of its children.
+    a2 = nb.tensor([2.0, -3.0, 4.0], dtype=dd.float64, requires_grad=True)
+    h2 = a2 * 2.0
+    u2 = h2 + 1.0  # u2.grad_fn receives only None from DropFirst and must propagate zero-dep completion to h2
+    out2 = (DropFirst.apply(u2, a2) + h2 * 3.0).sum()
+    out2.backward()
+    check.allclose(
+        np.asarray(a2.grad.tolist(), dtype=np.float64),
+        np.asarray([7.0, 7.0, 7.0], dtype=np.float64),
+        rtol=1e-9,
+        atol=1e-9,
+        label="a.grad when an intermediate node receives all-None grads",
+    )
+
 
 @case("central sum_to_size un-broadcasting and accumulate_grad flag")
 def broadcast_and_accumulate_grad_flag(ctx):
@@ -457,6 +476,118 @@ def dependency_gate_and_overlapping_roots(ctx):
         atol=1e-9,
         label="x.grad with overlapping roots [u, out2]",
     )
+
+    # 3. Duplicate roots [y, y] (and shared child with older sibling z) must push y only once.
+    x_d = nb.tensor([1.0, -2.0], dtype=dd.float64, requires_grad=True)
+    h_d = x_d * 2.0
+    z_d = h_d * 5.0
+    y_d = h_d * 3.0
+    # Give h_d higher sequence_nr than z_d so a duplicate push of y_d would prematurely run h_d before z_d!
+    z_d.grad_fn.sequence_nr = 10
+    h_d.grad_fn.sequence_nr = 100
+    y_d.grad_fn.sequence_nr = 200
+    y_calls = []
+    orig_y = y_d.grad_fn.apply
+
+    def _spy_y(g):
+        y_calls.append(g.tolist())
+        return orig_y(g)
+
+    y_d.grad_fn.apply = _spy_y
+    g1 = nb.tensor([1.0, 2.0], dtype=dd.float64)
+    g2 = nb.tensor([3.0, 4.0], dtype=dd.float64)
+    g3 = nb.tensor([2.0, -1.0], dtype=dd.float64)
+    nb.Engine.backward([y_d, y_d, z_d], [g1, g2, g3])
+    check.equal(len(y_calls), 1, label="duplicate root y.grad_fn.apply must run once")
+    check.allclose(
+        np.asarray(y_calls[0], dtype=np.float64),
+        np.asarray([4.0, 6.0], dtype=np.float64),
+        rtol=1e-9,
+        atol=1e-9,
+        label="duplicate root y.grad_fn receives summed g1 + g2",
+    )
+    # Expected x_d.grad = 2 * (3 * (g1 + g2) + 5 * g3) = 2 * ([12, 18] + [10, -5]) = [44, 26].
+    check.allclose(
+        np.asarray(x_d.grad.tolist(), dtype=np.float64),
+        np.asarray([44.0, 26.0], dtype=np.float64),
+        rtol=1e-9,
+        atol=1e-9,
+        label="x.grad with duplicate roots [y, y, z] sharing child h",
+    )
+
+
+@case("create_graph toggles _grad_enabled and hand-off paths (inputs, _hooks) raise or complete")
+def create_graph_and_handoff_paths(ctx):
+    nb = ctx.solution
+
+    # 1. Engine.backward(..., create_graph=True) enables _grad_enabled inside apply and restores it.
+    observed = []
+
+    class ProbeGradMode(nb.Function):
+        @staticmethod
+        def forward(fctx, x):
+            return nb.Tensor(x.data.clone())
+
+        @staticmethod
+        def backward(fctx, g):
+            observed.append(nb._grad_enabled)
+            return g
+
+    x = nb.tensor([1.0, 2.0], dtype=dd.float64, requires_grad=True)
+    y = ProbeGradMode.apply(x).sum()
+    nb._grad_enabled = False
+    try:
+        nb.Engine.backward([y], [nb.ones_like(y)], create_graph=True, accumulate_grad=False)
+        check.equal(
+            observed,
+            [True],
+            label="_grad_enabled inside node.apply when create_graph=True",
+        )
+        check.that(
+            nb._grad_enabled is False,
+            f"_grad_enabled must be restored to False after create_graph=True, got {nb._grad_enabled}",
+        )
+    finally:
+        nb._grad_enabled = True
+
+    # 2. inputs is not None hand-off: accepts bare NotImplementedError (before nabla-grad-function)
+    #    or the completed captured gradient dict (from nabla-grad-function onward).
+    x_in = nb.tensor([2.0, 3.0], dtype=dd.float64, requires_grad=True)
+    y_in = (x_in * x_in).sum()
+    try:
+        res = nb.Engine.backward([y_in], [nb.ones_like(y_in)], inputs=[x_in], accumulate_grad=False)
+    except NotImplementedError as exc:
+        check.that(not exc.args, "inputs hand-off should raise bare NotImplementedError")
+    else:
+        check.that(
+            isinstance(res, dict) and 0 in res,
+            f"completed inputs path must return captured dict containing index 0, got {res!r}",
+        )
+        _assert_grad_close(
+            res[0],
+            torch.tensor([4.0, 6.0], dtype=torch.float64),
+            "completed inputs hand-off gradient",
+        )
+
+    # 3. Non-empty node._hooks hand-off: accepts bare NotImplementedError (before nabla-hooks)
+    #    or the completed hook-transformed gradient (from nabla-hooks onward).
+    class _DummyHandle:
+        def __init__(self, fn):
+            self.hook = fn
+
+    x_hk = nb.tensor([2.0, 3.0], dtype=dd.float64, requires_grad=True)
+    y_hk = (x_hk * 3.0).sum()
+    x_hk._grad_accumulator._hooks[0] = [_DummyHandle(lambda g: g * 2.0)]
+    try:
+        y_hk.backward()
+    except NotImplementedError as exc:
+        check.that(not exc.args, "_hooks hand-off should raise bare NotImplementedError")
+    else:
+        _assert_grad_close(
+            x_hk.grad,
+            torch.tensor([6.0, 6.0], dtype=torch.float64),
+            "completed _hooks hand-off gradient (doubled by hook)",
+        )
 
 
 @case("random broadcast DAGs match PyTorch 2.15 in float64")

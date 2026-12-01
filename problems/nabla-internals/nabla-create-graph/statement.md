@@ -9,7 +9,7 @@ Your file already defines:
 - `grad(outputs, inputs, grad_outputs=None, retain_graph=None, create_graph=False, allow_unused=False)` and `gradcheck(func, inputs, eps=1e-6, atol=1e-5, rtol=1e-3, raise_exception=True)`.
 - `AccumulateGrad.apply` and `Tensor.backward`, which you extend in this lesson.
 
-Search the file for `# ---- nabla-create-graph ----`: your new stubs `hvp` and `gradgradcheck` sit near the end of the file. You also update `AccumulateGrad.apply` (inside `AccumulateGrad`) and `Tensor.backward` (inside `Tensor`).
+Search the file for `# ---- nabla-create-graph ----`: your new stubs `hvp` and `gradgradcheck` sit near the end of the file. You also replace the `# nabla-create-graph` stub lines inside `AccumulateGrad.apply` and `Tensor.backward`.
 
 ## Mental model
 
@@ -52,16 +52,15 @@ def gradgradcheck(func, inputs, eps=1e-6, atol=1e-5, rtol=1e-3, raise_exception=
 ### `Tensor.backward(self, gradient=None, retain_graph=None, create_graph=False)`
 
 - Keeps all existing checks (`requires_grad`, scalar default `gradient`, `TypeError` on non-`Tensor` `gradient`, `RuntimeError` on shape mismatch).
-- If `create_graph` is true and `Engine` has no `_run_ready_queue`, raises `RuntimeError`.
 - When `retain_graph is None`, sets `retain_graph = bool(create_graph)`.
 - Forwards `retain_graph=retain_graph` and `create_graph=create_graph` to `Engine.backward`.
 
 ### `hvp(func, x, v)`
 
 - `func` takes one `Tensor` and returns a scalar (1-element) `Tensor`. `x` and `v` are floating-point `Tensor`s of identical shape; if `x.shape != v.shape`, raises `RuntimeError`.
-- Clones `x` into a fresh leaf `Tensor` with `requires_grad=True` and `v` into a constant `Tensor` with `requires_grad=False`, so caller tensors and their `.grad` attributes are never mutated.
-- Computes `(g,) = grad(func(x_var), x_var, create_graph=True)` and `(hv,) = grad((g * v_const).sum(), x_var)`.
-- Returns `(g.detach(), hv.detach())`, where `g` is $\nabla f(x)$ and `hv` is $\nabla^2 f(x) v$. (Note that PyTorch's `torch.autograd.functional.hvp` returns `(f(x), H(x) v)` instead of `(grad_x, H(x) v)`; `nabla.hvp` returns the gradient alongside the HVP.)
+- Clones `x` into a fresh leaf `Tensor` with `requires_grad=True` and `v` into a constant `Tensor` with `requires_grad=False`, so caller tensors and their `.grad` attributes are never mutated (even when `v is x` or `v.requires_grad` is `True`).
+- Computes `(g,) = grad(func(x_var), x_var, create_graph=True)`. If `g.requires_grad` is `False` (constant gradient / zero Hessian, such as a linear function), returns `(g.detach(), zeros_like(x_var))`. Otherwise computes `(hv,) = grad((g * v_const).sum(), x_var, allow_unused=True)` and returns `(g.detach(), zeros_like(x_var) if hv is None else hv.detach())`.
+- Returns `(grad_x, hvp_x)`, where `grad_x` is $\nabla f(x)$ and `hvp_x` is $\nabla^2 f(x) v$, both detached. (Note that PyTorch's `torch.autograd.functional.hvp` returns `(f(x), H(x) v)` instead of `(grad_x, H(x) v)`; `nabla.hvp` returns the gradient alongside the HVP.)
 
 ### `gradgradcheck(func, inputs, eps=1e-6, atol=1e-5, rtol=1e-3, raise_exception=True)`
 

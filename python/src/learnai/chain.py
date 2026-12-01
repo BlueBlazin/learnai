@@ -487,8 +487,9 @@ class HandOff:
     """A trailing comment that names a lesson, on a line inside a function.
 
     ``simple`` is whether the comment ends a simple statement (an expression statement,
-    a ``return``, an assignment): that statement is a hand-off line. A comment on the
-    header of a compound statement (an ``if`` line) only marks the lines of a lesson.
+    a ``return``, a ``raise``, an assignment): that statement is a hand-off line. A
+    comment on the header of a compound statement (an ``if`` line) only marks the lines
+    of a lesson.
     """
 
     lesson: str
@@ -499,7 +500,7 @@ class HandOff:
     simple: bool
 
 
-_SIMPLE = (ast.Expr, ast.Return, ast.Assign, ast.AugAssign, ast.AnnAssign)
+_SIMPLE = (ast.Expr, ast.Return, ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Raise)
 
 
 def hand_offs(outline: Outline, lesson_ids: set[str]) -> list[HandOff]:

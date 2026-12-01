@@ -217,6 +217,10 @@ def test_hand_offs_cover_multi_line_and_one_line_statements():
     text = (
         "def f(x):\n"
         "    if x: return g(x)  # two\n"
+        "    if x < 0:\n"
+        "        raise ValueError(\n"
+        "            'bad'\n"
+        "        )  # two\n"
         "    value = h(\n        x,\n    )  # two\n"
         "    note = '# two'\n"
         "    # two\n"
@@ -226,6 +230,8 @@ def test_hand_offs_cover_multi_line_and_one_line_statements():
     assert out == (
         "def f(x):\n"
         "    if x: raise NotImplementedError  # two\n"
+        "    if x < 0:\n"
+        "        raise NotImplementedError  # two\n"
         "    raise NotImplementedError  # two\n"
         "    note = '# two'\n"
         "    # two\n"

@@ -89,6 +89,22 @@ def subgraph_pruning_skips_unused(ctx):
         label="upstream node before non-leaf target must not execute apply",
     )
 
+    # 2b. Unexecuted non-leaf target must NOT have its saved variables released when retain_graph=False.
+    x_u = nb.tensor([2.0, -3.0], dtype=dd.float64, requires_grad=True)
+    y_u = x_u * x_u
+    z_u = (y_u * 3.0).sum()
+    (gy_u,) = nb.grad(z_u, y_u, retain_graph=False)
+    _assert_grad_close(gy_u, torch.tensor([3.0, 3.0], dtype=torch.float64), "grad(z_u, y_u)")
+    check.that(
+        y_u.grad_fn._freed is False,
+        "unexecuted target node y_u.grad_fn must not be freed by grad(z_u, y_u, retain_graph=False)",
+    )
+    check.equal(
+        len(y_u.grad_fn.saved_tensors),
+        2,
+        label="unexecuted target node saved_tensors must remain accessible",
+    )
+
     # 3. Direct check on _needed_nodes.
     p = nb.tensor([1.0], dtype=dd.float64, requires_grad=True)
     q = nb.tensor([2.0], dtype=dd.float64, requires_grad=True)
@@ -162,6 +178,11 @@ def multi_output_and_grad_outputs(ctx):
 
     # Error checks for grad_outputs.
     check.raises(RuntimeError, nb.grad, y1, x, label="non-scalar output without grad_outputs")
+    check.raises(
+        RuntimeError,
+        lambda: nb.grad((y1, y2), x, grad_outputs=(None, g2)),
+        label="None grad_output for non-scalar y1 must raise RuntimeError",
+    )
     check.raises(
         RuntimeError,
         lambda: nb.grad((y1, y2), x, grad_outputs=(g1,)),

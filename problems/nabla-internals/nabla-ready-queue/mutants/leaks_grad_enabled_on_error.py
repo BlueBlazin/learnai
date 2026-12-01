@@ -15,6 +15,8 @@ class Engine:
         global _grad_enabled
         prev = _grad_enabled
         _grad_enabled = bool(create_graph)
+        if inputs is not None:
+            raise NotImplementedError  # nabla-grad-function
         root_edges = [_make_edge(r) for r in roots]
         root_nodes = [e.function for e in root_edges if e.function is not None]
         deps = compute_dependencies(root_nodes)
@@ -38,7 +40,19 @@ class Engine:
             if buf is None:
                 continue
             slots = list(buf.to_tuple())
+            if node._hooks:
+                for slot_idx, handles in node._hooks.items():
+                    if handles and slot_idx < len(slots) and slots[slot_idx] is not None:
+                        raise NotImplementedError  # nabla-hooks
             if all(g is None for g in slots):
+                for edge in node.next_edges:
+                    child = edge.function
+                    if child is None:
+                        continue
+                    deps[child] -= 1
+                    if deps[child] == 0:
+                        buffers.setdefault(child, InputBuffer(child.num_inputs))
+                        ready.push(child)
                 continue
             if isinstance(node, AccumulateGrad):
                 if accumulate_grad:

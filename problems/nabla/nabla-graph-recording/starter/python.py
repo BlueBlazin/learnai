@@ -88,21 +88,12 @@ class Node:
         raise NotImplementedError
 
     def save_for_backward(self, *tensors):
-        """Save tensors (or ``None`` placeholders) for use during ``apply``.
-
-        Each saved ``Tensor`` also records its underlying storage version so in-place
-        modifications before backward are detected (from lesson nabla-version-counters).
-        """
+        """Save tensors (or ``None`` placeholders) for use during ``apply``."""
         raise NotImplementedError
 
     @property
     def saved_tensors(self):
-        """Return the tuple of tensors saved by ``save_for_backward``.
-
-        Raises ``RuntimeError`` if saved tensors have already been released (lesson
-        nabla-graph-lifetime) or if any saved tensor was modified in place since saving
-        (lesson nabla-version-counters).
-        """
+        """Return the tuple of tensors saved by ``save_for_backward``."""
         raise NotImplementedError
 
     def apply(self, *grad_outputs):

@@ -112,16 +112,24 @@ def leaf_refusal_and_no_grad(ctx):
     )
 
     # Leaf with requires_grad=False modified by tracked other turns into a tracked non-leaf.
-    a = nb.tensor([1.0, 2.0], dtype=dd.float64)
-    b = nb.tensor([3.0, 4.0], dtype=dd.float64, requires_grad=True)
-    ret = a.add_(b)
-    check.that(ret is a and a.requires_grad is True and a.grad_fn is not None, "non-grad leaf add_(grad)")
-    a.sum().backward()
-    at = torch.tensor([1.0, 2.0], dtype=torch.float64)
-    bt = torch.tensor([3.0, 4.0], dtype=torch.float64, requires_grad=True)
-    at.add_(bt)
-    at.sum().backward()
-    _assert_grad_close(b.grad, bt.grad, "non-grad leaf add_(grad) b.grad")
+    for op_name, op_nb, op_pt in [
+        ("add_", lambda u, v: u.add_(v), lambda u, v: u.add_(v)),
+        ("mul_", lambda u, v: u.mul_(v), lambda u, v: u.mul_(v)),
+        ("copy_", lambda u, v: u.copy_(v), lambda u, v: u.copy_(v)),
+    ]:
+        a = nb.tensor([2.0, 3.0], dtype=dd.float64)
+        b = nb.tensor([4.0, 5.0], dtype=dd.float64, requires_grad=True)
+        ret = op_nb(a, b)
+        check.that(
+            ret is a and a.requires_grad is True and a.grad_fn is not None,
+            f"non-grad leaf {op_name}(grad) must enable requires_grad and set grad_fn",
+        )
+        a.sum().backward()
+        at = torch.tensor([2.0, 3.0], dtype=torch.float64)
+        bt = torch.tensor([4.0, 5.0], dtype=torch.float64, requires_grad=True)
+        op_pt(at, bt)
+        at.sum().backward()
+        _assert_grad_close(b.grad, bt.grad, f"non-grad leaf {op_name}(grad) b.grad")
 
 
 @case("stale saved tensor caught through direct op, detach(), slice view, custom Function, and y.mul_(y)", public=True)
@@ -228,6 +236,28 @@ def non_leaf_inplace_arithmetic(ctx):
         ),
         "gradcheck must pass on composed non-leaf in-place ops",
     )
+
+    # In-place add_, mul_, copy_ on a multi-output split slice with output_nr == 1 must reset output_nr to 0.
+    for op_name, op_nb, op_pt in [
+        ("add_", lambda p, r: p.add_(r), lambda p, r: p + r),
+        ("mul_", lambda p, r: p.mul_(r), lambda p, r: p * r),
+        ("copy_", lambda p, r: p.copy_(r), lambda p, r: p * 0.0 + r),
+    ]:
+        xs = nb.tensor([1.0, 2.0, 3.0, 4.0], dtype=dd.float64, requires_grad=True)
+        rs = nb.tensor([5.0, -2.0], dtype=dd.float64, requires_grad=True)
+        _, p1 = xs.split(2)
+        check.equal(p1.output_nr, 1, label=f"initial p1.output_nr before {op_name}")
+        op_nb(p1, rs)
+        check.equal(p1.output_nr, 0, label=f"p1.output_nr must reset to 0 after {op_name}")
+        (p1 * 3.0).sum().backward()
+
+        xst = torch.tensor([1.0, 2.0, 3.0, 4.0], dtype=torch.float64, requires_grad=True)
+        rst = torch.tensor([5.0, -2.0], dtype=torch.float64, requires_grad=True)
+        _, p1t = xst.split(2)
+        out_pt = op_pt(p1t, rst)
+        (out_pt * 3.0).sum().backward()
+        _assert_grad_close(xs.grad, xst.grad, f"split output_nr=1 {op_name} x.grad")
+        _assert_grad_close(rs.grad, rst.grad, f"split output_nr=1 {op_name} rhs.grad")
 
 
 @case("fill_, zero_, and copy_ rewire grad_fn, zero prior gradient, route copy_ grad to src, and catch stale saves")

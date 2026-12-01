@@ -94,41 +94,21 @@ class Node:
         self._hooks = {}
 
     def save_for_backward(self, *tensors):
-        """Save tensors (or ``None`` placeholders) for use during ``apply``.
-
-        Each saved ``Tensor`` also records its underlying storage version so in-place
-        modifications before backward are detected (from lesson nabla-version-counters).
-        """
-        saved = []
-        for t in tensors:
-            if isinstance(t, Tensor):  # nabla-version-counters
-                saved.append((t, t.data._version))
-            else:
-                saved.append((t, None))
-        self._saved = tuple(saved)
+        """Save tensors (or ``None`` placeholders) for use during ``apply``."""
+        if "_check_inplace" in globals():
+            raise NotImplementedError  # nabla-version-counters
+        else:
+            self._saved = tuple((t, None) for t in tensors)
 
     @property
     def saved_tensors(self):
-        """Return the tuple of tensors saved by ``save_for_backward``.
-
-        Raises ``RuntimeError`` if saved tensors have already been released (lesson
-        nabla-graph-lifetime) or if any saved tensor was modified in place since saving
-        (lesson nabla-version-counters).
-        """
-        if self._freed:  # nabla-graph-lifetime
-            raise RuntimeError(
-                "Trying to backward through the graph a second time "
-                "(or directly access saved tensors after they have already been freed). "
-                "Specify retain_graph=True if you need to backward through the graph a second time."
-            )
+        """Return the tuple of tensors saved by ``save_for_backward``."""
+        if self._freed:
+            raise NotImplementedError  # nabla-graph-lifetime
         out = []
         for t, version in self._saved:
-            if isinstance(t, Tensor) and t.data._version != version:  # nabla-version-counters
-                raise RuntimeError(
-                    "one of the variables needed for gradient computation has been modified by "
-                    f"an inplace operation: tensor of shape {list(t.shape)} is at version "
-                    f"{t.data._version}; expected version {version} instead."
-                )
+            if isinstance(t, Tensor) and version is not None and t.data._version != version:
+                raise NotImplementedError  # nabla-version-counters
             out.append(t)
         return tuple(out)
 

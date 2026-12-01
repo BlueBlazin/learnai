@@ -273,23 +273,30 @@ def mul_and_accum_grad_enabled_and_edge_guard(ctx):
         acc = nb.AccumulateGrad(leaf)
         g1 = nb.tensor([0.5, -1.0], dtype=dd.float64, requires_grad=True)
         g2 = nb.tensor([1.5, 2.0], dtype=dd.float64, requires_grad=True)
-        acc.apply(g1)
-        check.that(
-            leaf.grad is not None and leaf.grad.requires_grad is True,
-            "AccumulateGrad.apply with _grad_enabled=True must preserve requires_grad on leaf.grad",
-        )
-        acc.apply(g2)
-        check.that(
-            leaf.grad.requires_grad is True and leaf.grad.grad_fn is not None,
-            "AccumulateGrad.apply with _grad_enabled=True must accumulate differentiably (grad_fn is not None)",
-        )
-        check.allclose(
-            np.asarray(leaf.grad.tolist(), dtype=np.float64),
-            np.asarray([2.0, 1.0], dtype=np.float64),
-            rtol=1e-9,
-            atol=1e-9,
-            label="AccumulateGrad.apply differentiable sum",
-        )
+        try:
+            acc.apply(g1)
+        except NotImplementedError as exc:
+            check.that(
+                not exc.args,
+                "AccumulateGrad.apply with _grad_enabled=True hand-off should raise bare NotImplementedError",
+            )
+        else:
+            check.that(
+                leaf.grad is not None and leaf.grad.requires_grad is True,
+                "AccumulateGrad.apply with _grad_enabled=True must preserve requires_grad on leaf.grad",
+            )
+            acc.apply(g2)
+            check.that(
+                leaf.grad.requires_grad is True and leaf.grad.grad_fn is not None,
+                "AccumulateGrad.apply with _grad_enabled=True must accumulate differentiably (grad_fn is not None)",
+            )
+            check.allclose(
+                np.asarray(leaf.grad.tolist(), dtype=np.float64),
+                np.asarray([2.0, 1.0], dtype=np.float64),
+                rtol=1e-9,
+                atol=1e-9,
+                label="AccumulateGrad.apply differentiable sum",
+            )
     finally:
         nb._grad_enabled = prev
 

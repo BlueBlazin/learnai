@@ -152,6 +152,13 @@ def detach_views_and_graph_cut(ctx):
     transposed = base.transpose(0, 1)  # shape (3, 2), strides (1, 3)
     d = transposed.detach()
     check.that(d is not transposed, "detach on view must return a new Tensor")
+    # Even when requires_grad=False, detach() must return a distinct Tensor sharing storage.
+    plain = nb.tensor([1.0, 2.0, 3.0], dtype=dd.float64, requires_grad=False)
+    d_plain = plain.detach()
+    check.that(
+        d_plain is not plain and d_plain.data._storage is plain.data._storage,
+        "detach() on a requires_grad=False tensor must return a new Tensor sharing _storage",
+    )
     check.equal(d.shape, transposed.shape, label="detached view shape")
     check.equal(d.stride(), transposed.stride(), label="detached view strides")
     check.equal(d.data.storage_offset(), transposed.data.storage_offset(), label="detached view offset")
@@ -210,6 +217,19 @@ def requires_grad_inplace_rules(ctx):
         check.that(ret2 is leaf and leaf.requires_grad is False, "requires_grad_(False) disables in place")
         ret3 = leaf.requires_grad_(True)
         check.that(ret3 is leaf and leaf.requires_grad is True, "requires_grad_(True) re-enables in place")
+
+    # Truthy/falsy ints must be coerced to strict bools.
+    coerce_leaf = nb.tensor([1.0, 2.0], dtype=dd.float64)
+    coerce_leaf.requires_grad_(1)
+    check.that(
+        coerce_leaf.requires_grad is True,
+        f"requires_grad_(1) must coerce to bool True, got {coerce_leaf.requires_grad!r}",
+    )
+    coerce_leaf.requires_grad_(0)
+    check.that(
+        coerce_leaf.requires_grad is False,
+        f"requires_grad_(0) must coerce to bool False, got {coerce_leaf.requires_grad!r}",
+    )
 
     # After enabling, backward computes exact gradients; after disabling, ops stop recording.
     p = nb.tensor([2.0, -3.0, 4.0], dtype=dd.float64)

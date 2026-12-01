@@ -752,6 +752,39 @@ class TestReadyQueue:
         _assert_close(y, 10000.5)
         _assert_close(x.grad, 1.0)
 
+    def test_all_none_intermediate_propagates_zero_deps(self):
+        # Regression: an intermediate node receiving all-None grads must still decrement deps of its children.
+        class DropFirst(nb.Function):
+            @staticmethod
+            def forward(ctx, u, v):
+                return nb.Tensor(v.data.clone())
+
+            @staticmethod
+            def backward(ctx, g):
+                return None, g
+
+        a = nb.tensor([2.0, -3.0, 4.0], dtype=dd.float64, requires_grad=True)
+        h = a * 2.0
+        u = h + 1.0
+        out = (DropFirst.apply(u, a) + h * 3.0).sum()
+        out.backward()
+
+        class DropFirstTorch(torch.autograd.Function):
+            @staticmethod
+            def forward(ctx, u_t, v_t):
+                return v_t.clone()
+
+            @staticmethod
+            def backward(ctx, g_t):
+                return None, g_t
+
+        at = torch.tensor([2.0, -3.0, 4.0], dtype=torch.float64, requires_grad=True)
+        ht = at * 2.0
+        ut = ht + 1.0
+        (DropFirstTorch.apply(ut, at) + ht * 3.0).sum().backward()
+        _assert_close(a.grad, at.grad)
+        _assert_close(a.grad, [7.0, 7.0, 7.0])
+
 
 class TestGraphLifetime:
     lesson = "nabla-graph-lifetime"
@@ -1006,6 +1039,19 @@ class TestCreateGraph:
         a_gg = nb.tensor([0.6, -0.9], dtype=dd.float64, requires_grad=True)
         b_gg = nb.tensor([-0.4, 1.2], dtype=dd.float64, requires_grad=True)
         assert nb.gradgradcheck(lambda u, v: ((u * v).tanh() + (u ** 2) * v).sum(), (a_gg, b_gg))
+
+        # Linear / zero-Hessian functions must return zero HVP instead of crashing.
+        c_const = nb.tensor([2.0, -3.5, 1.5], dtype=dd.float64)
+        c_req = nb.tensor([2.0, -3.5, 1.5], dtype=dd.float64, requires_grad=True)
+        c_pt = torch.tensor([2.0, -3.5, 1.5], dtype=torch.float64)
+        for lin_nb in (lambda t: (t * c_const).sum(), lambda t: (t * c_req).sum()):
+            g_lin, hv_lin = nb.hvp(lin_nb, x0, v0)
+            _, hv_lin_pt = torch.autograd.functional.hvp(
+                lambda t: (t * c_pt).sum(), x0_pt, v0_pt
+            )
+            assert g_lin.requires_grad is False and hv_lin.requires_grad is False
+            _assert_close(g_lin, c_pt, label="linear hvp grad")
+            _assert_close(hv_lin, hv_lin_pt, label="linear hvp zero hessian")
 
 
 class TestHooks:

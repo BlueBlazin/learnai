@@ -5,10 +5,10 @@ After this lesson your engine frees each node's saved tensors immediately after 
 Your file already defines:
 
 - `Node` (with `self._saved = ()`, `self._freed = False`, `save_for_backward`, and `saved_tensors`).
-- `Tensor.backward(gradient=None, retain_graph=None, create_graph=False)`, which defaults `retain_graph = bool(create_graph)` when `retain_graph is None` and forwards it to `Engine.backward`.
+- `Tensor.backward(gradient=None, retain_graph=None, create_graph=False)`, which defaults `retain_graph` to `False` when `retain_graph is None` (for `create_graph=False`) and forwards it to `Engine.backward`.
 - `Engine.backward` and `Engine._run_ready_queue`, which already accept `retain_graph=False`.
 
-Search the file for `# ---- nabla-graph-lifetime ----`: your new stub `Node.release_variables` sits inside `Node`. You also extend two existing methods: `Node.saved_tensors` (under `# ---- nabla-graph-recording ----`) and `Engine._run_ready_queue` (under `# ---- nabla-ready-queue ----`).
+Search the file for `# ---- nabla-graph-lifetime ----`: your new stub `Node.release_variables` sits inside `Node`. You also extend two existing methods (`Node.saved_tensors` and `Engine._run_ready_queue`), which stay complete in your starter with `# nabla-graph-lifetime` stub lines to replace.
 
 ## Mental model
 

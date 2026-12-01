@@ -51,7 +51,7 @@ class AccumulateGrad(Node):
 - If `grad is None`, returns `()`.
 - Otherwise accumulates `grad` into `self.variable.grad` and returns `()`.
 - When `_grad_enabled` is `False` (the normal backward pass here): if `self.variable.grad is None`, stores a fresh detached copy `Tensor(grad.data.clone(), requires_grad=False)` so later accumulation never mutates a caller's seed tensor; if `self.variable.grad` already exists, adds `grad.data` into it (in place via `add_` or as a fresh non-grad `Tensor` holding the sum).
-- When `_grad_enabled` is `True` (prepared for higher-order graphs later), sets `var.grad = grad if var.grad is None else var.grad + grad`.
+- When `_grad_enabled` is `True` (a hand-off path finished in `nabla-create-graph`), raise `NotImplementedError` (or accumulate differentiably via `var.grad = grad if var.grad is None else var.grad + grad`).
 
 ### `Engine`
 

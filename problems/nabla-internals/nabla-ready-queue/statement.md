@@ -88,12 +88,12 @@ class Engine:
 - `Engine.backward` dispatches to `Engine._run_ready_queue` forwarding all six arguments (`roots`, `grad_outputs`, `retain_graph`, `create_graph`, `inputs`, `accumulate_grad`).
 - `Engine._run_ready_queue`:
   - Sets module-level `_grad_enabled = bool(create_graph)` for the backward pass and always restores the previous value in a `finally` block (even if a node raises).
-  - If `inputs is not None`, raises `NotImplementedError` (implemented in `nabla-grad-function`). If a popped node has non-empty `_hooks` on a populated slot, raises `NotImplementedError` (implemented in `nabla-hooks`).
+  - If `inputs is not None`, raises `NotImplementedError` (implemented in `nabla-grad-function`). Each node also carries `node._hooks`, a `dict` mapping `slot_idx` to a list of hook handles; if a popped node has a non-empty hook list for a populated slot (`slots[slot_idx] is not None`), raises `NotImplementedError` (implemented in `nabla-hooks`).
   - Maps `roots` via `_make_edge`, collects non-`None` root nodes, and calls `compute_dependencies(root_nodes)`.
   - Seeds each root's `InputBuffer` via `add(edge.input_nr, g)` (skipping `None` nodes or `None` grads), and pushes every root node whose `deps[node] == 0` and that received a buffer into `ReadyQueue`.
   - While `ReadyQueue` is non-empty:
     - Pops the highest-`sequence_nr` node and retrieves its buffered slots.
-    - If every slot is `None`, skips the node.
+    - If every slot is `None`, skips calling `node.apply`, but **still propagates zero-dependency completion** across `node.next_edges`: for each `edge` with `edge.function is not None`, decrements `deps[edge.function]` by `1`, and once `deps[edge.function] == 0`, ensures `edge.function` has an `InputBuffer` and pushes it onto `ReadyQueue` (preventing deadlocks when one diamond branch sends `None` through an intermediate node while another branch supplies a real gradient).
     - If the node is an `AccumulateGrad`, calls `node.apply(slots[0])` only when `accumulate_grad` is true, then continues.
     - Otherwise calls `grads_out = node.apply(*slots)`.
     - For each `(i, edge)` in `enumerate(node.next_edges)` with `edge.function is not None`:

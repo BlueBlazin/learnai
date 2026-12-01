@@ -247,6 +247,10 @@ def fresh_forward_accumulates_after_free(ctx):
     x = nb.tensor([2.0, -3.0, 4.0], dtype=dd.float64, requires_grad=True)
     y1 = (x * x).sum()
     y1.backward()
+    check.that(
+        x._grad_accumulator._freed is False,
+        "AccumulateGrad sink must never be freed by backward()",
+    )
     _check_freed_error(y1.backward, "reusing freed y1 graph")
 
     # Build a new graph on the same leaf x: AccumulateGrad must still accumulate cleanly.

@@ -2,7 +2,7 @@ For `set_grad_enabled`, `no_grad`, and `enable_grad`, remember that nesting fail
 
 ---
 
-For `Tensor.detach`, you want a new leaf `Tensor` with `requires_grad=False` and `grad_fn=None` that still points to `self.data._storage` with the exact same shape, strides, and storage offset. Using `self.data.as_strided(self.data.shape, self.data.stride(), self.data.storage_offset())` creates a zero-copy `dyad` view over the same storage.
+For `Tensor.detach`, you want a new leaf `Tensor` with `requires_grad=False` and `grad_fn=None` that still points to `self.data._storage` with the exact same shape, strides, and storage offset. Construct a zero-copy `dyad` view via `as_strided` using the underlying tensor's shape, strides, and storage offset, then wrap that view in a new non-grad `Tensor`.
 
 ---
 

@@ -103,6 +103,17 @@ def backward_create_graph_and_retain_default(ctx):
     loss2t.backward()
     _assert_close_torch(a.grad, at.grad, "double backward through accumulated a.grad")
 
+    # Mutating a passed gradient seed in place after create_graph=False backward must not corrupt x.grad.
+    x_seed = nb.tensor([2.0, -3.0], dtype=dd.float64, requires_grad=True)
+    g_seed = nb.tensor([4.0, 5.0], dtype=dd.float64)
+    x_seed.backward(g_seed)
+    g_seed.data.fill_(999.0)
+    _assert_close_torch(
+        x_seed.grad,
+        torch.tensor([4.0, 5.0], dtype=torch.float64),
+        "leaf .grad must be cloned from seed when create_graph=False",
+    )
+
 
 @case("hvp matches both finite differences of the gradient and torch.autograd.functional.hvp on vectors and matrices", public=True)
 def hvp_vector_matrix_and_fd(ctx):
@@ -172,6 +183,58 @@ def hvp_vector_matrix_and_fd(ctx):
         nb.tensor([1.0, 2.0], dtype=dd.float64),
         nb.tensor([1.0, 2.0, 3.0], dtype=dd.float64),
         label="hvp shape mismatch",
+    )
+
+    # Linear / zero-Hessian functions must return zero HVP matching PyTorch (both non-grad and grad coeffs).
+    c_const = nb.tensor([2.0, -3.5, 1.5], dtype=dd.float64)
+    c_req = nb.tensor([2.0, -3.5, 1.5], dtype=dd.float64, requires_grad=True)
+    c_pt = torch.tensor([2.0, -3.5, 1.5], dtype=torch.float64)
+    for label, lin_nb in [
+        ("linear non-grad coeff", lambda t: (t * c_const).sum()),
+        ("linear requires_grad coeff", lambda t: (t * c_req).sum()),
+    ]:
+        g_lin, hv_lin = nb.hvp(lin_nb, x_nb, v_nb)
+        _, hv_lin_pt = torch.autograd.functional.hvp(
+            lambda t: (t * c_pt).sum(), x_pt.detach(), v_pt
+        )
+        check.that(
+            g_lin.requires_grad is False and hv_lin.requires_grad is False,
+            f"{label}: hvp outputs must be detached",
+        )
+        _assert_close_torch(g_lin, c_pt, f"{label} grad")
+        _assert_close_torch(hv_lin, hv_lin_pt, f"{label} zero HVP")
+
+    # Aliasing v is x (with requires_grad=True), v requiring grad, and pre-existing x.grad untouched.
+    x_alias = nb.tensor([1.0, -2.0], dtype=dd.float64, requires_grad=True)
+    x_alias.grad = nb.tensor([99.0, -99.0], dtype=dd.float64)
+    v_req = nb.tensor([0.5, 1.5], dtype=dd.float64, requires_grad=True)
+
+    def q_nb(t):
+        return (t ** 3).sum() + 0.5 * ((t * t).sum() ** 2)
+
+    def q_pt(t):
+        return (t ** 3).sum() + 0.5 * ((t * t).sum() ** 2)
+
+    ga_nb, hva_nb = nb.hvp(q_nb, x_alias, x_alias)
+    x_alias_pt = torch.tensor([1.0, -2.0], dtype=torch.float64)
+    _, hva_pt = torch.autograd.functional.hvp(q_pt, x_alias_pt, x_alias_pt)
+    check.that(ga_nb.requires_grad is False and hva_nb.requires_grad is False, "aliased hvp detached")
+    _assert_close_torch(hva_nb, hva_pt, "hvp(q, x, x) aliased x and v")
+
+    gr_nb, hvr_nb = nb.hvp(q_nb, x_alias, v_req)
+    _, hvr_pt = torch.autograd.functional.hvp(
+        q_pt, x_alias_pt, torch.tensor([0.5, 1.5], dtype=torch.float64)
+    )
+    check.that(gr_nb.requires_grad is False and hvr_nb.requires_grad is False, "v_req hvp detached")
+    _assert_close_torch(hvr_nb, hvr_pt, "hvp(q, x, v_requires_grad)")
+    check.that(
+        v_req.grad is None and v_req._grad_accumulator is None,
+        "hvp must detach v as a constant (must not attach v to the backward graph or populate v.grad)",
+    )
+    _assert_close_torch(
+        x_alias.grad,
+        torch.tensor([99.0, -99.0], dtype=torch.float64),
+        "pre-existing x.grad must remain untouched after hvp",
     )
 
 

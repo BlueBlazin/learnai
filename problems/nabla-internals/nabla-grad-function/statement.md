@@ -8,7 +8,7 @@ Your file already defines:
 - `InputBuffer`, `ReadyQueue`, `AccumulateGrad`, `_make_edge`, `ones_like`, `sum_to_size`, and `Node.release_variables`.
 - Each `Tensor` stores `is_leaf`, `_grad_accumulator`, `grad_fn`, and `output_nr`.
 
-Search the file for `# ---- nabla-grad-function ----`: your new stubs sit in two places (`_needed_nodes` right below `compute_dependencies`, and `grad` near the end of the file). You also extend `Engine._run_ready_queue` (under `# ---- nabla-ready-queue ----`) to wire target capture and subgraph pruning.
+Search the file for `# ---- nabla-grad-function ----`: your new stubs sit in two places (`_needed_nodes` right below `compute_dependencies`, and `grad` near the end of the file). You also replace the `# nabla-grad-function` stub lines inside `Engine._run_ready_queue` to wire target capture and subgraph pruning.
 
 ## Mental model
 

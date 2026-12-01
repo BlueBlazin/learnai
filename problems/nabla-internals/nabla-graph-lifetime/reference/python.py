@@ -234,41 +234,25 @@ class Node:
         self._hooks = {}
 
     def save_for_backward(self, *tensors):
-        """Save tensors (or ``None`` placeholders) for use during ``apply``.
-
-        Each saved ``Tensor`` also records its underlying storage version so in-place
-        modifications before backward are detected (from lesson nabla-version-counters).
-        """
-        saved = []
-        for t in tensors:
-            if isinstance(t, Tensor):  # nabla-version-counters
-                saved.append((t, t.data._version))
-            else:
-                saved.append((t, None))
-        self._saved = tuple(saved)
+        """Save tensors (or ``None`` placeholders) for use during ``apply``."""
+        if "_check_inplace" in globals():
+            raise NotImplementedError  # nabla-version-counters
+        else:
+            self._saved = tuple((t, None) for t in tensors)
 
     @property
     def saved_tensors(self):
-        """Return the tuple of tensors saved by ``save_for_backward``.
-
-        Raises ``RuntimeError`` if saved tensors have already been released (lesson
-        nabla-graph-lifetime) or if any saved tensor was modified in place since saving
-        (lesson nabla-version-counters).
-        """
-        if self._freed:  # nabla-graph-lifetime
+        """Return the tuple of tensors saved by ``save_for_backward``."""
+        if self._freed:
             raise RuntimeError(
                 "Trying to backward through the graph a second time "
                 "(or directly access saved tensors after they have already been freed). "
                 "Specify retain_graph=True if you need to backward through the graph a second time."
-            )
+            )  # nabla-graph-lifetime
         out = []
         for t, version in self._saved:
-            if isinstance(t, Tensor) and t.data._version != version:  # nabla-version-counters
-                raise RuntimeError(
-                    "one of the variables needed for gradient computation has been modified by "
-                    f"an inplace operation: tensor of shape {list(t.shape)} is at version "
-                    f"{t.data._version}; expected version {version} instead."
-                )
+            if isinstance(t, Tensor) and version is not None and t.data._version != version:
+                raise NotImplementedError  # nabla-version-counters
             out.append(t)
         return tuple(out)
 
@@ -295,19 +279,12 @@ class AccumulateGrad(Node):
     # ---- nabla-first-backward ----
 
     def apply(self, grad):
-        """Accumulate ``grad`` into ``self.variable.grad`` and return ``()``.
-
-        When gradient recording is enabled (``create_graph=True`` in lesson
-        nabla-create-graph), accumulates differentiably out of place so the accumulated
-        gradient remains part of the graph. Otherwise accumulates into a non-grad
-        ``Tensor`` (in place on a detached clone or out of place) without mutating the
-        caller's gradient tensor.
-        """
+        """Accumulate ``grad`` into ``self.variable.grad`` and return ``()``."""
         if grad is None:
             return ()
         var = self.variable
-        if _grad_enabled:  # nabla-create-graph
-            var.grad = grad if var.grad is None else var.grad + grad
+        if _grad_enabled:
+            raise NotImplementedError  # nabla-create-graph
         else:
             if var.grad is None:
                 var.grad = Tensor(grad.data.clone(), requires_grad=False)
@@ -561,19 +538,9 @@ class Engine:
             target_map = None
             needed = None
             captured = {}
-            if inputs is not None:  # nabla-grad-function
-                target_map = {}
-                target_nodes = set()
-                for idx, inp in enumerate(inputs):
-                    if inp.is_leaf:
-                        node = inp._grad_accumulator
-                        slot = 0
-                    else:
-                        node = inp.grad_fn
-                        slot = inp.output_nr
-                    if node is not None:
-                        target_map.setdefault((node, slot), []).append(idx)
-                        target_nodes.add(node)
+            if inputs is not None:
+                raise NotImplementedError  # nabla-grad-function
+            if target_map is not None:
                 raise NotImplementedError  # nabla-grad-function
 
             deps = compute_dependencies(root_nodes, needed=needed)
@@ -605,13 +572,17 @@ class Engine:
                             raise NotImplementedError  # nabla-hooks
 
                 if target_map is not None:
-                    for slot_idx, g_slot in enumerate(slots):
-                        key = (node, slot_idx)
-                        if key in target_map and g_slot is not None:
-                            for idx in target_map[key]:
-                                captured[idx] = g_slot
+                    raise NotImplementedError  # nabla-grad-function
 
                 if all(g is None for g in slots):
+                    for edge in node.next_edges:
+                        child = edge.function
+                        if child is None or (needed is not None and child not in needed):
+                            continue
+                        deps[child] -= 1
+                        if deps[child] == 0:
+                            buffers.setdefault(child, InputBuffer(child.num_inputs))
+                            ready.push(child)
                     continue
 
                 if isinstance(node, AccumulateGrad):
@@ -619,15 +590,15 @@ class Engine:
                         node.apply(slots[0])
                     continue
 
-                # Skip running `apply` if pruning is active and no outgoing edge stays in `needed`.
-                if needed is not None and not any(
-                    e.function is not None and e.function in needed for e in node.next_edges
-                ):
+                stop = False
+                if needed is not None:
+                    raise NotImplementedError  # nabla-grad-function
+                if stop:
                     continue
 
                 grads_out = node.apply(*slots)
-                if not retain_graph and hasattr(node, "release_variables"):  # nabla-graph-lifetime
-                    node.release_variables()
+                if not retain_graph and hasattr(node, "release_variables"):
+                    node.release_variables()  # nabla-graph-lifetime
 
                 for i, edge in enumerate(node.next_edges):
                     child = edge.function
@@ -789,10 +760,10 @@ class Tensor:
                     f"Mismatch in shape: grad_output has a shape of {list(gradient.shape)} "
                     f"and output has a shape of {list(self.shape)}."
                 )
-        if create_graph and not hasattr(Engine, "_run_ready_queue"):  # nabla-create-graph
-            raise RuntimeError("create_graph=True requires the ready-queue engine")
-        if retain_graph is None:
-            retain_graph = bool(create_graph)
+        if create_graph:
+            raise NotImplementedError  # nabla-create-graph
+        elif retain_graph is None:
+            retain_graph = False
         Engine.backward(
             [self],
             [gradient],
