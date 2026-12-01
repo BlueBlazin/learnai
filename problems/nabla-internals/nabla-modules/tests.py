@@ -181,17 +181,33 @@ def linear_and_embedding_shapes(ctx):
     # Linear weight shape, bound = 1 / sqrt(in_features), generator reproducibility, bias=False.
     lin_a = nb.Linear(5, 3, generator=random.Random(42), dtype=dd.float64)
     lin_b = nb.Linear(5, 3, generator=random.Random(42), dtype=dd.float64)
+    lin_c = nb.Linear(5, 3, generator=random.Random(43), dtype=dd.float64)
     check.equal(lin_a.in_features, 5, label="Linear.in_features")
     check.equal(lin_a.out_features, 3, label="Linear.out_features")
     check.equal(lin_a.weight.shape, (3, 5), label="Linear.weight shape")
     check.equal(lin_a.bias.shape, (3,), label="Linear.bias shape")
     bound = 1.0 / math.sqrt(5)
     w_flat = [v for row in lin_a.weight.tolist() for v in row]
+    b_flat = lin_a.bias.tolist()
     check.that(all(-bound <= v <= bound for v in w_flat), "Linear weight values within [-1/sqrt(in), 1/sqrt(in)]")
-    check.that(all(-bound <= v <= bound for v in lin_a.bias.tolist()), "Linear bias values within bound")
+    check.that(all(-bound <= v <= bound for v in b_flat), "Linear bias values within bound")
+    check.that(any(abs(v) > 0.0 for v in b_flat), "Linear bias must be randomly initialized, not all zeros")
     _assert_close_torch(
-        lin_a.weight, torch.tensor(lin_b.weight.tolist(), dtype=torch.float64), "Linear generator determinism"
+        lin_a.weight, torch.tensor(lin_b.weight.tolist(), dtype=torch.float64), "Linear generator determinism (weight)"
     )
+    _assert_close_torch(
+        lin_a.bias, torch.tensor(lin_b.bias.tolist(), dtype=torch.float64), "Linear generator determinism (bias)"
+    )
+    check.that(lin_a.weight.tolist() != lin_c.weight.tolist(), "Linear weight must vary across generator seeds")
+    check.that(lin_a.bias.tolist() != lin_c.bias.tolist(), "Linear bias must vary across generator seeds")
+
+    # Direct device placement on Linear and Embedding constructors.
+    dev_init = dc.opaque_device(dd)
+    lin_dev = nb.Linear(5, 3, bias=True, generator=random.Random(42), dtype=dd.float64, device=dev_init)
+    check.that(lin_dev.weight.device is dev_init, "Linear(..., device=dev) must place weight on dev")
+    check.that(lin_dev.bias.device is dev_init, "Linear(..., device=dev) must place bias on dev")
+    emb_dev = nb.Embedding(7, 4, generator=random.Random(99), dtype=dd.float64, device=dev_init)
+    check.that(emb_dev.weight.device is dev_init, "Embedding(..., device=dev) must place weight on dev")
 
     lin_nobias = nb.Linear(5, 3, bias=False, generator=random.Random(42), dtype=dd.float64)
     check.that(lin_nobias.bias is None, "Linear(bias=False).bias must be None")
@@ -221,9 +237,17 @@ def linear_and_embedding_shapes(ctx):
 
     # Embedding shape, generator determinism, and 0D/1D/2D/3D indices vs nn.Embedding.
     emb = nb.Embedding(7, 4, generator=random.Random(99), dtype=dd.float64)
+    emb_same = nb.Embedding(7, 4, generator=random.Random(99), dtype=dd.float64)
+    emb_diff = nb.Embedding(7, 4, generator=random.Random(100), dtype=dd.float64)
     check.equal(emb.num_embeddings, 7, label="Embedding.num_embeddings")
     check.equal(emb.embedding_dim, 4, label="Embedding.embedding_dim")
     check.equal(emb.weight.shape, (7, 4), label="Embedding.weight shape")
+    emb_flat = [v for row in emb.weight.tolist() for v in row]
+    check.that(any(abs(v) > 0.0 for v in emb_flat), "Embedding weight must be randomly initialized, not all zeros")
+    _assert_close_torch(
+        emb.weight, torch.tensor(emb_same.weight.tolist(), dtype=torch.float64), "Embedding generator determinism"
+    )
+    check.that(emb.weight.tolist() != emb_diff.weight.tolist(), "Embedding weight must vary across generator seeds")
     emb_pt = nn.Embedding(7, 4, dtype=torch.float64)
     with torch.no_grad():
         emb_pt.weight.copy_(torch.tensor(emb.weight.tolist(), dtype=torch.float64))
@@ -317,11 +341,29 @@ def setattr_guards_and_swaps(ctx):
     c.m = None
     check.equal(list(dict(c.named_parameters()).keys()), [], label="after m=None")
 
-    # Swapping a slot from Parameter to Module and vice versa pops from the opposite dict.
-    c.p = nb.Linear(2, 2, bias=False, dtype=dd.float64)
-    check.equal(list(dict(c.named_parameters()).keys()), ["p.weight"], label="Parameter slot replaced by Module")
-    c.p = nb.Parameter(dd.tensor([5.0], dtype=dd.float64))
-    check.equal(list(dict(c.named_parameters()).keys()), ["p"], label="Module slot replaced by Parameter")
+    # PyTorch 2.15 alignment: assigning a Module into a registered Parameter slot raises TypeError
+    # (even after setting it to None), while assigning a Parameter into a Module slot succeeds and
+    # removes it from _modules.
+    check.raises(
+        TypeError,
+        setattr,
+        c,
+        "p",
+        nb.Linear(2, 2, bias=False, dtype=dd.float64),
+        label="Parameter slot (None) rejected for Module",
+    )
+    c.p = nb.Parameter(dd.tensor([1.0, 2.0], dtype=dd.float64))
+    check.raises(
+        TypeError,
+        setattr,
+        c,
+        "p",
+        nb.Linear(2, 2, bias=False, dtype=dd.float64),
+        label="Parameter slot (active) rejected for Module",
+    )
+    c.m = nb.Parameter(dd.tensor([5.0], dtype=dd.float64))
+    check.equal(list(dict(c.named_parameters()).keys()), ["p", "m"], label="Module slot replaced by Parameter")
+    check.that("m" in c._parameters and "m" not in c._modules, "Module slot popped from _modules when replaced by Parameter")
 
 
 @case("tied weights accumulate gradients from both embedding lookup and output projection vs PyTorch")

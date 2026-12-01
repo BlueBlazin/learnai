@@ -10,16 +10,14 @@ class Module:
             if isinstance(value, Parameter):
                 params[name] = value
                 mods.pop(name, None)
+            elif name in params:
+                if value is not None:
+                    raise TypeError("Parameter or None expected")
+                params[name] = None
             elif isinstance(value, Module):
                 mods[name] = value
-                params.pop(name, None)
-            else:
-                if name in params:
-                    if value is not None:
-                        raise TypeError("Parameter or None expected")
-                    params[name] = None
-                if name in mods:
-                    if value is not None:
-                        raise TypeError("Module or None expected")
-                    mods[name] = None
+            elif name in mods:
+                if value is not None:
+                    raise TypeError("Module or None expected")
+                mods[name] = None
         super().__setattr__(name, value)

@@ -262,6 +262,13 @@ def multi_input_and_multi_output_jvp(ctx):
     dot = (gx * vx).sum() + (gy * vy).sum()
     _assert_close_torch(t1, torch.tensor(dot.item(), dtype=torch.float64), "tangent == grad . v")
 
+    # Python list primals and tangents must work just like tuples.
+    (lp0, lp1), (lt0, lt1) = nb.jvp(multi_out, [x, y], [vx, vy])
+    _assert_close_torch(lp0, p0t, "list multi-output[0] primal")
+    _assert_close_torch(lt0, t0t, "list multi-output[0] tangent")
+    _assert_close_torch(lp1, p1t, "list multi-output[1] primal")
+    _assert_close_torch(lt1, t1t, "list multi-output[1] tangent")
+
 
 @case("forward-over-reverse HVP matches reverse-over-reverse hvp and PyTorch 2.15 across all ops")
 def forward_over_reverse_hvp(ctx):
@@ -305,6 +312,34 @@ def forward_over_reverse_hvp(ctx):
         hv_r, torch.tensor([0.0, -12.0, 1.2], dtype=torch.float64), "forward-over-reverse HVP through relu"
     )
 
+    # Also check forward-over-reverse through __neg__, __sub__, and __pow__ with constant Tensor exponent.
+    xs_vals = [1.2, -0.7, 1.5]
+    vs_vals = [0.4, -0.6, 0.8]
+    c_vals = [0.3, -0.5, 0.7]
+    exp_vals = [2.5, 3.0, 2.0]
+    c_nb = nb.tensor(c_vals, dtype=dd.float64)
+    c_pt = torch.tensor(c_vals, dtype=torch.float64)
+    exp_nb = nb.tensor(exp_vals, dtype=dd.float64)
+    exp_pt = torch.tensor(exp_vals, dtype=torch.float64)
+
+    for label, fn_nb, fn_pt in [
+        ("neg", lambda u: (-(u * u * u)).sum(), lambda u: (-(u * u * u)).sum()),
+        ("sub", lambda u: ((u * u * u) - c_nb).sum(), lambda u: ((u * u * u) - c_pt).sum()),
+        ("pow_const_tensor", lambda u: ((u * u + 1.0) ** exp_nb).sum(), lambda u: ((u * u + 1.0) ** exp_pt).sum()),
+    ]:
+        xs = nb.tensor(xs_vals, dtype=dd.float64, requires_grad=True)
+        vs = nb.tensor(vs_vals, dtype=dd.float64)
+        _, t_op = nb.jvp(fn_nb, xs, vs)
+        check.that(
+            t_op.requires_grad is True and t_op.grad_fn is not None,
+            f"tangent for {label} must preserve reverse graph",
+        )
+        (hv_op,) = nb.grad(t_op, xs)
+        xst = torch.tensor(xs_vals, dtype=torch.float64, requires_grad=True)
+        vst = torch.tensor(vs_vals, dtype=torch.float64)
+        _, hv_op_pt = torch.autograd.functional.hvp(fn_pt, xst, vst)
+        _assert_close_torch(hv_op, hv_op_pt, f"forward-over-reverse HVP through {label}")
+
 
 @case("validation errors for DualTensor construction and jvp arguments")
 def validation_errors(ctx):
@@ -340,6 +375,14 @@ def validation_errors(ctx):
         t2,
         t2,
         label="jvp func returning int",
+    )
+    check.raises(
+        TypeError,
+        nb.jvp,
+        lambda u: (u, 42),
+        t2,
+        t2,
+        label="jvp func returning tuple containing non-DualTensor",
     )
 
 

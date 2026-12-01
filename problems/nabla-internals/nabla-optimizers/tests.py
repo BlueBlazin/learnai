@@ -132,6 +132,39 @@ def optimizer_contract_and_inplace(ctx):
         "Adam.step must not mutate p.grad.data when weight_decay > 0",
     )
 
+    # SGD momentum buffer must clone p.grad.data on first step (weight_decay=0.0).
+    # Test 1: keeping a reference to step 1's p.grad across zero_grad() + step 2 must not mutate it.
+    pm = nb.Parameter(dd.tensor([1.5, -2.0], dtype=dd.float64))
+    opt_m = nb.SGD([pm], lr=0.1, momentum=0.9, weight_decay=0.0)
+    (pm ** 2).sum().backward()
+    g1_ref = pm.grad
+    g1_snap = g1_ref.tolist()
+    opt_m.step()
+    opt_m.zero_grad()
+    (pm ** 2).sum().backward()
+    opt_m.step()
+    _assert_close_torch(
+        g1_ref,
+        torch.tensor(g1_snap, dtype=torch.float64),
+        "SGD momentum step 2 must not mutate step 1's p.grad tensor",
+    )
+
+    # Test 2: accumulating a second backward WITHOUT zero_grad() must match PyTorch 2.15.
+    pa_nb = nb.Parameter(dd.tensor([1.5, -2.0], dtype=dd.float64))
+    pa_pt = nn.Parameter(torch.tensor([1.5, -2.0], dtype=torch.float64))
+    opt_a_nb = nb.SGD([pa_nb], lr=0.1, momentum=0.9, weight_decay=0.0)
+    opt_a_pt = torch.optim.SGD([pa_pt], lr=0.1, momentum=0.9, weight_decay=0.0)
+    (pa_nb ** 2).sum().backward()
+    (pa_pt ** 2).sum().backward()
+    opt_a_nb.step()
+    opt_a_pt.step()
+    # Second backward without zero_grad() mutates p.grad.data in place via AccumulateGrad.
+    (pa_nb ** 2).sum().backward()
+    (pa_pt ** 2).sum().backward()
+    opt_a_nb.step()
+    opt_a_pt.step()
+    _assert_close_torch(pa_nb, pa_pt, "SGD momentum without zero_grad() matches PyTorch")
+
 
 @case("SGD and Adam hyperparameter validation raises ValueError", public=True)
 def hyperparameter_validation(ctx):
@@ -150,6 +183,19 @@ def hyperparameter_validation(ctx):
     check.raises(ValueError, nb.Adam, [p], 0.01, (0.9, 0.999), 0.0, label="Adam eps == 0")
     check.raises(ValueError, nb.Adam, [p], 0.01, (0.9, 0.999), -1e-8, label="Adam eps < 0")
     check.raises(ValueError, nb.Adam, [p], 0.01, (0.9, 0.999), 1e-8, -0.1, label="Adam negative weight_decay")
+
+    # Integer hyperparameters must be stored as Python float attributes.
+    for lr_val, mom_val, wd_val in ((0, 0, 0), (1, 1, 1)):
+        opt_int = nb.SGD([p], lr=lr_val, momentum=mom_val, weight_decay=wd_val)
+        check.that(isinstance(opt_int.lr, float), f"SGD.lr must be float, got {type(opt_int.lr).__name__}")
+        check.that(
+            isinstance(opt_int.momentum, float),
+            f"SGD.momentum must be float, got {type(opt_int.momentum).__name__}",
+        )
+        check.that(
+            isinstance(opt_int.weight_decay, float),
+            f"SGD.weight_decay must be float, got {type(opt_int.weight_decay).__name__}",
+        )
 
 
 @case("None grad skipped vs explicit zero grad stepped; per-parameter Adam step count", public=True)
@@ -243,6 +289,7 @@ def adam_full_parity(ctx):
         (0.04, (0.8, 0.95), 0.5, 0.08, dd.float64, torch.float64, 1e-10),
         (0.03, (0.0, 0.0), 1e-4, 0.05, dd.float64, torch.float64, 1e-10),
         (0.02, (0.9, 0.99), 1e-6, 0.05, dd.float32, torch.float32, 1e-5),
+        (0.0, (0.9, 0.999), 1e-8, 0.05, dd.float64, torch.float64, 1e-10),
     ]
     for cfg_idx, (lr, betas, eps, wd, d_dd, d_pt, tol) in enumerate(configs):
         raw = [[rng.uniform(-1.5, 1.5) for _ in range(4)] for _ in range(2)]

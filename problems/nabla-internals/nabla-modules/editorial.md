@@ -29,26 +29,24 @@ class Module:
                 raise AttributeError("cannot assign parameters before Module.__init__() call")
             params[name] = value
             mods.pop(name, None)
+        elif params is not None and name in params:
+            if value is not None:
+                raise TypeError(
+                    f"cannot assign '{type(value).__name__}' as parameter '{name}' "
+                    "(Parameter or None expected)"
+                )
+            params[name] = None
         elif isinstance(value, Module):
             if mods is None:
                 raise AttributeError("cannot assign module before Module.__init__() call")
             mods[name] = value
-            params.pop(name, None)
-        else:
-            if params is not None and name in params:
-                if value is not None:
-                    raise TypeError(
-                        f"cannot assign '{type(value).__name__}' as parameter '{name}' "
-                        "(Parameter or None expected)"
-                    )
-                params[name] = None
-            if mods is not None and name in mods:
-                if value is not None:
-                    raise TypeError(
-                        f"cannot assign '{type(value).__name__}' as child module '{name}' "
-                        "(Module or None expected)"
-                    )
-                mods[name] = None
+        elif mods is not None and name in mods:
+            if value is not None:
+                raise TypeError(
+                    f"cannot assign '{type(value).__name__}' as child module '{name}' "
+                    "(Module or None expected)"
+                )
+            mods[name] = None
         super().__setattr__(name, value)
 
     def __call__(self, *args, **kwargs):

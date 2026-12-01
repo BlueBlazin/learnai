@@ -134,6 +134,50 @@ def hook_order_and_self_removal(ctx):
     check.equal(fired, ["second"], label="hooks fired on 2nd pass after self-remove")
     _assert_close_torch(z.grad, torch.tensor([2.0, 2.0], dtype=torch.float64), "z.grad 2nd pass")
 
+    # A hook h1 removing a neighbor hook h2 during backward must follow PyTorch 2.15 snapshot semantics:
+    # BOTH h1 and h2 fire on pass 1, and only h1 fires on pass 2.
+    w = nb.tensor([1.0, 2.0], dtype=dd.float64, requires_grad=True)
+    wt = torch.tensor([1.0, 2.0], dtype=torch.float64, requires_grad=True)
+    nb_fired, pt_fired = [], []
+    nb_box, pt_box = {}, {}
+
+    def h1_nb(g):
+        nb_fired.append("h1")
+        nb_box["h2"].remove()
+        return g * 2.0
+
+    def h2_nb(g):
+        nb_fired.append("h2")
+        return g + 3.0
+
+    def h1_pt(g):
+        pt_fired.append("h1")
+        pt_box["h2"].remove()
+        return g * 2.0
+
+    def h2_pt(g):
+        pt_fired.append("h2")
+        return g + 3.0
+
+    w.register_hook(h1_nb)
+    nb_box["h2"] = w.register_hook(h2_nb)
+    wt.register_hook(h1_pt)
+    pt_box["h2"] = wt.register_hook(h2_pt)
+
+    w.sum().backward()
+    wt.sum().backward()
+    check.equal(nb_fired, pt_fired, label="snapshot semantics pass 1: both h1 and h2 fire")
+    _assert_close_torch(w.grad, wt.grad, "snapshot semantics pass 1 w.grad")
+
+    nb_fired.clear()
+    pt_fired.clear()
+    w.grad = None
+    wt.grad = None
+    w.sum().backward()
+    wt.sum().backward()
+    check.equal(nb_fired, pt_fired, label="snapshot semantics pass 2: only h1 fires")
+    _assert_close_torch(w.grad, wt.grad, "snapshot semantics pass 2 w.grad")
+
 
 @case("leaf hooks, selective remove, and root non-leaf hooks", public=True)
 def leaf_selective_remove_and_root(ctx):
@@ -191,6 +235,24 @@ def retain_grad_accumulation_and_idempotency(ctx):
     losst.backward()
     _assert_close_torch(y.grad, yt.grad, "y.grad accumulated across two backward passes")
     _assert_close_torch(x.grad, xt.grad, "x.grad accumulated across two backward passes")
+
+    # retain_grad with create_graph=False must clone grad on first write so a second pass's
+    # in-place accumulation into y.grad does not mutate a gradient tensor observed on pass 1.
+    x_iso = nb.tensor([2.0, -3.0], dtype=dd.float64, requires_grad=True)
+    y_iso = x_iso * 2.0
+    captured = []
+    y_iso.register_hook(lambda g: (captured.append(g), None)[1])
+    y_iso.retain_grad()
+    loss_iso = (y_iso ** 2).sum()
+    loss_iso.backward(retain_graph=True)
+    check.equal(len(captured), 1, label="observer hook saw pass 1 grad")
+    g1_before = captured[0].tolist()
+    loss_iso.backward()
+    _assert_close_torch(
+        captured[0],
+        torch.tensor(g1_before, dtype=torch.float64),
+        "pass 1 observed grad must not be mutated in place by pass 2 retain_grad accumulation",
+    )
 
     # retain_grad on a leaf tensor is a no-op and does not double-accumulate leaf.grad.
     leaf = nb.tensor([4.0, 5.0], dtype=dd.float64, requires_grad=True)
@@ -286,6 +348,27 @@ def hooks_with_nabla_grad_and_create_graph(ctx):
     (dv_dut,) = torch.autograd.grad(vt.grad.sum(), ut)
     _assert_close_torch(v.grad, vt.grad, "v.grad under create_graph=True")
     _assert_close_torch(dv_du, dv_dut, "d(v.grad)/du under create_graph=True")
+
+    # Two consecutive backward(retain_graph=True, create_graph=True) passes must accumulate
+    # differentiably into retained .grad (not overwrite).
+    u2 = nb.tensor([2.0, 3.0], dtype=dd.float64, requires_grad=True)
+    v2 = u2 * u2
+    v2.retain_grad()
+    loss2 = (v2 ** 2).sum()
+    loss2.backward(retain_graph=True, create_graph=True)
+    loss2.backward(retain_graph=True, create_graph=True)
+    check.that(v2.grad is not None and v2.grad.requires_grad is True, "accumulated v2.grad must require grad")
+    (dv2_du,) = nb.grad(v2.grad.sum(), u2)
+
+    u2t = torch.tensor([2.0, 3.0], dtype=torch.float64, requires_grad=True)
+    v2t = u2t * u2t
+    v2t.retain_grad()
+    loss2t = (v2t ** 2).sum()
+    loss2t.backward(retain_graph=True, create_graph=True)
+    loss2t.backward(retain_graph=True, create_graph=True)
+    (dv2_dut,) = torch.autograd.grad(v2t.grad.sum(), u2t)
+    _assert_close_torch(v2.grad, v2t.grad, "accumulated v2.grad after 2nd create_graph=True pass")
+    _assert_close_torch(dv2_du, dv2_dut, "d(accumulated v2.grad)/du after 2nd create_graph=True pass")
 
 
 @case("multi-output unbind slots and diamond fan-out run hook once on merged gradient")

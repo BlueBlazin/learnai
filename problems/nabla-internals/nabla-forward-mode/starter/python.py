@@ -337,10 +337,10 @@ class HookHandle:
 def _apply_hooks(handles, grad):
     """Run registered hook handles on ``grad`` in registration order.
 
-    User hooks run first in registration order, followed by ``retain_grad`` hooks
-    (marked with ``_is_retain_grad = True``), matching PyTorch's hook ordering.
-    Each hook receives the current gradient and may return ``None`` (leave unchanged)
-    or a replacement ``Tensor`` of the same shape and dtype. Returns the final gradient.
+    User hooks run first in registration order, followed by ``retain_grad`` hooks,
+    matching PyTorch's hook ordering. Each hook receives the current gradient and may
+    return ``None`` (leave unchanged) or a replacement ``Tensor`` of the same shape
+    and dtype. Returns the final gradient.
     """
     snapshot = list(handles)
     ordered = [h for h in snapshot if not getattr(h.hook, "_is_retain_grad", False)] + [

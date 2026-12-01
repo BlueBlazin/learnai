@@ -1133,6 +1133,10 @@ class TestForwardMode:
         _assert_close(pp, [1.0, 4.0, 4.0], label="pow tensor exp primal")
         _assert_close(tp, [0.0, 4.0, -4.0], label="pow tensor exp tangent")
 
+        # Tuple output containing a non-DualTensor must raise TypeError (not AttributeError).
+        with pytest.raises(TypeError):
+            nb.jvp(lambda u: (u, 42), xp, vp)
+
 
 class TestModules:
     lesson = "nabla-modules"
@@ -1199,12 +1203,18 @@ class TestModules:
             BadChildMod()
         with pytest.raises(TypeError, match="Parameter or None"):
             net.tied = 5
+        with pytest.raises(TypeError, match="Parameter or None"):
+            net.tied = nb.Linear(2, 2)
         net.tied = None
         assert net._parameters["tied"] is None
+        with pytest.raises(TypeError, match="Parameter or None"):
+            net.tied = nb.Linear(2, 2)
         with pytest.raises(TypeError, match="Module or None"):
             net.fc1 = 5
         net.fc1 = None
         assert net._modules["fc1"] is None
+        net.fc1 = nb.Parameter(nb.zeros(2))
+        assert "fc1" in net._parameters and "fc1" not in net._modules
 
 
 class TestOptimizers:

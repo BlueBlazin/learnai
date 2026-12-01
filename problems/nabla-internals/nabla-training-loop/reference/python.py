@@ -338,10 +338,10 @@ class HookHandle:
 def _apply_hooks(handles, grad):
     """Run registered hook handles on ``grad`` in registration order.
 
-    User hooks run first in registration order, followed by ``retain_grad`` hooks
-    (marked with ``_is_retain_grad = True``), matching PyTorch's hook ordering.
-    Each hook receives the current gradient and may return ``None`` (leave unchanged)
-    or a replacement ``Tensor`` of the same shape and dtype. Returns the final gradient.
+    User hooks run first in registration order, followed by ``retain_grad`` hooks,
+    matching PyTorch's hook ordering. Each hook receives the current gradient and may
+    return ``None`` (leave unchanged) or a replacement ``Tensor`` of the same shape
+    and dtype. Returns the final gradient.
     """
     snapshot = list(handles)
     ordered = [h for h in snapshot if not getattr(h.hook, "_is_retain_grad", False)] + [
@@ -3145,9 +3145,11 @@ def jvp(func, primals, tangents):
     out = func(duals[0]) if single else func(*duals)
     if isinstance(out, DualTensor):
         return out.primal, out.tangent
-    if isinstance(out, tuple):
+    if isinstance(out, tuple) and all(isinstance(o, DualTensor) for o in out):
         return tuple(o.primal for o in out), tuple(o.tangent for o in out)
-    raise TypeError(f"jvp expected func to return DualTensor or tuple, got {type(out).__name__}")
+    raise TypeError(
+        f"jvp expected func to return DualTensor or tuple of DualTensor, got {type(out).__name__}"
+    )
 
 
 # ---- nabla-modules ----
@@ -3176,26 +3178,24 @@ class Module:
                 raise AttributeError("cannot assign parameters before Module.__init__() call")
             params[name] = value
             mods.pop(name, None)
+        elif params is not None and name in params:
+            if value is not None:
+                raise TypeError(
+                    f"cannot assign '{type(value).__name__}' as parameter '{name}' "
+                    "(Parameter or None expected)"
+                )
+            params[name] = None
         elif isinstance(value, Module):
             if mods is None:
                 raise AttributeError("cannot assign module before Module.__init__() call")
             mods[name] = value
-            params.pop(name, None)
-        else:
-            if params is not None and name in params:
-                if value is not None:
-                    raise TypeError(
-                        f"cannot assign '{type(value).__name__}' as parameter '{name}' "
-                        "(Parameter or None expected)"
-                    )
-                params[name] = None
-            if mods is not None and name in mods:
-                if value is not None:
-                    raise TypeError(
-                        f"cannot assign '{type(value).__name__}' as child module '{name}' "
-                        "(Module or None expected)"
-                    )
-                mods[name] = None
+        elif mods is not None and name in mods:
+            if value is not None:
+                raise TypeError(
+                    f"cannot assign '{type(value).__name__}' as child module '{name}' "
+                    "(Module or None expected)"
+                )
+            mods[name] = None
         super().__setattr__(name, value)
 
     def __call__(self, *args, **kwargs):

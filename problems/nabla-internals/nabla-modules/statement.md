@@ -7,6 +7,8 @@ Your file already defines:
 - `Tensor` with `data`, `requires_grad`, `grad`, `grad_fn`, `is_leaf`, `__hash__` (object-identity hash so tensors can sit in a `set`), `@`, `.mT`, `+`, and integer-tensor indexing `weight[indices]` with accumulating scatter-add gradients.
 - `dyad` (`dd`) factories, dtypes (`dd.float64`, `dd.float32`, `dd.int64`), and `dd.Tensor.to(target)` accepting either a `DType` or a `Device`.
 
+Add `import random` at the top of your file if you use `random.Random` for default weight initialization.
+
 Search the file for `# ---- nabla-modules ----`: your four class stubs (`Parameter`, `Module`, `Linear`, and `Embedding`) sit at the end of the file.
 
 ## Mental model
@@ -58,8 +60,9 @@ class Embedding(Module):
 - `__init__(self)`: initializes `self._parameters = {}` and `self._modules = {}` using `object.__setattr__`.
 - `__setattr__(self, name, value)`:
   - If `value` is a `Parameter`: raises `AttributeError` if `_parameters` is not initialized; stores `params[name] = value` and pops `name` from `_modules` if present.
-  - Else if `value` is a `Module`: raises `AttributeError` if `_modules` is not initialized; stores `mods[name] = value` and pops `name` from `_parameters` if present.
-  - Else: if `name` is in `_parameters`, raises `TypeError` when `value is not None` or sets `params[name] = None`; if `name` is in `_modules`, raises `TypeError` when `value is not None` or sets `mods[name] = None`. Plain tensors and ordinary Python attributes are not registered in `_parameters` or `_modules`.
+  - Else if `name` is already in `_parameters`: raises `TypeError` when `value is not None` (including when `value` is a `Module`, matching PyTorch 2.15) or sets `params[name] = None`.
+  - Else if `value` is a `Module`: raises `AttributeError` if `_modules` is not initialized; stores `mods[name] = value`.
+  - Else if `name` is already in `_modules`: raises `TypeError` when `value is not None` or sets `mods[name] = None`. Plain tensors and ordinary Python attributes on new names are not registered in `_parameters` or `_modules`.
   - Finishes with `super().__setattr__(name, value)`.
 - `__call__(self, *args, **kwargs)` calls `self.forward(*args, **kwargs)`; base `forward` raises `NotImplementedError`.
 - `named_parameters(self, prefix="", _seen=None)`: generator yielding `(dotted_name, param)` in pre-order (direct `_parameters` first, then child `_modules` recursively with prefix `f"{prefix}{name}."`), skipping `None` entries and already-seen `Parameter` objects via `_seen`.

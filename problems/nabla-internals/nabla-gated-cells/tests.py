@@ -41,14 +41,33 @@ def gru_cell_parity(ctx):
 
     for bias in (True, False):
         gru_nb = nb.GRUCell(D, H, bias=bias, generator=random.Random(21), dtype=dd.float64)
+        gru_same = nb.GRUCell(D, H, bias=bias, generator=random.Random(21), dtype=dd.float64)
+        gru_diff = nb.GRUCell(D, H, bias=bias, generator=random.Random(22), dtype=dd.float64)
         gru_pt = nn.GRUCell(D, H, bias=bias, dtype=torch.float64)
         check.equal(gru_nb.input_size, D, label="GRUCell.input_size")
         check.equal(gru_nb.hidden_size, H, label="GRUCell.hidden_size")
         check.equal(gru_nb.weight_ih.shape, (3 * H, D), label="GRUCell.weight_ih shape")
         check.equal(gru_nb.weight_hh.shape, (3 * H, H), label="GRUCell.weight_hh shape")
+        bound = 1.0 / math.sqrt(H)
+        w_vals = [v for row in gru_nb.weight_ih.tolist() for v in row] + [
+            v for row in gru_nb.weight_hh.tolist() for v in row
+        ]
+        check.that(all(-bound <= v <= bound for v in w_vals), "GRUCell weights within [-1/sqrt(H), 1/sqrt(H)]")
+        check.that(max(abs(v) for v in w_vals) > 0.1, "GRUCell weights must span [-1/sqrt(H), 1/sqrt(H)]")
+        _assert_close_torch(
+            gru_nb.weight_ih,
+            torch.tensor(gru_same.weight_ih.tolist(), dtype=torch.float64),
+            f"GRUCell(bias={bias}) generator determinism",
+        )
+        check.that(
+            gru_nb.weight_ih.tolist() != gru_diff.weight_ih.tolist(),
+            f"GRUCell(bias={bias}) weights must vary across generator seeds",
+        )
         if bias:
             check.equal(gru_nb.bias_ih.shape, (3 * H,), label="GRUCell.bias_ih shape")
             check.equal(gru_nb.bias_hh.shape, (3 * H,), label="GRUCell.bias_hh shape")
+            b_vals = gru_nb.bias_ih.tolist() + gru_nb.bias_hh.tolist()
+            check.that(all(-bound <= v <= bound for v in b_vals), "GRUCell biases within [-1/sqrt(H), 1/sqrt(H)]")
         else:
             check.that(gru_nb.bias_ih is None and gru_nb.bias_hh is None, "GRUCell(bias=False) biases must be None")
         _copy_cell_to_torch(gru_nb, gru_pt, bias=bias)
@@ -95,14 +114,33 @@ def lstm_cell_parity(ctx):
 
     for bias in (True, False):
         lstm_nb = nb.LSTMCell(D, H, bias=bias, generator=random.Random(29), dtype=dd.float64)
+        lstm_same = nb.LSTMCell(D, H, bias=bias, generator=random.Random(29), dtype=dd.float64)
+        lstm_diff = nb.LSTMCell(D, H, bias=bias, generator=random.Random(30), dtype=dd.float64)
         lstm_pt = nn.LSTMCell(D, H, bias=bias, dtype=torch.float64)
         check.equal(lstm_nb.input_size, D, label="LSTMCell.input_size")
         check.equal(lstm_nb.hidden_size, H, label="LSTMCell.hidden_size")
         check.equal(lstm_nb.weight_ih.shape, (4 * H, D), label="LSTMCell.weight_ih shape")
         check.equal(lstm_nb.weight_hh.shape, (4 * H, H), label="LSTMCell.weight_hh shape")
+        bound = 1.0 / math.sqrt(H)
+        w_vals = [v for row in lstm_nb.weight_ih.tolist() for v in row] + [
+            v for row in lstm_nb.weight_hh.tolist() for v in row
+        ]
+        check.that(all(-bound <= v <= bound for v in w_vals), "LSTMCell weights within [-1/sqrt(H), 1/sqrt(H)]")
+        check.that(max(abs(v) for v in w_vals) > 0.1, "LSTMCell weights must span [-1/sqrt(H), 1/sqrt(H)]")
+        _assert_close_torch(
+            lstm_nb.weight_ih,
+            torch.tensor(lstm_same.weight_ih.tolist(), dtype=torch.float64),
+            f"LSTMCell(bias={bias}) generator determinism",
+        )
+        check.that(
+            lstm_nb.weight_ih.tolist() != lstm_diff.weight_ih.tolist(),
+            f"LSTMCell(bias={bias}) weights must vary across generator seeds",
+        )
         if bias:
             check.equal(lstm_nb.bias_ih.shape, (4 * H,), label="LSTMCell.bias_ih shape")
             check.equal(lstm_nb.bias_hh.shape, (4 * H,), label="LSTMCell.bias_hh shape")
+            b_vals = lstm_nb.bias_ih.tolist() + lstm_nb.bias_hh.tolist()
+            check.that(all(-bound <= v <= bound for v in b_vals), "LSTMCell biases within [-1/sqrt(H), 1/sqrt(H)]")
         else:
             check.that(lstm_nb.bias_ih is None and lstm_nb.bias_hh is None, "LSTMCell(bias=False) biases must be None")
         _copy_cell_to_torch(lstm_nb, lstm_pt, bias=bias)
@@ -130,7 +168,7 @@ def lstm_cell_parity(ctx):
             _assert_close_torch(lstm_nb.bias_ih.grad, lstm_pt.bias_ih.grad, f"LSTMCell(bias={bias}) db_ih")
             _assert_close_torch(lstm_nb.bias_hh.grad, lstm_pt.bias_hh.grad, f"LSTMCell(bias={bias}) db_hh")
 
-        # Default hx=None.
+        # Default hx=None (forward + backward).
         lstm_nb.zero_grad()
         lstm_pt.zero_grad()
         x0_nb = nb.tensor(x_raw, dtype=dd.float64, requires_grad=True)
@@ -139,6 +177,14 @@ def lstm_cell_parity(ctx):
         hn0_pt, cn0_pt = lstm_pt(x0_pt)
         _assert_close_torch(hn0_nb, hn0_pt, f"LSTMCell(bias={bias}, hx=None) h_next")
         _assert_close_torch(cn0_nb, cn0_pt, f"LSTMCell(bias={bias}, hx=None) c_next")
+        ((hn0_nb ** 2).sum() + (cn0_nb * 0.5).sum()).backward()
+        ((hn0_pt ** 2).sum() + (cn0_pt * 0.5).sum()).backward()
+        _assert_close_torch(x0_nb.grad, x0_pt.grad, f"LSTMCell(bias={bias}, hx=None) dx")
+        _assert_close_torch(lstm_nb.weight_ih.grad, lstm_pt.weight_ih.grad, f"LSTMCell(bias={bias}, hx=None) dW_ih")
+        _assert_close_torch(lstm_nb.weight_hh.grad, lstm_pt.weight_hh.grad, f"LSTMCell(bias={bias}, hx=None) dW_hh")
+        if bias:
+            _assert_close_torch(lstm_nb.bias_ih.grad, lstm_pt.bias_ih.grad, f"LSTMCell(bias={bias}, hx=None) db_ih")
+            _assert_close_torch(lstm_nb.bias_hh.grad, lstm_pt.bias_hh.grad, f"LSTMCell(bias={bias}, hx=None) db_hh")
 
 
 @case("train_gated_lm validates cell_type and drives loss down for both GRU and LSTM", public=True)
@@ -270,6 +316,28 @@ def train_gated_lm_step_for_step_parity(ctx):
                 f"train_gated_lm({cell_type}) step {step_idx} loss: expected {lp:.9f}, got {ln:.9f}",
             )
 
+        # max_grad_norm=None disables clipping cleanly (must not crash) and differs from tight clipping.
+        _, losses_noclip = nb.train_gated_lm(
+            cell_type, V, D, H, tokens_nb, targets_nb, steps=3, lr=0.05, max_grad_norm=None, generator=random.Random(41)
+        )
+        check.equal(len(losses_noclip), 3, label=f"train_gated_lm({cell_type}, max_grad_norm=None) steps")
+        check.that(
+            math.isclose(losses_noclip[0], losses_nb[0], rel_tol=1e-9, abs_tol=1e-9),
+            f"train_gated_lm({cell_type}, max_grad_norm=None) step 0 matches initial loss",
+        )
+
+        # max_grad_norm=0.0 clips all gradients to zero (must not be skipped as falsy), keeping loss constant.
+        _, losses_zero = nb.train_gated_lm(
+            cell_type, V, D, H, tokens_nb, targets_nb, steps=3, lr=0.05, max_grad_norm=0.0, generator=random.Random(41)
+        )
+        check.equal(len(losses_zero), 3, label=f"train_gated_lm({cell_type}, max_grad_norm=0.0) steps")
+        for step_idx in range(1, 3):
+            check.that(
+                math.isclose(losses_zero[step_idx], losses_zero[0], rel_tol=1e-12, abs_tol=1e-12),
+                f"train_gated_lm({cell_type}, max_grad_norm=0.0) step {step_idx} must not change loss "
+                f"({losses_zero[0]:.9f} vs {losses_zero[step_idx]:.9f})",
+            )
+
 
 @case("GRUCell and LSTMCell float32 parity and opaque device execution", public=False)
 def gated_cells_float32_and_opaque_device(ctx):
@@ -277,7 +345,7 @@ def gated_cells_float32_and_opaque_device(ctx):
     rng = random.Random(ctx.seed + 9)
     B, D, H = 2, 3, 4
 
-    # Float32 parity vs PyTorch.
+    # Float32 forward + backward parity vs PyTorch (rtol=1e-5, atol=1e-6).
     x_raw = [[rng.uniform(-0.8, 0.8) for _ in range(D)] for _ in range(B)]
     h_raw = [[rng.uniform(-0.8, 0.8) for _ in range(H)] for _ in range(B)]
     c_raw = [[rng.uniform(-0.8, 0.8) for _ in range(H)] for _ in range(B)]
@@ -285,23 +353,44 @@ def gated_cells_float32_and_opaque_device(ctx):
     gru_nb = nb.GRUCell(D, H, generator=random.Random(10), dtype=dd.float32)
     gru_pt = nn.GRUCell(D, H, dtype=torch.float32)
     _copy_cell_to_torch(gru_nb, gru_pt, bias=True, dtype=torch.float32)
-    y_nb = gru_nb(nb.tensor(x_raw, dtype=dd.float32), nb.tensor(h_raw, dtype=dd.float32))
-    y_pt = gru_pt(torch.tensor(x_raw, dtype=torch.float32), torch.tensor(h_raw, dtype=torch.float32))
-    _assert_close_torch(y_nb, y_pt, "GRUCell float32 forward", rtol=1e-5, atol=1e-5)
+    xg_nb = nb.tensor(x_raw, dtype=dd.float32, requires_grad=True)
+    hg_nb = nb.tensor(h_raw, dtype=dd.float32, requires_grad=True)
+    xg_pt = torch.tensor(x_raw, dtype=torch.float32, requires_grad=True)
+    hg_pt = torch.tensor(h_raw, dtype=torch.float32, requires_grad=True)
+    y_nb = gru_nb(xg_nb, hg_nb)
+    y_pt = gru_pt(xg_pt, hg_pt)
+    _assert_close_torch(y_nb, y_pt, "GRUCell float32 forward", rtol=1e-5, atol=1e-6)
+    (y_nb ** 2).sum().backward()
+    (y_pt ** 2).sum().backward()
+    _assert_close_torch(xg_nb.grad, xg_pt.grad, "GRUCell float32 dx", rtol=1e-5, atol=1e-6)
+    _assert_close_torch(hg_nb.grad, hg_pt.grad, "GRUCell float32 dh", rtol=1e-5, atol=1e-6)
+    _assert_close_torch(gru_nb.weight_ih.grad, gru_pt.weight_ih.grad, "GRUCell float32 dW_ih", rtol=1e-5, atol=1e-6)
+    _assert_close_torch(gru_nb.weight_hh.grad, gru_pt.weight_hh.grad, "GRUCell float32 dW_hh", rtol=1e-5, atol=1e-6)
+    _assert_close_torch(gru_nb.bias_ih.grad, gru_pt.bias_ih.grad, "GRUCell float32 db_ih", rtol=1e-5, atol=1e-6)
+    _assert_close_torch(gru_nb.bias_hh.grad, gru_pt.bias_hh.grad, "GRUCell float32 db_hh", rtol=1e-5, atol=1e-6)
 
     lstm_nb = nb.LSTMCell(D, H, generator=random.Random(12), dtype=dd.float32)
     lstm_pt = nn.LSTMCell(D, H, dtype=torch.float32)
     _copy_cell_to_torch(lstm_nb, lstm_pt, bias=True, dtype=torch.float32)
-    hn_nb, cn_nb = lstm_nb(
-        nb.tensor(x_raw, dtype=dd.float32),
-        (nb.tensor(h_raw, dtype=dd.float32), nb.tensor(c_raw, dtype=dd.float32)),
-    )
-    hn_pt, cn_pt = lstm_pt(
-        torch.tensor(x_raw, dtype=torch.float32),
-        (torch.tensor(h_raw, dtype=torch.float32), torch.tensor(c_raw, dtype=torch.float32)),
-    )
-    _assert_close_torch(hn_nb, hn_pt, "LSTMCell float32 h_next", rtol=1e-5, atol=1e-5)
-    _assert_close_torch(cn_nb, cn_pt, "LSTMCell float32 c_next", rtol=1e-5, atol=1e-5)
+    xl_nb = nb.tensor(x_raw, dtype=dd.float32, requires_grad=True)
+    hl_nb = nb.tensor(h_raw, dtype=dd.float32, requires_grad=True)
+    cl_nb = nb.tensor(c_raw, dtype=dd.float32, requires_grad=True)
+    xl_pt = torch.tensor(x_raw, dtype=torch.float32, requires_grad=True)
+    hl_pt = torch.tensor(h_raw, dtype=torch.float32, requires_grad=True)
+    cl_pt = torch.tensor(c_raw, dtype=torch.float32, requires_grad=True)
+    hn_nb, cn_nb = lstm_nb(xl_nb, (hl_nb, cl_nb))
+    hn_pt, cn_pt = lstm_pt(xl_pt, (hl_pt, cl_pt))
+    _assert_close_torch(hn_nb, hn_pt, "LSTMCell float32 h_next", rtol=1e-5, atol=1e-6)
+    _assert_close_torch(cn_nb, cn_pt, "LSTMCell float32 c_next", rtol=1e-5, atol=1e-6)
+    ((hn_nb ** 2).sum() + (cn_nb * 0.5).sum()).backward()
+    ((hn_pt ** 2).sum() + (cn_pt * 0.5).sum()).backward()
+    _assert_close_torch(xl_nb.grad, xl_pt.grad, "LSTMCell float32 dx", rtol=1e-5, atol=1e-6)
+    _assert_close_torch(hl_nb.grad, hl_pt.grad, "LSTMCell float32 dh", rtol=1e-5, atol=1e-6)
+    _assert_close_torch(cl_nb.grad, cl_pt.grad, "LSTMCell float32 dc", rtol=1e-5, atol=1e-6)
+    _assert_close_torch(lstm_nb.weight_ih.grad, lstm_pt.weight_ih.grad, "LSTMCell float32 dW_ih", rtol=1e-5, atol=1e-6)
+    _assert_close_torch(lstm_nb.weight_hh.grad, lstm_pt.weight_hh.grad, "LSTMCell float32 dW_hh", rtol=1e-5, atol=1e-6)
+    _assert_close_torch(lstm_nb.bias_ih.grad, lstm_pt.bias_ih.grad, "LSTMCell float32 db_ih", rtol=1e-5, atol=1e-6)
+    _assert_close_torch(lstm_nb.bias_hh.grad, lstm_pt.bias_hh.grad, "LSTMCell float32 db_hh", rtol=1e-5, atol=1e-6)
 
     # Opaque device end-to-end training for both cells.
     dev = dc.opaque_device(dd)

@@ -128,9 +128,11 @@ def jvp(func, primals, tangents):
     out = func(duals[0]) if single else func(*duals)
     if isinstance(out, DualTensor):
         return out.primal, out.tangent
-    if isinstance(out, tuple):
+    if isinstance(out, tuple) and all(isinstance(o, DualTensor) for o in out):
         return tuple(o.primal for o in out), tuple(o.tangent for o in out)
-    raise TypeError(f"jvp expected func to return DualTensor or tuple, got {type(out).__name__}")
+    raise TypeError(
+        f"jvp expected func to return DualTensor or tuple of DualTensor, got {type(out).__name__}"
+    )
 ```
 
 ## Common mistakes

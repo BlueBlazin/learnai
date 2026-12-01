@@ -149,6 +149,36 @@ def clip_grad_norm_edges(ctx):
     check.that(math.isclose(n_zero, 5.0, rel_tol=1e-9), f"max_norm=0 returned norm: expected 5.0, got {n_zero}")
     _assert_close_torch(r.grad, torch.tensor([0.0, 0.0], dtype=torch.float64), "max_norm=0 zeroes grad")
 
+    # 6. Direct float32 numerical comparison against torch.nn.utils.clip_grad_norm_.
+    f1 = nb.Parameter(dd.tensor([0.0, 0.0], dtype=dd.float32))
+    f2 = nb.Parameter(dd.tensor([0.0], dtype=dd.float32))
+    f1.grad = nb.tensor([3.0, 4.0], dtype=dd.float32)
+    f2.grad = nb.tensor([12.0], dtype=dd.float32)
+    f1t = nn.Parameter(torch.tensor([0.0, 0.0], dtype=torch.float32))
+    f2t = nn.Parameter(torch.tensor([0.0], dtype=torch.float32))
+    f1t.grad = torch.tensor([3.0, 4.0], dtype=torch.float32)
+    f2t.grad = torch.tensor([12.0], dtype=torch.float32)
+    n_f32 = nb.clip_grad_norm_([f1, f2], max_norm=6.5)
+    n_f32_pt = torch.nn.utils.clip_grad_norm_([f1t, f2t], max_norm=6.5).item()
+    check.that(
+        math.isclose(n_f32, n_f32_pt, rel_tol=1e-5, abs_tol=1e-6),
+        f"float32 clip_grad_norm_ norm: expected {n_f32_pt}, got {n_f32}",
+    )
+    _assert_close_torch(f1.grad, f1t.grad, "float32 clipped f1.grad", rtol=1e-5, atol=1e-6)
+    _assert_close_torch(f2.grad, f2t.grad, "float32 clipped f2.grad", rtol=1e-5, atol=1e-6)
+
+    # 7. Custom eps=1.0 must be respected in clip_coef = max_norm / (total_norm + eps).
+    e_param = nb.Parameter(dd.tensor([0.0, 0.0], dtype=dd.float64))
+    e_param.grad = nb.tensor([3.0, 4.0], dtype=dd.float64)
+    n_eps = nb.clip_grad_norm_([e_param], max_norm=3.0, eps=1.0)
+    check.that(math.isclose(n_eps, 5.0, rel_tol=1e-9), f"custom eps norm: expected 5.0, got {n_eps}")
+    # clip_coef = 3.0 / (5.0 + 1.0) = 0.5 -> [1.5, 2.0]
+    _assert_close_torch(
+        e_param.grad,
+        torch.tensor([1.5, 2.0], dtype=torch.float64),
+        "clip_grad_norm_ with custom eps=1.0",
+    )
+
 
 @case("RNNLanguageModel structure, shapes, and forward/backward parity vs PyTorch", public=True)
 def rnn_language_model_parity(ctx):
@@ -294,6 +324,19 @@ def tbptt_clipping_effect(ctx):
         abs(losses_clip[1] - losses_noclip[1]) > 1e-3,
         f"max_grad_norm=0.05 should change chunk 1 loss vs unclipped ({losses_clip[1]:.5f} vs {losses_noclip[1]:.5f})",
     )
+
+    # max_grad_norm=0.0 must still invoke clipping (not be skipped as falsy), so SGD leaves parameters unchanged.
+    m_zero = nb.RNNLanguageModel(4, 3, 5, generator=random.Random(13), dtype=dd.float64)
+    before_params = [(name, p.tolist()) for name, p in m_zero.named_parameters()]
+    nb.train_truncated_bptt(
+        m_zero, chunks, nb.SGD(m_zero.parameters(), lr=0.2), max_grad_norm=0.0
+    )
+    for (name, before_vals), (_, after_p) in zip(before_params, m_zero.named_parameters()):
+        _assert_close_torch(
+            after_p,
+            torch.tensor(before_vals, dtype=torch.float64),
+            f"max_grad_norm=0.0 must keep {name} unchanged under SGD",
+        )
 
 
 @case("Multi-chunk truncated BPTT drives loss down cleanly and works in float32 and on opaque device", public=False)

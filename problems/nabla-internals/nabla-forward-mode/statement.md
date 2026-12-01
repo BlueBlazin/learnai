@@ -6,7 +6,7 @@ Your file already defines:
 
 - Full differentiable `nabla.Tensor` operations (`+`, `-`, `*`, `/`, `**`, `@`, `exp`, `log`, `sqrt`, `tanh`, `sigmoid`, `relu`, `sum`, `mean`, `reshape`, `transpose`, `where`, `zeros_like`, `ones_like`) and `_ensure_tensor(x, like)`.
 - `nabla.grad` and `nabla.hvp` (reverse-over-reverse).
-- Five given methods on `DualTensor`: the `shape` property and the reflected operators `__radd__`, `__rsub__`, `__rmul__`, `__rtruediv__`, and `__rpow__`, each forwarding through `self._lift(other)`.
+- Six given members on `DualTensor`: the `shape` property and the five reflected operators `__radd__`, `__rsub__`, `__rmul__`, `__rtruediv__`, and `__rpow__`, each forwarding through `self._lift(other)`.
 
 Search the file for `# ---- nabla-forward-mode ----`: your stubs for `DualTensor` and `jvp` sit at the end of the file, right above `# ---- nabla-forward-mode (given) ----`.
 
