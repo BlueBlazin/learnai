@@ -1,0 +1,16 @@
+id = "nabla-grad-function"
+title = "`nabla.grad`"
+track = "nabla-internals"
+order = 50
+difficulty = "medium"
+level = 3
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["autograd", "grad", "subgraph-pruning", "functional-ad", "from-scratch"]
+prerequisites = ["nabla-version-counters"]
+requires = "cpu"
+entry = ["grad", "Engine", "_needed_nodes"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

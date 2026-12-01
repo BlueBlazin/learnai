@@ -1,0 +1,16 @@
+id = "nabla-version-counters"
+title = "In-Place Writes and Version Counters"
+track = "nabla-internals"
+order = 40
+difficulty = "hard"
+level = 1
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["autograd", "version-counters", "inplace", "safety", "from-scratch"]
+prerequisites = ["nabla-no-grad-detach"]
+requires = "cpu"
+entry = ["Tensor", "Node", "_check_inplace", "FillBackward", "CopyBackward"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

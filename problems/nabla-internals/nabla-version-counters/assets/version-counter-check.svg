@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 264">
+  <title>Storage version counter catching a stale saved tensor</title>
+  <desc>ExpBackward saves tensor y at version 0, an in-place add_ bumps storage version to 1, and backward raises RuntimeError when 1 differs from 0.</desc>
+  <!-- Stage 1: Forward save -->
+  <rect x="24" y="16" width="432" height="52" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="240" y="37" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">y = w.exp()</text>
+  <text x="240" y="56" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">ExpBackward saves (y, v=0) | Storage._version = 0</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <path d="M240 68 V100" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="240,106 236.7,99.5 243.3,99.5"/>
+  <text x="252" y="91" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-accent)">y.add_(1.0)</text>
+
+  <!-- Stage 2: In-place mutation -->
+  <rect x="24" y="106" width="432" height="52" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="240" y="127" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">Storage._version: 0 -&gt; 1</text>
+  <text x="240" y="146" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">y.grad_fn = AddBackward -&gt; ExpBackward</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <path d="M240 158 V190" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="240,196 236.7,189.5 243.3,189.5"/>
+  <text x="252" y="181" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-accent)">y.sum().backward()</text>
+
+  <!-- Stage 3: Version check failure -->
+  <rect x="24" y="196" width="432" height="52" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="240" y="217" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">ExpBackward.saved_tensors: 1 != 0</text>
+  <text x="240" y="236" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">RuntimeError: modified by an inplace operation</text>
+</svg>

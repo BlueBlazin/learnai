@@ -8,4 +8,7 @@ core = [
     "nabla-ready-queue",
     "nabla-graph-lifetime",
     "nabla-no-grad-detach",
+    "nabla-version-counters",
+    "nabla-grad-function",
+    "nabla-create-graph",
 ]

@@ -1,0 +1,16 @@
+id = "nabla-create-graph"
+title = "Gradients of Gradients"
+track = "nabla-internals"
+order = 60
+difficulty = "hard"
+level = 1
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["autograd", "higher-order", "create-graph", "hvp", "gradgradcheck", "from-scratch"]
+prerequisites = ["nabla-grad-function"]
+requires = "cpu"
+entry = ["hvp", "gradgradcheck", "AccumulateGrad", "Tensor"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]
