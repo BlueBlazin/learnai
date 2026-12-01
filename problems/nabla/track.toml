@@ -14,4 +14,7 @@ core = [
     "nabla-shape-ops",
     "nabla-sum-mean",
     "nabla-max-relu-where",
+    "nabla-matmul",
+    "nabla-indexing",
+    "nabla-cat-stack-split",
 ]

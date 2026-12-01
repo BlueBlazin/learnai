@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 280">
+  <title>Basic slice zero-padding versus repeated-index scatter-add in backward</title>
+  <desc>Basic slicing zero-pads upstream gradients into unique positions, whereas integer indexing or gather accumulates repeated indices with scatter-add.</desc>
+
+  <!-- Left panel: Basic slice zero-padding -->
+  <text x="116" y="26" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">Basic slice x[1:4:2]</text>
+
+  <rect x="46" y="42" width="140" height="32" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="116" y="63" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">g = [g0, g1]</text>
+
+  <path d="M116 74 V96" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="116,102 112.7,95.5 119.3,95.5"/>
+
+  <rect x="40" y="102" width="152" height="32" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-norm)"/>
+  <text x="116" y="123" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">zero-pad gx[idx]</text>
+
+  <path d="M116 134 V156" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="116,162 112.7,155.5 119.3,155.5"/>
+
+  <rect x="46" y="164" width="140" height="24" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="116" y="181" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">row 0: 0</text>
+
+  <rect x="46" y="188" width="140" height="24" rx="4" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="116" y="205" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">row 1: g0</text>
+
+  <rect x="46" y="212" width="140" height="24" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="116" y="229" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">row 2: 0</text>
+
+  <rect x="46" y="236" width="140" height="24" rx="4" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="116" y="253" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">row 3: g1</text>
+
+  <!-- Vertical divider -->
+  <line x1="238" y1="16" x2="238" y2="264" fill="none" stroke-width="1" stroke-dasharray="4 4" style="stroke: var(--figure-faint)"/>
+
+  <!-- Right panel: Repeated index / gather scatter-add -->
+  <text x="362" y="26" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">Index x[[0, 2, 0]]</text>
+
+  <rect x="282" y="42" width="160" height="32" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="362" y="63" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">g = [g0, g1, g2]</text>
+
+  <path d="M362 74 V96" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="362,102 358.7,95.5 365.3,95.5"/>
+
+  <rect x="282" y="102" width="160" height="32" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-norm)"/>
+  <text x="362" y="123" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">scatter_add_ (+=)</text>
+
+  <path d="M362 134 V156" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="362,162 358.7,155.5 365.3,155.5"/>
+
+  <rect x="282" y="164" width="160" height="24" rx="4" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-embed)"/>
+  <text x="362" y="181" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">row 0: g0 + g2</text>
+
+  <rect x="282" y="188" width="160" height="24" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="362" y="205" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">row 1: 0</text>
+
+  <rect x="282" y="212" width="160" height="24" rx="4" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="362" y="229" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">row 2: g1</text>
+
+  <rect x="282" y="236" width="160" height="24" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="362" y="253" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">row 3: 0</text>
+</svg>

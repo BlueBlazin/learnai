@@ -1,0 +1,16 @@
+id = "nabla-indexing"
+title = "Indexing"
+track = "nabla"
+order = 110
+difficulty = "hard"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["autograd", "indexing", "slice", "gather", "scatter-add", "from-scratch"]
+prerequisites = ["nabla-matmul"]
+requires = "cpu"
+entry = ["Tensor", "SliceBackward", "IndexBackward", "GatherBackward"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

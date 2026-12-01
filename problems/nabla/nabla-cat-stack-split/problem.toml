@@ -1,0 +1,16 @@
+id = "nabla-cat-stack-split"
+title = "`cat`, `stack`, and Nodes with Several Outputs"
+track = "nabla"
+order = 120
+difficulty = "medium"
+level = 3
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["autograd", "cat", "stack", "split", "unbind", "multi-output", "from-scratch"]
+prerequisites = ["nabla-indexing"]
+requires = "cpu"
+entry = ["Tensor", "CatBackward", "StackBackward", "SplitBackward", "UnbindBackward", "cat", "stack"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

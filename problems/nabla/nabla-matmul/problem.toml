@@ -1,0 +1,16 @@
+id = "nabla-matmul"
+title = "`matmul`"
+track = "nabla"
+order = 100
+difficulty = "medium"
+level = 3
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["autograd", "matmul", "batched", "broadcasting", "from-scratch"]
+prerequisites = ["nabla-max-relu-where"]
+requires = "cpu"
+entry = ["Tensor", "MatmulBackward", "matmul"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]
