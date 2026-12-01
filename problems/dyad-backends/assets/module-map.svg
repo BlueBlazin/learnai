@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 276">
+  <title>The four groups of dyad-backends</title>
+  <desc>Four lesson groups build two backends under dyad's fixed device contract: NumPy kernels, contiguous fast paths, WebGPU buffers and shaders, and GPU training.</desc>
+  <!-- Group 1: NumPy device kernels -->
+  <rect x="20" y="12" width="500" height="48" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="32" y="31" font-size="13">Part A: Vectorized NumPy backend</text>
+  <text x="508" y="31" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">lessons 1 to 4</tspan></text>
+  <text x="32" y="50" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">_view_positions  unary  binary  reduce  matmul  put_add</text>
+  <!-- Arrow 1 to 2 -->
+  <path d="M270 60 V73" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="270,79 266.7,72.5 273.3,72.5"/>
+  <!-- Group 2: Contiguous fast paths -->
+  <rect x="20" y="80" width="500" height="48" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="32" y="99" font-size="13">Part A: Contiguous and coalesced fast paths</text>
+  <text x="508" y="99" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">lesson 5</tspan></text>
+  <text x="32" y="118" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">is_contiguous  coalesce_axes  as_numpy_view  FastNumpyDevice</text>
+  <!-- Arrow 2 to 3 -->
+  <path d="M270 128 V141" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="270,147 266.7,140.5 273.3,140.5"/>
+  <!-- Group 3: WebGPU buffers and shaders -->
+  <rect x="20" y="148" width="500" height="48" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="32" y="167" font-size="13">Part B: WebGPU buffers and WGSL shaders</text>
+  <text x="508" y="167" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">lessons 6 to 9</tspan></text>
+  <text x="32" y="186" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">WebGPUBuffer  _pack_strided_meta  WGSL templates  reduce  matmul</text>
+  <!-- Arrow 3 to 4 -->
+  <path d="M270 196 V209" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="270,215 266.7,208.5 273.3,208.5"/>
+  <!-- Group 4: GPU indexing and training -->
+  <rect x="20" y="216" width="500" height="48" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="32" y="235" font-size="13">Part B: GPU indexing and end-to-end training</text>
+  <text x="508" y="235" font-size="13" text-anchor="end"><tspan style="fill: var(--figure-accent)">lesson 10</tspan></text>
+  <text x="32" y="254" font-size="13" style="font-family: var(--figure-mono); fill: var(--figure-muted)">take  put  atomic put_add  train_rnn_on_device</text>
+</svg>

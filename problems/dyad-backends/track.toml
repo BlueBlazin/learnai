@@ -1,0 +1,11 @@
+id = "dyad-backends"
+title = "Dyad Backends"
+description = "Implement two new Device backends behind dyad's fixed device contract without modifying dyad or nabla: a vectorized NumPy backend with strided position arrays and contiguous fast paths, and a WebGPU backend with GPU storage buffers and WGSL compute shaders that train nabla directly on your GPU."
+order = 350
+scene = "yachts"
+color = "#e9c411"
+core = [
+    "backend-numpy-memory",
+    "backend-numpy-elementwise",
+    "backend-numpy-reduce-matmul",
+]

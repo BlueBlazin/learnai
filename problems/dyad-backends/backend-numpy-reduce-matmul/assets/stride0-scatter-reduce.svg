@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 220">
+  <title>Stride-0 destination scatter-reduce: buffered indexing versus ufunc.at</title>
+  <desc>Summing a 2x3 matrix along dim 1 maps six elements to repeated destination positions [0,0,0,1,1,1]: buffered assignment loses updates while np.add.at accumulates all six.</desc>
+  <!-- Top row: src and dst_pos -->
+  <rect x="20" y="14" width="248" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="144" y="32" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">src vals (shape 2, 3)</text>
+  <text x="144" y="50" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">[1, 2, 3, 4, 5, 6]</text>
+
+  <rect x="292" y="14" width="248" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="416" y="32" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">dst_pos (strides 1, 0)</text>
+  <text x="416" y="50" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">[0, 0, 0, 1, 1, 1]</text>
+
+  <!-- Split arrows down to two strategies -->
+  <path d="M144 58 V90" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="144,96 140.7,89.5 147.3,89.5"/>
+  <path d="M416 58 V90" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="416,96 412.7,89.5 419.3,89.5"/>
+
+  <!-- Left box: buffered (wrong) -->
+  <rect x="20" y="98" width="248" height="106" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="144" y="118" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">buffered fancy indexing (bug)</text>
+  <text x="144" y="140" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">dst[pos] += vals</text>
+  <text x="144" y="164" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">reads snapshot [0,0,0,0,0,0]</text>
+  <text x="144" y="188" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">result: [3, 6]  (lost updates)</text>
+
+  <!-- Right box: unbuffered ufunc.at (correct) -->
+  <rect x="292" y="98" width="248" height="106" rx="5" fill="none" stroke="currentColor" stroke-width="2"/>
+  <text x="416" y="118" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">unbuffered ufunc.at (correct)</text>
+  <text x="416" y="140" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">np.add.at(dst, pos, vals)</text>
+  <text x="416" y="164" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">folds every element in place</text>
+  <text x="416" y="188" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">result: [6, 15]  (exact)</text>
+</svg>

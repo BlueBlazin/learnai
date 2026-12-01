@@ -21,10 +21,12 @@ import math
 import random
 import struct
 
-import dyad as dd
-import nabla as nb
 import numpy as np
 import wgpu
+
+# isort: split
+import dyad as dd
+import nabla as nb
 
 # =====================================================================================
 # Part A: The NumPy backend.
