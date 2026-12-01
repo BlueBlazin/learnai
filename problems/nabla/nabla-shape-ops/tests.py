@@ -105,10 +105,10 @@ def cyclic_permute_and_transpose(ctx):
         _assert_tensor_close(y, yt, f"permute{perm} forward")
         _assert_grad_close(x.grad, xt.grad, f"permute{perm} x.grad")
 
-    # 4-D non-involution permutation (3, 0, 2, 1) on (2, 3, 2, 4).
+    # 4-D non-involution permutation (3, 0, 2, 1) on (2, 3, 5, 4) (all distinct axis sizes).
     raw4 = [
         [
-            [[float(a * 24 + b * 8 + c * 4 + d + 1) * 0.1 for d in range(4)] for c in range(2)]
+            [[float(a * 60 + b * 20 + c * 4 + d + 1) * 0.1 for d in range(4)] for c in range(5)]
             for b in range(3)
         ]
         for a in range(2)
@@ -119,7 +119,7 @@ def cyclic_permute_and_transpose(ctx):
     y4t = x4t.permute(3, 0, 2, 1)
     s4 = [
         [
-            [[float(a * 19 + b * 7 + c * 3 + d + 1) * 0.05 for d in range(3)] for c in range(2)]
+            [[float(a * 30 + b * 15 + c * 3 + d + 1) * 0.05 for d in range(3)] for c in range(5)]
             for b in range(2)
         ]
         for a in range(4)
@@ -197,6 +197,23 @@ def view_vs_reshape_non_contiguous(ctx):
         nb.gradcheck(lambda u: u.transpose(0, 1).reshape(6, 4).view(3, -1), x2) is True,
         "gradcheck must pass on transpose -> reshape -> view",
     )
+
+    # Non-contiguous upstream gradient into ViewBackward: reshape(2, 3, 4) -> transpose(0, 1)
+    # sends a transposed (2, 3, 4) gradient back into ViewBackward reshaping to (6, 4).
+    # Catches view_backward_uses_view_not_reshape mutant.
+    raw64 = [[float(i * 4 + j + 1) * 0.2 for j in range(4)] for i in range(6)]
+    seed324 = [
+        [[float(i * 8 + j * 4 + k + 1) * 0.1 for k in range(4)] for j in range(2)]
+        for i in range(3)
+    ]
+    x3 = nb.tensor(raw64, dtype=dd.float64, requires_grad=True)
+    x3t = torch.tensor(raw64, dtype=torch.float64, requires_grad=True)
+    y3 = x3.reshape(2, 3, 4).transpose(0, 1)
+    y3t = x3t.reshape(2, 3, 4).transpose(0, 1)
+    y3.backward(nb.tensor(seed324, dtype=dd.float64))
+    y3t.backward(torch.tensor(seed324, dtype=torch.float64))
+    _assert_tensor_close(y3, y3t, "reshape(2, 3, 4).transpose(0, 1) forward")
+    _assert_grad_close(x3.grad, x3t.grad, "non-contiguous upstream grad into ViewBackward")
 
 
 @case("squeeze, unsqueeze (positive/negative/non-1), and expand (-1 and leading axes) match PyTorch", public=True)
@@ -338,6 +355,14 @@ def zero_d_and_non_grad_paths(ctx):
     y.backward(nb.tensor(seed, dtype=dd.float64))
     yt.backward(torch.tensor(seed, dtype=torch.float64))
     _assert_grad_close(s.grad, st.grad, "0-D shape chain grad")
+
+    # 0-D transpose must still validate out-of-range axes, and 0-D permute(()) must differentiate cleanly.
+    check.raises(IndexError, lambda: s.transpose(0, 1), label="0-D transpose(0, 1)")
+    sp = nb.tensor(2.25, dtype=dd.float64, requires_grad=True)
+    spt = torch.tensor(2.25, dtype=torch.float64, requires_grad=True)
+    sp.permute(()).backward()
+    spt.permute(()).backward()
+    _assert_grad_close(sp.grad, spt.grad, "0-D permute(()) grad")
 
     # 1-D .mT raises RuntimeError.
     v1 = nb.tensor([1.0, 2.0, 3.0], dtype=dd.float64, requires_grad=True)

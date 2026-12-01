@@ -591,9 +591,9 @@ class Tensor:
 
     def permute(self, *dims):
         """Reorder axes according to ``dims`` with inverse-permutation backward."""
+        out_data = self.data.permute(*dims)
         if len(dims) == 1 and isinstance(dims[0], (tuple, list)):
             dims = tuple(dims[0])
-        out_data = self.data.permute(*dims)
         if _grad_enabled and self.requires_grad:
             norm = tuple(d % self.ndim for d in dims) if self.ndim else ()
             return Tensor(out_data, requires_grad=True, grad_fn=PermuteBackward(self, norm))

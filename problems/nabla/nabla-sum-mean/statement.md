@@ -2,7 +2,7 @@ After this lesson your engine differentiates `sum` and `mean` reductions over al
 
 ## What is already in your file
 
-Your file already defines `Node`, `_make_edge`, `_grad_enabled`, `Tensor` (arithmetic, `unsqueeze`, `expand`, `reshape`, `backward`), `gradcheck`, `math.prod`, and `dyad`'s `self.data.sum` and `self.data.mean`.
+Your file already defines `Node`, `_make_edge`, `_grad_enabled`, `Tensor` (arithmetic, `unsqueeze`, `expand`, `reshape`, `backward`), `gradcheck`, and `dyad`'s `self.data.sum` and `self.data.mean`.
 
 This lesson also provides one helper (already complete in your file): `_normalize_reduce_dims(dim, ndim)`, which validates `dim` (`None`, `int`, or tuple/list of ints, including negative indices and duplicate checks) and returns a sorted tuple of non-negative axes to reduce. Matching PyTorch 2.15, both `dim=None` and an empty tuple `dim=()` reduce all axes (`tuple(range(ndim))`).
 
@@ -48,22 +48,22 @@ class MeanBackward(Node):
 
 - **`_expand_reduced_grad(grad, input_shape, dims, keepdim)`**: keep this exact name and signature, because later lessons (`nabla-max-relu-where` and `nabla-nonlinear-losses`) call it directly.
   - `dims` is a sorted tuple of non-negative reduced axis indices.
-  - When `not keepdim`, inserts a size-1 axis at each `d` in `dims` in ascending order using differentiable `nabla` ops (`out = out.unsqueeze(d)`, or equivalent `reshape`), then returns `out.expand(input_shape)`.
-  - When `keepdim` is `True`, `grad` already has size-1 axes at every reduced position, so it directly returns `grad.expand(input_shape)`.
+  - When `keepdim` is `False`, re-inserts a size-1 axis at each reduced index in `dims` (in ascending order) using differentiable `nabla` shape operations, then broadcasts the result to `input_shape`.
+  - When `keepdim` is `True`, `grad` already retains size-1 axes at every reduced position, so it broadcasts `grad` directly to `input_shape`.
 
 ### Forward methods on `Tensor`
 
-Both methods propagate gradients only when `_grad_enabled and self.requires_grad`; otherwise they return `Tensor(out_data, requires_grad=False)`.
+Both methods delegate the numerical reduction to `self.data` (supporting all-axis reduction when `dim` is `None` or `()`, single-axis reduction, and tuple/list of axes with negative indices) and record a backward node only when `_grad_enabled` and `self.requires_grad` are both true; otherwise they return a non-differentiable `Tensor` (`requires_grad=False`).
 
-- **`Tensor.sum(dim=None, keepdim=False)`**: computes `self.data.sum()` when `dim is None and not keepdim`, else `self.data.sum(dim=dim, keepdim=keepdim)`. When recording gradients, computes `dims = _normalize_reduce_dims(dim, self.ndim)` and attaches `SumBackward(self, dims, keepdim)`.
-- **`Tensor.mean(dim=None, keepdim=False)`**: computes `self.data.mean()` when `dim is None and not keepdim`, else `self.data.mean(dim=dim, keepdim=keepdim)`. When recording gradients, computes `dims = _normalize_reduce_dims(dim, self.ndim)` and `count = math.prod(self.shape[d] for d in dims)` (which is `1` when `dims` is empty on a 0-D tensor), and attaches `MeanBackward(self, dims, keepdim, count)`.
+- **`Tensor.sum(dim=None, keepdim=False)`**: computes the elementwise sum over the requested axes. When recording gradients, normalizes the reduced axes with `_normalize_reduce_dims(dim, self.ndim)` and attaches `SumBackward(self, dims, keepdim)`.
+- **`Tensor.mean(dim=None, keepdim=False)`**: computes the arithmetic mean over the requested axes. When recording gradients, normalizes the reduced axes with `_normalize_reduce_dims(dim, self.ndim)`, computes `count` as the product of the sizes of the reduced axes only (`1` when `dims` is empty on a 0-D tensor — you may import stdlib `math` or multiply in a loop), and attaches `MeanBackward(self, dims, keepdim, count)`.
 
 ### Backward nodes
 
-Both nodes record `next_edges=(_make_edge(x),)` and `input_metadata=(InputMetadata(x.shape, x.dtype, x.device),)`, and do not need to save `x` itself (only `input_shape`, `dims`, `keepdim`, and `count` for `MeanBackward`).
+Both nodes record a single input edge and `InputMetadata(x.shape, x.dtype, x.device)` for `x`, without saving the input tensor `x` itself (storing only `input_shape`, `dims`, `keepdim`, and `count` for `MeanBackward`).
 
-- **`SumBackward(x, dims, keepdim)`**: `apply(grad)` returns `(_expand_reduced_grad(grad, self.input_shape, self.dims, self.keepdim),)`.
-- **`MeanBackward(x, dims, keepdim, count)`**: `apply(grad)` returns `(_expand_reduced_grad(grad, self.input_shape, self.dims, self.keepdim) / self.count,)`.
+- **`SumBackward(x, dims, keepdim)`**: `apply(grad)` expands the upstream gradient back to `input_shape` along the reduced axes via `_expand_reduced_grad` and returns it as a 1-tuple.
+- **`MeanBackward(x, dims, keepdim, count)`**: `apply(grad)` expands the upstream gradient back to `input_shape` via `_expand_reduced_grad` and scales by $1 / \text{count}$ using differentiable `nabla` arithmetic, returning a 1-tuple.
 
 ## Example (faded)
 

@@ -591,9 +591,9 @@ class Tensor:
 
     def permute(self, *dims):
         """Reorder axes according to ``dims`` with inverse-permutation backward."""
+        out_data = self.data.permute(*dims)
         if len(dims) == 1 and isinstance(dims[0], (tuple, list)):
             dims = tuple(dims[0])
-        out_data = self.data.permute(*dims)
         if _grad_enabled and self.requires_grad:
             norm = tuple(d % self.ndim for d in dims) if self.ndim else ()
             return Tensor(out_data, requires_grad=True, grad_fn=PermuteBackward(self, norm))
@@ -703,11 +703,14 @@ class Tensor:
     def max(self, dim=None, keepdim=False):
         """Maximum element overall (``dim=None``) or ``MaxResult(values, indices)`` along ``dim``.
 
-        With ``dim=None`` behaves like ``amax()`` (ties split). With an integer ``dim``,
-        returns ``(values, indices)`` where gradients flow solely to the single returned
-        argmax index.
+        With ``dim=None`` and ``keepdim=False``, behaves like ``amax()`` (ties split).
+        With ``dim=None`` and ``keepdim=True``, raises ``TypeError`` (matching PyTorch 2.15).
+        With an integer ``dim``, returns ``(values, indices)`` where gradients flow solely
+        to the single returned argmax index.
         """
         if dim is None:
+            if keepdim:
+                raise TypeError("max(): argument 'dim' must be int, not NoneType")
             return self.amax()
         res = self.data.max(dim=dim, keepdim=keepdim)
         norm_dim = _normalize_reduce_dims(dim, self.ndim)[0] if self.ndim else 0

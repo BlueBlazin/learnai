@@ -82,13 +82,17 @@ All five nodes record `next_edges` via `_make_edge` and `input_metadata` via `In
 - **`ExpBackward(x)`**: `apply(grad)` unpacks `(out,)` from `self.saved_tensors` and returns `(grad * out,)`.
 - **`LogBackward(x)`**: saves `x` in `__init__`. `apply(grad)` unpacks `(x,)` from `self.saved_tensors` and returns `(grad / x,)`.
 
-## Example (faded)
+## Verification
 
-With `dd.float64` tensors and unit seed gradients:
+Check your implementation against these float64 unit-seed targets and run `gradcheck` on each smooth case:
 
-1. **Tensor power.** `x = [2.0, 4.0]`, `y = [3.0, 0.5]` give `z = x ** y = [8.0, 2.0]`, `x.grad = [3 * 2^2, 0.5 * 4^(-0.5)] = [12.0, 0.25]`, and `y.grad = [8 * ln(2), 2 * ln(4)] = [5.545177444, 2.772588722]`.
-2. **Zero-exponent guard.** `([0.0, 2.0, -3.0] ** 0)` gives `x.grad = [0.0, 0.0, 0.0]` with no `NaN`.
-3. **Transcendentals (your turn).** Verify with `backward()` and your `gradcheck` that `sqrt([1.0, 4.0, 9.0]).grad == [0.5, 0.25, 1/6]`, `log([1.0, 2.0, 4.0]).grad == [1.0, 0.5, 0.25]`, and `exp([0.0, 1.0, 2.0]).grad == [1.0, 2.718281828, 7.389056099]`.
+| expression | inputs | expected gradient(s) |
+|---|---|---|
+| `x ** y` | `x = [2.0, 4.0]`, `y = [3.0, 0.5]` | `dx = [12.0, 0.25]`, `dy = [8 ln 2, 2 ln 4]` |
+| `x ** 0` | `x = [0.0, 2.0, -3.0]` | `dx = [0.0, 0.0, 0.0]` (no `NaN`) |
+| `x.sqrt()` | `x = [1.0, 4.0, 9.0]` | `dx = [0.5, 0.25, 1/6]` |
+| `x.log()` | `x = [1.0, 2.0, 4.0]` | `dx = [1.0, 0.5, 0.25]` |
+| `x.exp()` | `x = [0.0, 1.0, 2.0]` | `dx = [1.0, e, e^2]` |
 
 ## Constraints
 

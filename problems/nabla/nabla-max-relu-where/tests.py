@@ -115,12 +115,18 @@ def amax_and_max_dim_ties_and_keepdim(ctx):
     xtrt.amax(dim=1, keepdim=False).backward(torch.tensor(seed_trap, dtype=torch.float64))
     _assert_grad_close(xtr.grad, xtrt.grad, "trap (2, 2, 3) amax(dim=1) x.grad")
 
-    # max() with dim=None behaves like amax(), and max(dim) with both keepdim=False and keepdim=True.
+    # max() with dim=None behaves like amax(), max(dim=None, keepdim=True) raises TypeError,
+    # and max(dim) supports both keepdim=False and keepdim=True.
     x0 = nb.tensor(raw, dtype=dd.float64, requires_grad=True)
     x0t = torch.tensor(raw, dtype=torch.float64, requires_grad=True)
     x0.max().backward()
     x0t.max().backward()
     _assert_grad_close(x0.grad, x0t.grad, "max() (dim=None) splits ties")
+    check.raises(
+        TypeError,
+        lambda: x0.max(dim=None, keepdim=True),
+        label="max(dim=None, keepdim=True) raises TypeError",
+    )
 
     for dim, keepdim in [(0, False), (1, False), (1, True), (-1, True)]:
         xm = nb.tensor(raw, dtype=dd.float64, requires_grad=True)
@@ -246,6 +252,19 @@ def where_masked_fill_and_comparisons(ctx):
     nb.where(a3 > 0.0, a3, b3_no).backward(nb.tensor(seed_v, dtype=dd.float64))
     check.that(b3_no.grad is None, "non-grad branch of where must keep .grad=None")
 
+    # Raw dyad.Tensor boolean condition (not wrapped in nabla.Tensor).
+    a_dd = nb.tensor([1.5, -2.5], dtype=dd.float64, requires_grad=True)
+    b_dd = nb.tensor([0.5, 3.0], dtype=dd.float64, requires_grad=True)
+    at_dd = torch.tensor([1.5, -2.5], dtype=torch.float64, requires_grad=True)
+    bt_dd = torch.tensor([0.5, 3.0], dtype=torch.float64, requires_grad=True)
+    w_dd = nb.where(dd.tensor([True, False]), a_dd, b_dd)
+    wt_dd = torch.where(torch.tensor([True, False]), at_dd, bt_dd)
+    _assert_tensor_close(w_dd, wt_dd, "where with raw dyad.Tensor condition forward")
+    w_dd.backward(nb.tensor([2.0, -3.0], dtype=dd.float64))
+    wt_dd.backward(torch.tensor([2.0, -3.0], dtype=torch.float64))
+    _assert_grad_close(a_dd.grad, at_dd.grad, "where with raw dyad.Tensor condition a.grad")
+    _assert_grad_close(b_dd.grad, bt_dd.grad, "where with raw dyad.Tensor condition b.grad")
+
 
 @case("all five backward nodes stay differentiable under _grad_enabled=True and return None for non-grad edges", public=True)
 def backward_nodes_differentiable_and_none_edges(ctx):
@@ -267,15 +286,21 @@ def backward_nodes_differentiable_and_none_edges(ctx):
             "AmaxBackward.apply must stay differentiable under _grad_enabled=True",
         )
 
-        # 2. MaxDimBackward (attaches _ScatterAddBackward)
+        # 2. MaxDimBackward (attaches _ScatterAddBackward only when g.requires_grad is True)
         (gm_dim,) = x.max(dim=1).values.grad_fn.apply(g2)
         check.equal(gm_dim.shape, (2, 3), label="MaxDimBackward.apply shape")
         check.that(
             gm_dim.requires_grad and isinstance(gm_dim.grad_fn, nb._ScatterAddBackward),
-            "MaxDimBackward.apply must attach _ScatterAddBackward when _grad_enabled=True",
+            "MaxDimBackward.apply must attach _ScatterAddBackward when _grad_enabled=True and g.requires_grad",
+        )
+        g2_nograd = nb.ones((2,), dtype=dd.float64, requires_grad=False)
+        (gm_dim_ng,) = x.max(dim=1).values.grad_fn.apply(g2_nograd)
+        check.that(
+            gm_dim_ng.requires_grad is False and gm_dim_ng.grad_fn is None,
+            "MaxDimBackward.apply must not attach _ScatterAddBackward when g.requires_grad is False",
         )
 
-        # 3. MaximumBackward (differentiable + None for non-grad edge)
+        # 3. MaximumBackward (differentiable + None for either non-grad operand)
         gmax_a, gmax_b = nb.maximum(x, y).grad_fn.apply(g23)
         check.that(
             gmax_a.requires_grad and gmax_a.grad_fn is not None
@@ -285,7 +310,12 @@ def backward_nodes_differentiable_and_none_edges(ctx):
         gmax_a1, gmax_none = nb.maximum(x, y_no).grad_fn.apply(g23)
         check.that(
             gmax_a1 is not None and gmax_none is None,
-            "MaximumBackward.apply must return None for a non-grad operand",
+            "MaximumBackward.apply must return None for a non-grad right operand",
+        )
+        gmax_none_a, gmax_b1 = nb.maximum(y_no, x).grad_fn.apply(g23)
+        check.that(
+            gmax_none_a is None and gmax_b1 is not None and gmax_b1.requires_grad and gmax_b1.grad_fn is not None,
+            "MaximumBackward.apply must return None for a non-grad left operand and stay differentiable on right",
         )
 
         # 4. ReluBackward (catches relu_raw_data_math)
@@ -410,7 +440,7 @@ def seeded_random_selection_property(ctx):
 
         return build(sh)
 
-    for trial, sh in enumerate([(2, 3, 4), (3, 2, 3)]):
+    for trial, sh in enumerate([(2, 3, 4), (3, 2, 4)]):
         a_v = rand_apart(sh)
         b_v = rand_apart((1, sh[1], sh[2]))
         a = nb.tensor(a_v, dtype=dd.float64, requires_grad=True)

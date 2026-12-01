@@ -113,6 +113,26 @@ def sum_to_size_forward_and_backward(ctx):
             f"gradcheck must pass for sum_to_size({target})",
         )
 
+    # Squeeze-only differentiable sum_to_size: (1, 3) -> (3,) preserves numel but still attaches SumToSizeBackward.
+    # Catches sum_to_size_drops_grad_on_squeeze_only.
+    raw_sq = [[1.0, -2.5, 3.5]]
+    seed_sq = [0.4, -1.2, 2.0]
+    x_sq = nb.tensor(raw_sq, dtype=dd.float64, requires_grad=True)
+    xt_sq = torch.tensor(raw_sq, dtype=torch.float64, requires_grad=True)
+    y_sq = nb.sum_to_size(x_sq, (3,))
+    yt_sq = xt_sq.sum_to_size((3,))
+    check.that(
+        y_sq.requires_grad and isinstance(y_sq.grad_fn, nb.SumToSizeBackward),
+        "squeeze-only sum_to_size((1, 3) -> (3,)) must attach SumToSizeBackward",
+    )
+    y_sq.backward(nb.tensor(seed_sq, dtype=dd.float64))
+    yt_sq.backward(torch.tensor(seed_sq, dtype=torch.float64))
+    _assert_grad_close(x_sq.grad, xt_sq.grad, "squeeze-only sum_to_size((1, 3) -> (3,)) backward")
+    check.that(
+        nb.gradcheck(lambda t: nb.sum_to_size(t, (3,)), x_sq) is True,
+        "gradcheck must pass for squeeze-only sum_to_size((1, 3) -> (3,))",
+    )
+
 
 @case("broadcast add, sub, mul, div, neg across bias, 3-D, and 0-D shapes match PyTorch and gradcheck", public=True)
 def broadcast_all_five_arithmetic_ops(ctx):
@@ -220,7 +240,7 @@ def backward_nodes_differentiable_and_none_edges(ctx):
             "SubBackward.apply must return None for a non-grad left operand",
         )
 
-        # DivBackward: catches div_raw_data_not_differentiable mutant!
+        # DivBackward: catches div_raw_data_not_differentiable and div_detaches_b_in_ga!
         div_both = (a / b).grad_fn
         gd0, gd1 = div_both.apply(g)
         check.that(
@@ -230,6 +250,16 @@ def backward_nodes_differentiable_and_none_edges(ctx):
         check.that(
             gd1.requires_grad and gd1.grad_fn is not None,
             "DivBackward.apply gb must use differentiable nabla ops under _grad_enabled=True",
+        )
+        g_nograd = nb.tensor([[0.5, -1.0, 2.0], [1.5, 0.25, -0.5]], dtype=dd.float64, requires_grad=False)
+        gd0_ng, gd1_ng = div_both.apply(g_nograd)
+        check.that(
+            gd0_ng.requires_grad and gd0_ng.grad_fn is not None,
+            "DivBackward.apply ga with non-grad g must stay differentiable through saved b",
+        )
+        check.that(
+            gd1_ng.requires_grad and gd1_ng.grad_fn is not None,
+            "DivBackward.apply gb with non-grad g must stay differentiable through saved a and b",
         )
         gd_only_a, gd_none_b = (a / c_no).grad_fn.apply(g)
         check.that(
@@ -372,7 +402,7 @@ def seeded_random_broadcast_property(ctx):
 
     shape_triples = [
         ((2, 3), (1, 3), (3,)),
-        ((2, 1, 3), (3, 3), (1, 3)),
+        ((2, 1, 3), (4, 3), (1, 3)),
         ((3, 1), (1, 4), ()),
         ((2, 3), (2, 1), (1, 3)),
     ]

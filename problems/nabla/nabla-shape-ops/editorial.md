@@ -67,9 +67,9 @@ def view(self, *shape):
 
 
 def permute(self, *dims):
+    out_data = self.data.permute(*dims)
     if len(dims) == 1 and isinstance(dims[0], (tuple, list)):
         dims = tuple(dims[0])
-    out_data = self.data.permute(*dims)
     if _grad_enabled and self.requires_grad:
         norm = tuple(d % self.ndim for d in dims) if self.ndim else ()
         return Tensor(out_data, requires_grad=True, grad_fn=PermuteBackward(self, norm))
@@ -113,6 +113,7 @@ def expand(self, *sizes):
 - **Applying `dims` instead of its inverse in `PermuteBackward`** (`permute_applies_forward_dims`): passes on every 2-D transpose (which is an involution) and fails immediately on a 3-D cyclic permutation like `(2, 0, 1)`.
 - **Slicing or reshaping instead of summing in `ExpandBackward`** (`expand_backward_slices_not_sums`): drops gradient contributions from every repeated copy of a broadcast element.
 - **Using raw `grad.data.reshape` in `ViewBackward`** (`view_backward_raw_data_reshape`): breaks differentiability when `_grad_enabled = True`, preventing higher-order differentiation through reshapes.
+- **Calling `grad.view` instead of `grad.reshape` in `ViewBackward`** (`view_backward_uses_view_not_reshape`): passes on contiguous upstream gradients but raises `RuntimeError` when a downstream transpose or permute sends a non-contiguous gradient into `ViewBackward`.
 - **Calling `self.data.view` inside `Tensor.reshape`** (`reshape_calls_view`): passes on contiguous inputs but raises `RuntimeError` on non-contiguous transposed tensors.
 - **Forgetting to attach backward nodes on `transpose`, `squeeze`, `unsqueeze`, or `expand`** (`transpose_drops_grad`, `squeeze_drops_grad`, `unsqueeze_drops_grad`, `expand_drops_grad`): detaches the output tensor from the computation graph so upstream leaves receive `None`.
 - **Importing a forbidden library** (`uses_torch`): violates the module constraint against NumPy, PyTorch, and other autodiff libraries.

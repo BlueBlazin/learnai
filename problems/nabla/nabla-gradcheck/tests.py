@@ -97,10 +97,40 @@ def valid_multi_input_and_non_scalar(ctx):
         "gradcheck must accept a valid (2, 3) polynomial of two inputs",
     )
 
-    # Tuple of outputs (including a non-Tensor element skipped cleanly).
+    # Tuple of outputs (including a non-Tensor element and non-floating-point Tensor outputs skipped cleanly).
+    # Catches skips_float_output_check (at u == 0.0, (u.data > 0.0) jumps across eps).
     check.that(
-        nb.gradcheck(lambda u, v: (u * v, u + v * 2.0, "meta"), (a, b)) is True,
-        "gradcheck must accept a tuple of multiple Tensor outputs and skip non-Tensor outputs",
+        nb.gradcheck(
+            lambda u, v: (
+                u * v,
+                u + v * 2.0,
+                "meta",
+                nb.Tensor(dd.tensor([1, 2], dtype=dd.int64), requires_grad=False),
+            ),
+            (a, b),
+        )
+        is True,
+        "gradcheck must accept a tuple of multiple Tensor outputs and skip non-Tensor and int outputs",
+    )
+    z = nb.tensor([0.0, 1.5], dtype=dd.float64, requires_grad=True)
+    check.that(
+        nb.gradcheck(
+            lambda u: (u * u, nb.Tensor(u.data > 0.0, requires_grad=False)),
+            z,
+        )
+        is True,
+        "gradcheck must skip bool Tensor outputs even when inputs sit at the threshold",
+    )
+
+    # 1-D single-element shape (1,) output in numerical_grad (catches rejects_1d_single_elem).
+    s1 = nb.tensor([2.5], dtype=dd.float64, requires_grad=True)
+    (ng1,) = nb.numerical_grad(lambda u: u * u, s1)
+    check.allclose(
+        np.asarray(ng1.tolist(), dtype=np.float64),
+        np.asarray([5.0], dtype=np.float64),
+        rtol=1e-7,
+        atol=1e-7,
+        label="numerical_grad on 1-D shape (1,) single-element output",
     )
 
     # Single-Tensor input (not wrapped in a tuple) + non-contiguous permuted view.
@@ -156,6 +186,18 @@ def rejects_planted_wrong_backwards(ctx):
         AssertionError,
         lambda: nb.gradcheck(dropped_graph_op, (x, y), raise_exception=True),
         label="gradcheck on dropped grad_fn",
+    )
+
+    # Tuple output where output 0 is valid and output 1 has a broken backward (catches checks_only_first_output).
+    broken_second = _make_custom_binary_op(nb, _make_broken_mul_node(nb, lambda a, b, g: (g * b * 2.0, g * a)))
+    check.that(
+        nb.gradcheck(lambda u, v: (u * v, broken_second(u, v)), (x, y), raise_exception=False) is False,
+        "gradcheck must inspect every floating-point output in a tuple, not only output 0",
+    )
+    check.raises(
+        AssertionError,
+        lambda: nb.gradcheck(lambda u, v: (u * v, broken_second(u, v)), (x, y), raise_exception=True),
+        label="gradcheck on tuple with broken second output",
     )
 
 
@@ -221,6 +263,13 @@ def validation_errors(ctx):
     check.raises(ValueError, lambda: nb.numerical_grad(lambda u: u * 2.0, x64, eps=0.0), label="eps=0")
     check.raises(ValueError, lambda: nb.numerical_grad(lambda u: u * 2.0, x64, eps=-1e-6), label="eps<0")
     check.raises(ValueError, lambda: nb.gradcheck(lambda u: u * 2.0, x64, eps=0.0), label="gradcheck eps=0")
+    # Catches skips_eps_check_when_no_grad.
+    x_nograd = nb.tensor(2.0, dtype=dd.float64, requires_grad=False)
+    check.raises(
+        ValueError,
+        lambda: nb.gradcheck(lambda u: u * 2.0, x_nograd, eps=0.0),
+        label="gradcheck eps=0 with requires_grad=False input",
+    )
 
     # Catches accepts_float32 mutant.
     check.raises(
@@ -292,6 +341,23 @@ def tolerance_sensitivity(ctx):
         AssertionError,
         lambda: nb.gradcheck(slightly_off, (x, y), atol=1e-5, rtol=1e-5, raise_exception=True),
         label="gradcheck tight tolerance rejection",
+    )
+
+    # Asymmetric rtol check: |a - n| <= rtol * |a| but |a - n| > rtol * |n| (catches rtol_uses_analytic_not_numeric).
+    # analytic = 1.005, numeric = 1.0, diff = 0.005: rtol * |n| = 0.00499 < 0.005 < 0.00499 * 1.005.
+    x1 = nb.tensor([1.0], dtype=dd.float64, requires_grad=True)
+    y1 = nb.tensor([1.0], dtype=dd.float64, requires_grad=False)
+    asym_op = _make_custom_binary_op(
+        nb,
+        _make_broken_mul_node(nb, lambda a, b, g: (g * (b + 0.005), None)),
+    )
+    check.that(
+        nb.gradcheck(asym_op, (x1, y1), atol=0.0, rtol=0.00499, raise_exception=False) is False,
+        "gradcheck rtol must scale the numeric reference |n|, not the analytic value |a|",
+    )
+    check.that(
+        nb.gradcheck(asym_op, (x1, y1), atol=0.0, rtol=0.00501, raise_exception=False) is True,
+        "gradcheck must pass when |a - n| <= rtol * |n| with atol=0.0",
     )
 
     # NaN in analytical gradient must always be rejected.

@@ -329,6 +329,12 @@ class TestShapeOps:
         _assert_close(v.grad, vt.grad)
         assert nb.gradcheck(lambda t: t.expand(2, 3, 4), v)
 
+        # 0-D permute(()) matches PyTorch 2.15.
+        s, st = _pair(2.5)
+        s.permute(()).backward()
+        st.permute(()).backward()
+        _assert_close(s.grad, st.grad)
+
 
 class TestSumMean:
     lesson = "nabla-sum-mean"
@@ -369,6 +375,9 @@ class TestMaxReluWhere:
         x3.amax(dim=0, keepdim=True).sum().backward()
         xt3.amax(dim=0, keepdim=True).sum().backward()
         _assert_close(x3.grad, xt3.grad, label="amax keepdim")
+
+        with pytest.raises(TypeError):
+            x3.max(dim=None, keepdim=True)
 
     def test_maximum_minimum_relu_where_masked_fill(self):
         # Ties in maximum/minimum -> split g/2.

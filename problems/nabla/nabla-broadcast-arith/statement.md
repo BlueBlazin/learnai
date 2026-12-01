@@ -42,17 +42,17 @@ def sum_to_size(t, shape): ...
 ```
 
 - **`sum_to_size(t, shape)`**:
-  - Converts `shape = tuple(shape)`. If `t.shape == shape`, returns `t` directly.
-  - Validates that `shape` can broadcast to `t.shape`: `len(shape) <= t.ndim`, and for each right-aligned pair `(s_target, s_cur)`, either `s_target == s_cur` or `s_target == 1`. Otherwise raises `RuntimeError`.
-  - Reduces `t.data` by summing over all leading axes `0 .. (t.ndim - len(shape) - 1)` and every trailing axis where `s_target == 1` and `s_cur != 1` (with `keepdim=True`), then reshapes to `shape` if the rank differs.
-  - If `_grad_enabled` and `t.requires_grad`, attaches `SumToSizeBackward(t)` and returns `Tensor(out_data, requires_grad=True, grad_fn=...)`; otherwise returns `Tensor(out_data, requires_grad=False)`.
+  - Normalizes `shape` to a tuple. If `t.shape` already equals `shape`, returns `t` directly (the same object).
+  - Validates that `shape` can broadcast to `t.shape`: the target rank must be at most `t.ndim`, and every right-aligned dimension pair `(s_target, s_cur)` must satisfy `s_target == s_cur` or `s_target == 1`. Otherwise raises `RuntimeError`.
+  - Sums `t`'s data over all leading axes beyond `len(shape)` and over every trailing axis where `s_target == 1` and `s_cur != 1`, producing output shape `shape` (dropping leading axes while preserving right-aligned size-1 axes).
+  - Attaches `SumToSizeBackward(t)` whenever `_grad_enabled` and `t.requires_grad` are both true (including rank-only squeezes such as `(1, 3) -> (3,)` that preserve element count); otherwise returns a non-differentiable `Tensor` (`requires_grad=False`).
 - **`SumToSizeBackward(x)`**:
-  - Records `next_edges=(_make_edge(x),)`, `input_metadata=(InputMetadata(x.shape, x.dtype, x.device),)`, and `self.input_shape = x.shape`.
-  - `apply(grad)` returns `(None,)` if `self.next_edges[0].function is None`, `(grad,)` if `grad.shape == self.input_shape`, and otherwise returns a 1-tuple containing `grad` broadcast back to `self.input_shape` using differentiable `nabla` ops (such as `grad + zeros(self.input_shape, dtype=grad.dtype, device=grad.device)`).
+  - Records a single input edge and `InputMetadata(x.shape, x.dtype, x.device)` for `x`, storing `x.shape`.
+  - `apply(grad)` returns `(None,)` when `x`'s edge has no target function, `(grad,)` when `grad.shape` already equals `x.shape`, and otherwise returns a 1-tuple broadcasting `grad` back to `x.shape` using differentiable `nabla` operations (for instance, adding a zero tensor of shape `x.shape` with matching dtype and device).
 
 ### `Engine._run_topo` extension
 
-Inside `Engine._run_topo`, replace the `# nabla-broadcast-arith` `raise NotImplementedError` line with `g_in = sum_to_size(g_in, expected)` so any input gradient whose shape differs from `node.input_metadata[i].shape` is un-broadcast centrally before entering the target node's buffer.
+Inside `Engine._run_topo`, replace the `# nabla-broadcast-arith` `raise NotImplementedError` hand-off by reducing any input gradient whose shape differs from the corresponding `InputMetadata.shape` via `sum_to_size` before delivering it to the target node's buffer.
 
 ### `NegBackward`, `SubBackward`, `DivBackward` and `Tensor` operators
 
@@ -75,9 +75,11 @@ class DivBackward(Node):
     def apply(self, grad): ...
 ```
 
-- **`Tensor.__neg__` and `NegBackward`**: computes `-self.data`; attaches `NegBackward(self)` when `_grad_enabled and self.requires_grad`. `NegBackward.apply(grad)` returns `(-grad,)`.
-- **`Tensor.__sub__` and `SubBackward`**: converts `other = _ensure_tensor(other, self)`, computes `self.data - other.data`; attaches `SubBackward(self, other)` when `_grad_enabled and (self.requires_grad or other.requires_grad)`. `SubBackward.apply(grad)` returns `(grad, -grad)`, substituting `None` for any slot where `self.next_edges[i].function is None`.
-- **`Tensor.__truediv__` and `DivBackward`**: converts `other = _ensure_tensor(other, self)`, computes `self.data / other.data`; attaches `DivBackward(self, other)` (which saves `(a, b)`) when `_grad_enabled and (self.requires_grad or other.requires_grad)`. `DivBackward.apply(grad)` unpacks `(a, b)` from `self.saved_tensors` and returns `(grad / b, -grad * (a / b) / b)` (or the equivalent `-grad * a / (b * b)`), written with differentiable `nabla` ops and substituting `None` for any slot where `self.next_edges[i].function is None`.
+All three operators attach their backward node only when `_grad_enabled` is true and at least one operand requires gradients; binary operators promote non-`Tensor` right-hand operands via `_ensure_tensor(other, self)`. Each backward node records `next_edges` and `input_metadata` in operand order, computes its VJP using differentiable `nabla` operations (without detaching saved tensors), and substitutes `None` for any operand whose edge has no target function.
+
+- **`Tensor.__neg__` and `NegBackward(x)`**: computes $-x$ elementwise; `apply(grad)` returns the negated upstream gradient $(-g,)$.
+- **`Tensor.__sub__` and `SubBackward(a, b)`**: computes $a - b$ with broadcasting; `apply(grad)` returns $(g, -g)$ (with `None` for any non-grad edge).
+- **`Tensor.__truediv__` and `DivBackward(a, b)`**: computes $a / b$ with broadcasting and saves $(a, b)$ for backward; `apply(grad)` returns $\bigl(g / b,\; -g \cdot a / b^2\bigr)$ (or the equivalent $-g \cdot (a / b) / b$) using differentiable `nabla` operations, with `None` for any non-grad edge.
 
 ## Example (faded)
 

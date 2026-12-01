@@ -66,33 +66,36 @@ class WhereBackward(Node):
 
 ### Forward methods and functions
 
-Every operation records a backward node only when `_grad_enabled` is true and at least one differentiable operand requires gradients; otherwise it returns `Tensor(out_data, requires_grad=False)`.
+Every operation attaches a backward node only when `_grad_enabled` is true and at least one differentiable operand requires gradients; otherwise it returns a non-differentiable `Tensor` (`requires_grad=False`).
 
-- **`Tensor.amax(dim=(), keepdim=False)`**: computes `self.data.amax(dim=dim, keepdim=keepdim)`. When recording gradients, normalizes `dims = _normalize_reduce_dims(None if dim == () else dim, self.ndim)`, constructs `AmaxBackward(self, dims, keepdim)`, wraps `out`, and calls `node.save_for_backward(self, out)`.
+- **`Tensor.amax(dim=(), keepdim=False)`**: computes the maximum over all axes when `dim` is `()` or `None`, or over the specified axis/axes. When recording gradients, normalizes the reduced axes via `_normalize_reduce_dims` (treating `()` as all axes), attaches `AmaxBackward(self, dims, keepdim)`, and saves `(self, out)` for backward.
 - **`Tensor.max(dim=None, keepdim=False)`**:
-  - When `dim is None`, returns `self.amax()`.
-  - Otherwise computes `res = self.data.max(dim=dim, keepdim=keepdim)` and `norm_dim = _normalize_reduce_dims(dim, self.ndim)[0] if self.ndim else 0`. Wraps `indices = Tensor(res.indices, requires_grad=False)`. When recording gradients, attaches `MaxDimBackward(self, norm_dim, keepdim, res.indices)` to `values`. Returns `dd.MaxResult(values, indices)`.
-- **`maximum(a, b)`**: raises `TypeError` if `not isinstance(b, Tensor)`. Computes `dd.maximum(a.data, b.data)` and attaches `MaximumBackward(a, b)` when `a.requires_grad or b.requires_grad`.
-- **`relu(x)`**: computes `dd.maximum(x.data, dd.zeros((), dtype=x.dtype, device=x.device))` and attaches `ReluBackward(x)` when `x.requires_grad`.
-- **`where(condition, a, b)`**: unwraps `cond_data = condition.data if isinstance(condition, Tensor) else condition`. If neither `a` nor `b` is a `Tensor`, returns `Tensor(dd.where(cond_data, a, b), requires_grad=False)`. Otherwise converts any Python scalar branch with `_ensure_tensor(branch, ref)`, computes `dd.where(cond_data, a_t.data, b_t.data)`, and attaches `WhereBackward(cond_data, a_t, b_t)` when `a_t.requires_grad or b_t.requires_grad`.
+  - When `dim is None`: raises `TypeError` if `keepdim` is `True` (matching PyTorch 2.15); otherwise delegates to `self.amax()` (splitting ties evenly).
+  - When `dim` is an integer: computes `(values, indices)` along `dim` with `keepdim`, wraps `indices` as a non-differentiable `Tensor` (`requires_grad=False`), attaches `MaxDimBackward(self, norm_dim, keepdim, res.indices)` to `values` when recording gradients (normalizing negative `dim`, using `0` for 0-D tensors), and returns `dd.MaxResult(values, indices)`.
+- **`maximum(a, b)`**: raises `TypeError` if `b` is not a `Tensor`; computes elementwise $\max(a, b)$ with broadcasting and attaches `MaximumBackward(a, b)` when either operand requires gradients.
+- **`relu(x)`**: computes elementwise $\max(x, 0)$ (preserving dtype and device) and attaches `ReluBackward(x)` when `x.requires_grad` is true.
+- **`where(condition, a, b)`**: accepts either a `nabla.Tensor` or a raw `dyad.Tensor` boolean mask as `condition`. If neither `a` nor `b` is a `Tensor`, returns a non-differentiable `Tensor` with the selected values; otherwise promotes any Python scalar branch via `_ensure_tensor`, computes the elementwise selection with broadcasting, and attaches `WhereBackward(cond_data, a_t, b_t)` when either tensor branch requires gradients.
 
 ### Backward nodes
 
-All five nodes record `next_edges` via `_make_edge` and `input_metadata` via `InputMetadata(t.shape, t.dtype, t.device)` for each differentiable input (never for `condition` or `indices`).
+All five nodes record `next_edges` and `input_metadata` for each differentiable tensor input only (never for `condition` or `indices`), return `None` for any operand whose edge has no target function, and preserve differentiability under `_grad_enabled = True`.
 
-- **`AmaxBackward(x, dims, keepdim)`**: unpacks `(x, out)` from `self.saved_tensors`. Expands both `out` and `grad` to `self.input_shape` via `_expand_reduced_grad`. Builds `mask_dd = (x.data == out_exp.data).to(grad.dtype)` and counts ties per reduced slice (`mask_dd.sum(dim=self.dims, keepdim=True)` when `self.dims` is non-empty, else `dd.ones(self.input_shape, ...)`). Returns `(g_exp * Tensor(mask_dd / counts_dd, requires_grad=False),)`.
-- **`MaxDimBackward(x, dim, keepdim, indices_data)`**: when `not self.keepdim and len(self.input_shape) > 0`, unsqueezes both `grad` and `indices_data` along `self.dim`. Allocates `out_dd = dd.zeros(self.input_shape, dtype=grad.dtype, device=grad.device)` and runs `out_dd.scatter_add_(self.dim, idx, g.data)`. If `_grad_enabled and g.requires_grad`, returns `(Tensor(out_dd, requires_grad=True, grad_fn=_ScatterAddBackward(g, self.dim, idx)),)`; else returns `(Tensor(out_dd, requires_grad=False),)`.
-- **`MaximumBackward(a, b)`**: saves `(a, b)`. Computes `wa = Tensor((a.data > b.data).to(dtype) + (a.data == b.data).to(dtype) * 0.5, requires_grad=False)` and `wb = Tensor((a.data < b.data).to(dtype) + (a.data == b.data).to(dtype) * 0.5, requires_grad=False)`. Returns `(grad * wa, grad * wb)`, substituting `None` for any operand whose edge has `function is None`.
-- **`ReluBackward(x)`**: saves `x`. Returns `(grad * Tensor((x.data > 0).to(grad.dtype), requires_grad=False),)`.
-- **`WhereBackward(condition_data, a, b)`**: wraps `cond = Tensor(self.condition_data, requires_grad=False)` and returns `(where(cond, grad, 0.0), where(cond, 0.0, grad))`, substituting `None` for any branch whose edge has `function is None`.
+- **`AmaxBackward(x, dims, keepdim)`**: unpacks `(x, out)` from saved tensors, expands both `out` and `grad` to `x.shape` via `_expand_reduced_grad`, counts how many positions tie the maximum along `dims` (treating a 0-D empty `dims` as count `1`), and scales the expanded gradient by $1 / k$ on tied maxima and $0$ elsewhere using differentiable `nabla` arithmetic.
+- **`MaxDimBackward(x, dim, keepdim, indices_data)`**: re-inserts axis `dim` on both `grad` and `indices_data` when `not keepdim` and `x.ndim > 0`, scatters the upstream gradient into a zero tensor of `x.shape` at `indices` via `scatter_add_`, and attaches `_ScatterAddBackward(g, dim, idx)` **only** when both `_grad_enabled` and `g.requires_grad` are true (otherwise returning a non-differentiable `Tensor` with `requires_grad=False`).
+- **`MaximumBackward(a, b)`**: saves `(a, b)` and multiplies `grad` by elementwise weights $1$ where strictly larger, $0.5$ where equal, and $0$ where strictly smaller for each operand using differentiable `nabla` arithmetic (returning `None` for any non-grad edge).
+- **`ReluBackward(x)`**: saves `x` and multiplies `grad` by the strict indicator $\mathbf{1}[x > 0]$ (so $\text{relu}'(0) = 0$) using differentiable `nabla` arithmetic.
+- **`WhereBackward(condition_data, a, b)`**: routes `grad` to `a` where `condition` is true (else `0.0`) and to `b` where `condition` is false (else `0.0`) using differentiable `where`, returning `None` for any non-grad branch.
 
-## Example (faded)
+## Verification
 
-With `dd.float64` tensors and `requires_grad=True`:
+Check your implementation against these float64 boundary and tie targets (and run `gradcheck` on tie-free, kink-free inputs):
 
-1. **`amax` versus `max(dim)` on ties.** On `x = [[1.0, 4.0, 4.0], [2.0, 2.0, 2.0]]` with seed `g = [2.0, 6.0]`, `x.amax(dim=1)` gives `x.grad = [[0.0, 1.0, 1.0], [2.0, 2.0, 2.0]]`, while `x.max(dim=1).values` routes everything to `indices = [1, 0]` giving `x.grad = [[0.0, 2.0, 0.0], [6.0, 0.0, 0.0]]`.
-2. **`relu` at zero.** On `r = [-2.0, 0.0, 3.0]` with seed `[5.0, 7.0, 9.0]`, `relu(r)` gives `r.grad = [0.0, 0.0, 9.0]`.
-3. **Elementwise `maximum` on ties (your turn).** On `a = [1.0, 3.0, 5.0]` and `b = [2.0, 3.0, 4.0]` with seed `[4.0, 6.0, 8.0]`, apply the tie-splitting rule to verify `a.grad == [0.0, 3.0, 8.0]` and `b.grad == [4.0, 3.0, 0.0]`.
+| operation | inputs and seed `g` | expected gradient(s) |
+|---|---|---|
+| `x.amax(dim=1)` | `x = [[1, 4, 4], [2, 2, 2]]`, `g = [2, 6]` | `dx = [[0, 1, 1], [2, 2, 2]]` |
+| `x.max(dim=1).values` | `x = [[1, 4, 4], [2, 2, 2]]`, `g = [2, 6]` | `dx = [[0, 2, 0], [6, 0, 0]]` |
+| `relu(r)` | `r = [-2, 0, 3]`, `g = [5, 7, 9]` | `dr = [0, 0, 9]` |
+| `maximum(a, b)` | `a = [1, 3, 5]`, `b = [2, 3, 4]`, `g = [4, 6, 8]` | `da = [0, 3, 8]`, `db = [4, 3, 0]` |
 
 ## Constraints
 

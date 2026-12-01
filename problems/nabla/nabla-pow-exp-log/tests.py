@@ -258,6 +258,17 @@ def zero_and_negative_base_edges(ctx):
     (ut ** vt).backward(torch.ones(3, dtype=torch.float64))
     _assert_grad_close(u.grad, ut.grad, "negative base ** non-grad int tensor exponent")
 
+    # x == 0 with negative exponent y < 0: PyTorch 2.15 only zeros gy when (x == 0) & (y >= 0),
+    # so at x = 0.0, y = -1.0 both x.grad and y.grad are -inf (catches pow_tensor_gy_ignores_y_ge_0).
+    x_neg_exp = nb.tensor([0.0], dtype=dd.float64, requires_grad=True)
+    y_neg_exp = nb.tensor([-1.0], dtype=dd.float64, requires_grad=True)
+    xt_neg_exp = torch.tensor([0.0], dtype=torch.float64, requires_grad=True)
+    yt_neg_exp = torch.tensor([-1.0], dtype=torch.float64, requires_grad=True)
+    (x_neg_exp ** y_neg_exp).backward(nb.ones(1, dtype=dd.float64))
+    (xt_neg_exp ** yt_neg_exp).backward(torch.ones(1, dtype=torch.float64))
+    _assert_grad_close(x_neg_exp.grad, xt_neg_exp.grad, "x=0, y=-1 pow x.grad (-inf)")
+    _assert_grad_close(y_neg_exp.grad, yt_neg_exp.grad, "x=0, y=-1 pow y.grad (-inf)")
+
 
 @case("saved tensors (output for exp/sqrt, input for log) and non-grad forward paths")
 def saved_tensors_and_non_grad_paths(ctx):
