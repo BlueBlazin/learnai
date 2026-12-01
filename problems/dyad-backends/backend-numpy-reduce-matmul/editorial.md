@@ -51,7 +51,7 @@ For `reduce` over $N$ source elements, `_view_positions` and `ufunc.at` run in $
 
 ## In the wild
 
-PyTorch 2.15 implements CPU reductions through `TensorIteratorConfig::is_reduction(true)` (`aten/src/ATen/TensorIterator.cpp`, marking reduced axes with stride 0 in the output operand) and dispatches to `aten/src/ATen/native/cpu/ReduceOpsKernel.cpp`, while batched matrix multiplication in `aten/src/ATen/native/LinearAlgebra.cpp` (`bmm` / `matmul`) broadcasts batch axes, folds leading dimensions into 3-D batches, and dispatches directly to BLAS `gemm` (`cblas_sgemm` / `cblas_dgemm`) with leading-dimension strides (`lda`, `ldb`, `ldc`).
+PyTorch 2.15 implements CPU reductions through `TensorIteratorConfig::is_reduction(true)` (`aten/src/ATen/TensorIterator.cpp`, marking reduced axes with stride 0 in the output operand) and dispatches to `aten/src/ATen/native/cpu/ReduceOpsKernel.cpp`, while matrix multiplication in `aten/src/ATen/native/LinearAlgebra.cpp` (`_matmul_impl` / `matmul`) broadcasts batch axes, folds leading dimensions into 3-D batches, and dispatches through `bmm` in `aten/src/ATen/native/Blas.cpp` to BLAS `gemm` (`cblas_sgemm` / `cblas_dgemm`) with leading-dimension strides (`lda`, `ldb`, `ldc`).
 
 **The same.** Both `dyad` + `NumpyDevice` and PyTorch represent reductions with stride-0 output views and normalize arbitrary N-D `@` into batched 3-D `(B, n, m) @ (B, m, p)` kernels that handle `m == 0` by zero-filling the output.
 

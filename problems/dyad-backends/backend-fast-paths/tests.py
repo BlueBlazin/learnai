@@ -146,6 +146,16 @@ def worked_example(ctx):
         True,
         label="contiguous with size-1 axis (size-1 stride must be ignored)",
     )
+    check.equal(
+        sol.is_contiguous(dd.View(None, 0, (2, 3, 1), (3, 1, 99))),
+        True,
+        label="contiguous with trailing size-1 axis (trailing size-1 stride must be ignored)",
+    )
+    check.equal(
+        sol.is_contiguous(dd.View(None, 0, (1,), (0,))),
+        True,
+        label="all-ones (1,) view with stride (0,) is contiguous",
+    )
     check.equal(sol.is_contiguous(dd.View(None, 0, (2, 0, 4), (99, 99, 99))), True, label="empty view is contiguous")
     check.equal(sol.is_contiguous(dd.View(None, 3, (), ())), True, label="0-D view is contiguous")
     check.equal(sol.is_contiguous(dd.View(None, 0, (3, 2, 4), (4, 12, 1))), False, label="transposed view")
@@ -230,6 +240,44 @@ def fast_kernels_contiguous_and_offset(ctx):
         cond_f = dd.tensor(_rand_values(rng, 18, dd.bool), dtype=dd.bool, device=fast)[2:14].reshape(3, 4)
         cond_p = cond_f.to(plain)
         _check_dyad(dd.where(cond_f, sa_f, sb_f), dd.where(cond_p, sa_p, sb_p), f"offset where {dt.name}")
+
+    # Direct non-zero-offset contiguous dst for unary, binary, and where (sentinels untouched)
+    src_a = fast.upload([9.0, 10.0, 20.0, 30.0, 40.0], dd.float64)
+    src_b = fast.upload([9.0, 1.0, 2.0, 3.0, 4.0], dd.float64)
+    src_c = fast.upload([False, True, False, False, True], dd.bool)
+    va_o = dd.View(src_a, 1, (2, 2), (2, 1))
+    vb_o = dd.View(src_b, 1, (2, 2), (2, 1))
+    vc_o = dd.View(src_c, 1, (2, 2), (2, 1))
+
+    du_o = fast.upload([-99.0] * 10, dd.float64)
+    fast.unary("neg", dd.View(du_o, 2, (2, 2), (2, 1)), vb_o)
+    check.equal(
+        fast.download(du_o),
+        [-99.0, -99.0, -1.0, -2.0, -3.0, -4.0, -99.0, -99.0, -99.0, -99.0],
+        label="FastNumpyDevice.unary with non-zero-offset contiguous dst leaves sentinels untouched",
+    )
+
+    db_o = fast.upload([-99.0] * 10, dd.float64)
+    fast.binary("add", dd.View(db_o, 2, (2, 2), (2, 1)), va_o, vb_o)
+    check.equal(
+        fast.download(db_o),
+        [-99.0, -99.0, 11.0, 22.0, 33.0, 44.0, -99.0, -99.0, -99.0, -99.0],
+        label="FastNumpyDevice.binary with non-zero-offset contiguous dst leaves sentinels untouched",
+    )
+
+    dw_o = fast.upload([-99.0] * 10, dd.float64)
+    fast.where(dd.View(dw_o, 2, (2, 2), (2, 1)), vc_o, va_o, vb_o)
+    check.equal(
+        fast.download(dw_o),
+        [-99.0, -99.0, 10.0, 2.0, 3.0, 40.0, -99.0, -99.0, -99.0, -99.0],
+        label="FastNumpyDevice.where with non-zero-offset contiguous dst leaves sentinels untouched",
+    )
+
+    xf_off = dd.arange(20, dtype=dd.float32, device=fast)
+    xp_off = dd.arange(20, dtype=dd.float32, device=plain)
+    xf_off[3:15].add_(10.0)
+    xp_off[3:15].add_(10.0)
+    _check_dyad(xf_off, xp_off, "offset contiguous slice in-place add_")
 
     # Direct reduce MUST preserve pre-existing initial values in dst.buffer
     dst_f = fast.upload([10.0, 20.0], dd.float32)
@@ -316,8 +364,16 @@ def speed_contiguous_and_broadcast_vs_plain(ctx):
     mf1 = mp1.to(fast)
     mf2 = mp2.to(fast)
 
+    cp = ap > 0.0
+    cf = cp.to(fast)
+    fill_p = dd.zeros((256, 256), dtype=dd.float32, device=plain)
+    fill_f = dd.zeros((256, 256), dtype=dd.float32, device=fast)
+
     benchmarks = [
         ("add_speedup", "contiguous (256, 256) add", lambda: ap + bp, lambda: af + bf, 3.0, 15),
+        ("fill_speedup", "contiguous (256, 256) fill_", lambda: fill_p.fill_(3.25), lambda: fill_f.fill_(3.25), 2.5, 15),
+        ("unary_speedup", "contiguous (256, 256) neg", lambda: -ap, lambda: -af, 2.5, 15),
+        ("where_speedup", "contiguous (256, 256) where", lambda: dd.where(cp, ap, bp), lambda: dd.where(cf, af, bf), 2.5, 15),
         ("sum_speedup", "contiguous (256, 256) sum(dim=1)", lambda: ap.sum(dim=1), lambda: af.sum(dim=1), 3.0, 15),
         ("clone_speedup", "contiguous (256, 256) clone", lambda: ap.clone(), lambda: af.clone(), 3.0, 15),
         (
@@ -373,10 +429,16 @@ def coalesce_and_view_edge_cases(ctx):
     check.equal(d1.strides, (24, 8, 2), label="3-view v1 strides")
     check.equal(d2.strides, (6, 1, 2), label="3-view v2 strides")
 
-    # Empty view returned unchanged
+    # Empty view (including with size-1 axes) returned unchanged
     ve = dd.View(None, 0, (2, 0, 3), (0, 3, 1))
     (ce,) = sol.coalesce_axes((ve,))
     check.equal(ce.shape, (2, 0, 3), label="empty view shape unchanged")
+
+    ve1 = dd.View(None, 4, (1, 2, 0, 3), (99, 0, 3, 1))
+    (ce1,) = sol.coalesce_axes((ve1,))
+    check.equal(ce1.shape, (1, 2, 0, 3), label="empty view with size-1 axis shape unchanged")
+    check.equal(ce1.strides, (99, 0, 3, 1), label="empty view with size-1 axis strides unchanged")
+    check.equal(ce1.offset, 4, label="empty view with size-1 axis offset unchanged")
 
     # as_numpy_view byte strides across all 4 dtypes (1, 4, 8 bytes per element) + 0-D + empty
     for np_dt, vals in [
@@ -460,6 +522,28 @@ def direct_kernel_aliasing_and_unfold_destinations(ctx):
         dd.View(plain.allocate(0, dd.float32), 0, (1, 0, 2), (0, 2, 1)),
     )
     check.equal(fast.download(dm_f), plain.download(dm_p), label="FastNumpyDevice.matmul m==0 zero-fill")
+
+    a_ov_f = fast.upload([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], dd.float32)
+    b_ov_f = fast.upload([1.0, 0.0, 0.0, 1.0, 2.0, 1.0, 1.0, 2.0], dd.float32)
+    d_ov_f = fast.upload([-1.0] * 6, dd.float32)
+    a_ov_p = plain.upload([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], dd.float32)
+    b_ov_p = plain.upload([1.0, 0.0, 0.0, 1.0, 2.0, 1.0, 1.0, 2.0], dd.float32)
+    d_ov_p = plain.upload([-1.0] * 6, dd.float32)
+    fast.matmul(
+        dd.View(d_ov_f, 0, (2, 2, 2), (2, 1, 1)),
+        dd.View(a_ov_f, 0, (2, 2, 2), (4, 2, 1)),
+        dd.View(b_ov_f, 0, (2, 2, 2), (4, 2, 1)),
+    )
+    plain.matmul(
+        dd.View(d_ov_p, 0, (2, 2, 2), (2, 1, 1)),
+        dd.View(a_ov_p, 0, (2, 2, 2), (4, 2, 1)),
+        dd.View(b_ov_p, 0, (2, 2, 2), (4, 2, 1)),
+    )
+    check.equal(
+        fast.download(d_ov_f),
+        plain.download(d_ov_p),
+        label="FastNumpyDevice.matmul overlapping dst fallback",
+    )
 
 
 @case("random strided, broadcast, and reduction operations match plain NumpyDevice and PyTorch")

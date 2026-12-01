@@ -152,6 +152,14 @@ def all_unary_ops(ctx):
     tb = torch.tensor([True, False, True, False], dtype=torch.bool)
     _check_tensor(~db_np, ~tb, "bool logical_not")
 
+    # Strided bitwise_not and logical_not
+    di_s_np, di_s_py, ti_s = _make_strided_triple(rng, (2, 3), dd.int64, dev)
+    _check_tensor(~di_s_np, ~ti_s, "strided int64 bitwise_not")
+    _check_matches_python(~di_s_np, ~di_s_py, "strided int64 bitwise_not")
+    db_s_np, db_s_py, tb_s = _make_strided_triple(rng, (2, 3), dd.bool, dev)
+    _check_tensor(~db_s_np, ~tb_s, "strided bool logical_not")
+    _check_matches_python(~db_s_np, ~db_s_py, "strided bool logical_not")
+
     # 0-D and empty unary
     check.equal((-dd.tensor(3.5, dtype=dd.float64, device=dev)).item(), -3.5, label="0-D unary neg")
     check.equal(dd.zeros((2, 0, 3), dtype=dd.float32, device=dev).exp().shape, (2, 0, 3), label="empty unary exp")
@@ -226,6 +234,20 @@ def all_binary_ops(ctx):
         + torch.tensor([1, -1], dtype=torch.int64),
         "int64 add wraparound",
     )
+    _check_tensor(
+        dd.tensor([-(2**63), 2**63 - 1], dtype=dd.int64, device=dev)
+        - dd.tensor([1, -1], dtype=dd.int64, device=dev),
+        torch.tensor([-(2**63), 2**63 - 1], dtype=torch.int64)
+        - torch.tensor([1, -1], dtype=torch.int64),
+        "int64 sub wraparound",
+    )
+    _check_tensor(
+        dd.tensor([2**62, 2**62 + 1], dtype=dd.int64, device=dev)
+        * dd.tensor([2, 3], dtype=dd.int64, device=dev),
+        torch.tensor([2**62, 2**62 + 1], dtype=torch.int64)
+        * torch.tensor([2, 3], dtype=torch.int64),
+        "int64 mul wraparound",
+    )
 
     # bool logical ops
     ba = dd.tensor([True, True, False, False], dtype=dd.bool, device=dev)
@@ -235,6 +257,38 @@ def all_binary_ops(ctx):
     _check_tensor(ba & bb, tba & tbb, "bool logical_and")
     _check_tensor(ba | bb, tba | tbb, "bool logical_or")
     _check_tensor(ba ^ bb, tba ^ tbb, "bool logical_xor")
+
+    # Non-contiguous / offset strided bitwise and logical binary ops
+    rng = random.Random(21)
+    ia_s_np, ia_s_py, tia_s = _make_strided_triple(rng, (2, 3), dd.int64, dev)
+    ib_s_np, ib_s_py, tib_s = _make_strided_triple(rng, (2, 3), dd.int64, dev)
+    for bname, bfn in [
+        ("bitwise_and", lambda x, y: x & y),
+        ("bitwise_or", lambda x, y: x | y),
+        ("bitwise_xor", lambda x, y: x ^ y),
+    ]:
+        _check_tensor(bfn(ia_s_np, ib_s_np), bfn(tia_s, tib_s), f"strided int64 {bname}")
+        _check_matches_python(bfn(ia_s_np, ib_s_np), bfn(ia_s_py, ib_s_py), f"strided int64 {bname}")
+
+    ba_s_np, ba_s_py, tba_s = _make_strided_triple(rng, (2, 3), dd.bool, dev)
+    bb_s_np, bb_s_py, tbb_s = _make_strided_triple(rng, (2, 3), dd.bool, dev)
+    for lname, lfn in [
+        ("logical_and", lambda x, y: x & y),
+        ("logical_or", lambda x, y: x | y),
+        ("logical_xor", lambda x, y: x ^ y),
+    ]:
+        _check_tensor(lfn(ba_s_np, bb_s_np), lfn(tba_s, tbb_s), f"strided bool {lname}")
+        _check_matches_python(lfn(ba_s_np, bb_s_np), lfn(ba_s_py, bb_s_py), f"strided bool {lname}")
+
+    # 0-D and empty binary
+    check.equal(
+        (dd.tensor(2.0, dtype=dd.float64, device=dev) + dd.tensor(3.5, dtype=dd.float64, device=dev)).item(),
+        5.5,
+        label="0-D binary add",
+    )
+    e1 = dd.zeros((2, 0, 3), dtype=dd.float32, device=dev)
+    e2 = dd.zeros((2, 0, 3), dtype=dd.float32, device=dev)
+    check.equal((e1 + e2).shape, (2, 0, 3), label="empty binary add shape")
 
     # Unknown binary op raises ValueError
     check.raises(
@@ -302,6 +356,51 @@ def inplace_aliasing_and_overlap(ctx):
         dev.download(buf2),
         [-1.0, -3.0, -2.0, -4.0],
         label="direct dev.unary('neg', v_row, v_col) on shared buffer",
+    )
+
+    # Direct dev.where where dst aliases a and overlaps transposed b in one buffer
+    buf3 = dev.upload(list(range(9)), dd.float64)
+    cond3 = dev.upload([True, False, True, False, True, False, True, False, True], dd.bool)
+    v3_row = dd.View(buf3, 0, (3, 3), (3, 1))
+    v3_col = dd.View(buf3, 0, (3, 3), (1, 3))
+    v3_cond = dd.View(cond3, 0, (3, 3), (3, 1))
+    dev.where(v3_row, v3_cond, v3_row, v3_col)
+    check.equal(
+        dev.download(buf3),
+        [0.0, 3.0, 2.0, 1.0, 4.0, 7.0, 6.0, 5.0, 8.0],
+        label="direct dev.where(v_row, cond, v_row, v_col) on shared buffer",
+    )
+
+    # Non-contiguous and non-zero-offset dst for unary, binary, and where (sentinels untouched)
+    a_nc = dev.upload([10.0, 20.0, 30.0, 40.0], dd.float64)
+    b_nc = dev.upload([1.0, 2.0, 3.0, 4.0], dd.float64)
+    c_nc = dev.upload([True, False, False, True], dd.bool)
+    va_nc = dd.View(a_nc, 0, (2, 2), (2, 1))
+    vb_nc = dd.View(b_nc, 0, (2, 2), (2, 1))
+    vc_nc = dd.View(c_nc, 0, (2, 2), (2, 1))
+
+    du_buf = dev.upload([-99.0] * 10, dd.float64)
+    dev.unary("neg", dd.View(du_buf, 1, (2, 2), (4, 2)), vb_nc)
+    check.equal(
+        dev.download(du_buf),
+        [-99.0, -1.0, -99.0, -2.0, -99.0, -3.0, -99.0, -4.0, -99.0, -99.0],
+        label="dev.unary into non-contiguous offset dst leaves sentinel cells untouched",
+    )
+
+    db_buf = dev.upload([-99.0] * 10, dd.float64)
+    dev.binary("add", dd.View(db_buf, 1, (2, 2), (4, 2)), va_nc, vb_nc)
+    check.equal(
+        dev.download(db_buf),
+        [-99.0, 11.0, -99.0, 22.0, -99.0, 33.0, -99.0, 44.0, -99.0, -99.0],
+        label="dev.binary into non-contiguous offset dst leaves sentinel cells untouched",
+    )
+
+    dw_buf = dev.upload([-99.0] * 10, dd.float64)
+    dev.where(dd.View(dw_buf, 1, (2, 2), (4, 2)), vc_nc, va_nc, vb_nc)
+    check.equal(
+        dev.download(dw_buf),
+        [-99.0, 10.0, -99.0, 2.0, -99.0, 3.0, -99.0, 40.0, -99.0, -99.0],
+        label="dev.where into non-contiguous offset dst leaves sentinel cells untouched",
     )
 
 

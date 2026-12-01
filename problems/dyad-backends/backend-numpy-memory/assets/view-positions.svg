@@ -1,70 +1,70 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 228">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 236">
   <title>Vectorized position expansion in _view_positions</title>
   <desc>Starting from offset 1, outer-adding axis 0 offsets [0, 5] and axis 1 offsets [0, 2, 4] builds all six flat storage positions in row-major order.</desc>
   <!-- Title line -->
-  <text x="280" y="22" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">View(offset=1, shape=(2, 3), strides=(5, 2))</text>
+  <text x="310" y="22" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">View(offset=1, shape=(2, 3), strides=(5, 2))</text>
 
   <!-- Step 1: start -->
-  <rect x="20" y="38" width="120" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
-  <text x="80" y="56" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">start</text>
-  <text x="80" y="74" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">[1]</text>
+  <rect x="20" y="42" width="108" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="74" y="60" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">start</text>
+  <text x="74" y="78" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">[1]</text>
 
   <!-- Arrow 1 -> 2 -->
-  <path d="M140 60 H188" fill="none" stroke="currentColor" stroke-width="1.5"/>
-  <polygon points="194,60 187.5,56.7 187.5,63.3"/>
-  <text x="167" y="52" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">+[0,5]</text>
+  <path d="M128 64 H206" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="212,64 205.5,60.7 205.5,67.3"/>
+  <text x="170" y="54" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">+[0,5]</text>
 
   <!-- Step 2: after axis 0 -->
-  <rect x="196" y="38" width="136" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
-  <text x="264" y="56" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">axis 0 (size 2)</text>
-  <text x="264" y="74" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">[1, 6]</text>
+  <rect x="214" y="42" width="136" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="282" y="60" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">axis 0 (size 2)</text>
+  <text x="282" y="78" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">[1, 6]</text>
 
   <!-- Arrow 2 -> 3 -->
-  <path d="M332 60 H386" fill="none" stroke="currentColor" stroke-width="1.5"/>
-  <polygon points="392,60 385.5,56.7 385.5,63.3"/>
-  <text x="362" y="52" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">+[0,2,4]</text>
+  <path d="M350 64 H446" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="452,64 445.5,60.7 445.5,67.3"/>
+  <text x="401" y="54" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">+[0,2,4]</text>
 
   <!-- Step 3: 2x3 outer sum -->
-  <rect x="394" y="38" width="146" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
-  <text x="467" y="56" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">[1, 3, 5]</text>
-  <text x="467" y="74" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">[6, 8, 10]</text>
+  <rect x="454" y="42" width="146" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="527" y="60" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">[1, 3, 5]</text>
+  <text x="527" y="78" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">[6, 8, 10]</text>
 
   <!-- Arrow down to flat position vector -->
-  <path d="M467 82 V114" fill="none" stroke="currentColor" stroke-width="1.5"/>
-  <polygon points="467,120 463.7,113.5 470.3,113.5"/>
-  <text x="480" y="106" font-size="13" style="fill: var(--figure-muted)">ravel</text>
+  <path d="M527 86 V118" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="527,124 523.7,117.5 530.3,117.5"/>
+  <text x="540" y="110" font-size="13" style="fill: var(--figure-muted)">ravel</text>
 
   <!-- Flat position vector -->
-  <rect x="120" y="122" width="420" height="32" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
-  <text x="330" y="143" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">pos = [1, 3, 5, 6, 8, 10]  (dtype=np.intp)</text>
+  <rect x="180" y="126" width="420" height="32" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="390" y="147" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">pos = [1, 3, 5, 6, 8, 10]  (dtype=np.intp)</text>
 
   <!-- Flat 12-cell storage bar at bottom -->
-  <text x="20" y="182" font-size="13" style="fill: var(--figure-muted)">buffer</text>
+  <text x="20" y="191" font-size="13" style="fill: var(--figure-muted)">buffer</text>
   <g font-size="13" style="font-family: var(--figure-mono)">
-    <rect x="76" y="166" width="38" height="28" fill="none" stroke="currentColor" stroke-width="1"/>
-    <text x="95" y="185" text-anchor="middle" style="fill: var(--figure-muted)">0</text>
-    <rect x="114" y="166" width="38" height="28" fill="none" stroke="currentColor" stroke-width="2"/>
-    <text x="133" y="185" text-anchor="middle" style="fill: var(--figure-accent)">1</text>
-    <rect x="152" y="166" width="38" height="28" fill="none" stroke="currentColor" stroke-width="1"/>
-    <text x="171" y="185" text-anchor="middle" style="fill: var(--figure-muted)">2</text>
-    <rect x="190" y="166" width="38" height="28" fill="none" stroke="currentColor" stroke-width="2"/>
-    <text x="209" y="185" text-anchor="middle" style="fill: var(--figure-accent)">3</text>
-    <rect x="228" y="166" width="38" height="28" fill="none" stroke="currentColor" stroke-width="1"/>
-    <text x="247" y="185" text-anchor="middle" style="fill: var(--figure-muted)">4</text>
-    <rect x="266" y="166" width="38" height="28" fill="none" stroke="currentColor" stroke-width="2"/>
-    <text x="285" y="185" text-anchor="middle" style="fill: var(--figure-accent)">5</text>
-    <rect x="304" y="166" width="38" height="28" fill="none" stroke="currentColor" stroke-width="2"/>
-    <text x="323" y="185" text-anchor="middle" style="fill: var(--figure-accent)">6</text>
-    <rect x="342" y="166" width="38" height="28" fill="none" stroke="currentColor" stroke-width="1"/>
-    <text x="361" y="185" text-anchor="middle" style="fill: var(--figure-muted)">7</text>
-    <rect x="380" y="166" width="38" height="28" fill="none" stroke="currentColor" stroke-width="2"/>
-    <text x="399" y="185" text-anchor="middle" style="fill: var(--figure-accent)">8</text>
-    <rect x="418" y="166" width="38" height="28" fill="none" stroke="currentColor" stroke-width="1"/>
-    <text x="437" y="185" text-anchor="middle" style="fill: var(--figure-muted)">9</text>
-    <rect x="456" y="166" width="38" height="28" fill="none" stroke="currentColor" stroke-width="2"/>
-    <text x="475" y="185" text-anchor="middle" style="fill: var(--figure-accent)">10</text>
-    <rect x="494" y="166" width="38" height="28" fill="none" stroke="currentColor" stroke-width="1"/>
-    <text x="513" y="185" text-anchor="middle" style="fill: var(--figure-muted)">11</text>
+    <rect x="86" y="172" width="42" height="28" fill="none" stroke="currentColor" stroke-width="1"/>
+    <text x="107" y="191" text-anchor="middle" style="fill: var(--figure-muted)">0</text>
+    <rect x="128" y="172" width="42" height="28" fill="none" stroke="currentColor" stroke-width="2"/>
+    <text x="149" y="191" text-anchor="middle" style="fill: var(--figure-accent)">1</text>
+    <rect x="170" y="172" width="42" height="28" fill="none" stroke="currentColor" stroke-width="1"/>
+    <text x="191" y="191" text-anchor="middle" style="fill: var(--figure-muted)">2</text>
+    <rect x="212" y="172" width="42" height="28" fill="none" stroke="currentColor" stroke-width="2"/>
+    <text x="233" y="191" text-anchor="middle" style="fill: var(--figure-accent)">3</text>
+    <rect x="254" y="172" width="42" height="28" fill="none" stroke="currentColor" stroke-width="1"/>
+    <text x="275" y="191" text-anchor="middle" style="fill: var(--figure-muted)">4</text>
+    <rect x="296" y="172" width="42" height="28" fill="none" stroke="currentColor" stroke-width="2"/>
+    <text x="317" y="191" text-anchor="middle" style="fill: var(--figure-accent)">5</text>
+    <rect x="338" y="172" width="42" height="28" fill="none" stroke="currentColor" stroke-width="2"/>
+    <text x="359" y="191" text-anchor="middle" style="fill: var(--figure-accent)">6</text>
+    <rect x="380" y="172" width="42" height="28" fill="none" stroke="currentColor" stroke-width="1"/>
+    <text x="401" y="191" text-anchor="middle" style="fill: var(--figure-muted)">7</text>
+    <rect x="422" y="172" width="42" height="28" fill="none" stroke="currentColor" stroke-width="2"/>
+    <text x="443" y="191" text-anchor="middle" style="fill: var(--figure-accent)">8</text>
+    <rect x="464" y="172" width="42" height="28" fill="none" stroke="currentColor" stroke-width="1"/>
+    <text x="485" y="191" text-anchor="middle" style="fill: var(--figure-muted)">9</text>
+    <rect x="506" y="172" width="42" height="28" fill="none" stroke="currentColor" stroke-width="2"/>
+    <text x="527" y="191" text-anchor="middle" style="fill: var(--figure-accent)">10</text>
+    <rect x="548" y="172" width="42" height="28" fill="none" stroke="currentColor" stroke-width="1"/>
+    <text x="569" y="191" text-anchor="middle" style="fill: var(--figure-muted)">11</text>
   </g>
-  <text x="304" y="216" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">highlighted cells are gathered or written in one vectorized index</text>
+  <text x="338" y="222" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">highlighted cells are gathered or written in one vectorized index</text>
 </svg>

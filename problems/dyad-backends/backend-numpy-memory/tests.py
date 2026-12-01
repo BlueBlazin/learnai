@@ -199,8 +199,26 @@ def memory_roundtrip(ctx):
     dev.write(a, 0, 42)
     check.equal(dev.download(b), [0, 0, 0], label="separate allocate calls must not share memory")
 
-    # Overflow rules: int64 raises OverflowError, float32 stores inf
+    # Bool truthiness: negative and NaN -> True; -0.0 and 0.0 -> False
+    b_truth = dev.upload([-1.0, float("nan"), -0.0, 0.0], dd.bool)
+    check.equal(
+        dev.download(b_truth),
+        [True, True, False, False],
+        label="upload([-1.0, nan, -0.0, 0.0], dd.bool)",
+    )
+    b_w = dev.allocate(3, dd.bool)
+    dev.write(b_w, 0, float("nan"))
+    dev.write(b_w, 1, -2.5)
+    dev.write(b_w, 2, -0.0)
+    check.equal(
+        dev.download(b_w),
+        [True, True, False],
+        label="write(nan / -2.5 / -0.0) into bool buffer",
+    )
+
+    # Overflow and NaN->int64 rules: int64 raises OverflowError/ValueError, float32 stores inf
     check.raises(OverflowError, lambda: dev.upload([2**63], dd.int64), label="upload int64 overflow")
+    check.raises(ValueError, lambda: dev.upload([float("nan")], dd.int64), label="upload([nan], int64) raises ValueError")
     bi = dev.allocate(2, dd.int64)
     check.raises(OverflowError, lambda: dev.write(bi, 0, 2**63), label="write int64 overflow")
     bf = dev.upload([1e40], dd.float32)
@@ -264,6 +282,32 @@ def fill_and_copy_views(ctx):
     e = dd.zeros((3, 1), dtype=dd.float32, device=dev)
     e.expand(3, 4).fill_(4.25)
     check.equal(e.tolist(), [[4.25], [4.25], [4.25]], label="fill_ on stride-0 expanded view")
+
+    # fill casts through dtype.python_type (truncates int64 toward zero, NaN -> True for bool)
+    fi_buf = dev.allocate(3, dd.int64)
+    dev.fill(dd.View(fi_buf, 0, (3,), (1,)), -2.9)
+    check.equal(
+        dev.download(fi_buf),
+        [-2, -2, -2],
+        label="fill(-2.9) on int64 must truncate toward zero to -2",
+    )
+    fb_buf = dev.allocate(2, dd.bool)
+    dev.fill(dd.View(fb_buf, 0, (2,), (1,)), float("nan"))
+    check.equal(
+        dev.download(fb_buf),
+        [True, True],
+        label="fill(nan) on bool must store True",
+    )
+
+    # 0-D copy (with non-zero offsets)
+    s0 = dev.upload([9.0, 3.5, 8.0], dd.float64)
+    d0 = dev.upload([-1.0, -2.0, -3.0], dd.float64)
+    dev.copy(dd.View(d0, 1, (), ()), dd.View(s0, 1, (), ()))
+    check.equal(
+        dev.download(d0),
+        [-1.0, 3.5, -3.0],
+        label="0-D dev.copy must copy the scalar element and leave neighbors untouched",
+    )
 
     # Non-contiguous copy + clone + contiguous + device transfer
     dp = dd.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=dd.float32, device="python")

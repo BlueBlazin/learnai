@@ -126,8 +126,8 @@ For a tensor with $N$ elements, each kernel runs in $O(N)$ time and $O(N)$ tempo
 
 ## In the wild
 
-PyTorch 2.15 dispatches CPU elementwise kernels through `TensorIterator` (`aten/src/ATen/TensorIterator.cpp`) into per-op vectorized loops under `aten/src/ATen/native/cpu/BinaryOpsKernel.cpp`, `UnaryOpsKernel.cpp`, and `PowKernel.cpp`. In `PowKernel.cpp`, integer `pow_tensor_tensor` explicitly handles negative exponents identically to our `int64` branch (`1` for base `1`, parity-dependent `+/-1` for base `-1`, and `0` otherwise).
+PyTorch 2.15 dispatches CPU elementwise kernels through `TensorIterator` (`aten/src/ATen/TensorIterator.cpp`) into per-op vectorized loops under `aten/src/ATen/native/cpu/BinaryOpsKernel.cpp`, `UnaryOpsKernel.cpp`, and `PowKernel.cpp`. In `PowKernel.cpp`, integer `pow_tensor_tensor_kernel` (calling `powi` in `aten/src/ATen/native/Pow.h`) explicitly handles negative exponents identically to our `int64` branch (`1` for base `1`, parity-dependent `+/-1` for base `-1`, and `0` otherwise).
 
 **The same.** Both `dyad` + `NumpyDevice` and PyTorch separate view-layout iteration from per-op arithmetic functors, propagate `NaN` in `maximum`/`minimum`, wrap `int64` arithmetic modulo $2^{64}$, and define negative-exponent `int64` `pow` without upcasting to float.
 
-**Different.** PyTorch's `cpu_kernel_vec` iterates directly over strided pointers in SIMD chunks (`Vectorized<scalar_t>`) without allocating temporary flat index or gather arrays, and `TensorIterator::compute_types` checks memory overlap up front to materialize a temporary only when needed.
+**Different.** PyTorch's `cpu_kernel_vec` iterates directly over strided pointers in SIMD chunks (`Vectorized<scalar_t>`) without allocating temporary flat index or gather arrays, and `TensorIteratorBase::compute_mem_overlaps` checks memory overlap up front to materialize a temporary only when needed (while `TensorIteratorBase::compute_types` resolves devices and dtype promotion).

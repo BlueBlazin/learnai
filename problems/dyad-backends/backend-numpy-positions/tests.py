@@ -385,6 +385,45 @@ def direct_strided_kernel_positions(ctx):
         label="direct put_add with broadcast stride-0 positions accumulates all 4 values",
     )
 
+    # Same-buffer aliasing in take, put, and put_add (must gather before writing)
+    buf_take = dev.upload([10.0, 20.0, 30.0, 40.0], dd.float64)
+    rev_pos = dev.upload([3, 2, 1, 0], dd.int64)
+    dev.take(
+        dd.View(buf_take, 0, (4,), (1,)),
+        buf_take,
+        dd.View(rev_pos, 0, (4,), (1,)),
+    )
+    check.equal(
+        dev.download(buf_take),
+        [40.0, 30.0, 20.0, 10.0],
+        label="same-buffer take (dst.buffer is src_buffer) must gather before writing",
+    )
+
+    buf_put = dev.upload([10.0, 20.0, 30.0, 40.0], dd.float64)
+    dev.put(
+        buf_put,
+        dd.View(rev_pos, 0, (4,), (1,)),
+        dd.View(buf_put, 0, (4,), (1,)),
+    )
+    check.equal(
+        dev.download(buf_put),
+        [40.0, 30.0, 20.0, 10.0],
+        label="same-buffer put (dst_buffer is src.buffer) must gather before writing",
+    )
+
+    buf_pa = dev.upload([10.0, 20.0, 30.0, 40.0], dd.float64)
+    pa_pos = dev.upload([1, 2, 1, 0], dd.int64)
+    dev.put_add(
+        buf_pa,
+        dd.View(pa_pos, 0, (4,), (1,)),
+        dd.View(buf_pa, 0, (4,), (1,)),
+    )
+    check.equal(
+        dev.download(buf_pa),
+        [50.0, 60.0, 50.0, 40.0],
+        label="same-buffer put_add (dst_buffer is src.buffer) must gather before accumulating",
+    )
+
 
 @case("full dyad conformance battery: numpy matches python device and PyTorch 2.15")
 def dyad_full_conformance_battery(ctx):

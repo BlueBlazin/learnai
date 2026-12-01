@@ -207,10 +207,25 @@ def reduce_edge_cases(ctx):
         label="direct reduce into offset strided dst leaves surrounding cells untouched",
     )
 
-    # int64 sum wraparound
+    # int64 sum and mul wraparound (must not cast through float64)
     di = dd.tensor([2**63 - 1, 1, 5], dtype=dd.int64, device=dev)
     ti = torch.tensor([2**63 - 1, 1, 5], dtype=torch.int64)
     _check_tensor(di.sum(), ti.sum(), "int64 sum wraparound")
+
+    dmul = dd.tensor([2**62 + 1, 3], dtype=dd.int64, device=dev)
+    tmul = torch.tensor([2**62 + 1, 3], dtype=torch.int64)
+    _check_tensor(dmul.prod(), tmul.prod(), "int64 prod wraparound")
+
+    # Same-buffer overlap: dst.buffer is src.buffer (must gather src before accumulating)
+    sb = dev.upload([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], dd.float64)
+    # src positions: [0, 2, 4, 1, 3, 5] -> values [1, 3, 5, 2, 4, 6]
+    # dst positions: [1, 1, 1, 2, 2, 2] -> starts at [2, 3], becomes [2+9=11, 3+12=15]
+    dev.reduce("add", dd.View(sb, 1, (2, 3), (1, 0)), dd.View(sb, 0, (2, 3), (1, 2)))
+    check.equal(
+        dev.download(sb),
+        [1.0, 11.0, 15.0, 4.0, 5.0, 6.0],
+        label="same-buffer dev.reduce must gather src before updating dst",
+    )
 
 
 @case("matmul across 1-D, 2-D, batched, broadcast, strided, and zero-size shapes", public=True)
@@ -282,6 +297,13 @@ def matmul_direct_edge_cases(ctx):
         py_dev.download(py_dst),
         label="direct dev.matmul with non-contiguous dst, transposed a, and broadcast-batch b",
     )
+
+    # 3. int64 matmul wraparound (must not cast through float64)
+    mi_a = dd.tensor([[2**62, 1]], dtype=dd.int64, device=dev)
+    mi_b = dd.tensor([[2], [1]], dtype=dd.int64, device=dev)
+    ti_a = torch.tensor([[2**62, 1]], dtype=torch.int64)
+    ti_b = torch.tensor([[2], [1]], dtype=torch.int64)
+    _check_tensor(mi_a @ mi_b, ti_a @ ti_b, "int64 matmul wraparound")
 
 
 @case("random strided reductions and batched matmuls match PyTorch and python device")

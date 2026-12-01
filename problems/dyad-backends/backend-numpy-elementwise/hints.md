@@ -1,12 +1,12 @@
-In `unary`, `binary`, and `where`, follow the same gather-compute-scatter pattern as `copy`: return early when `0 in dst.shape`, gather each input array using `view.buffer[_view_positions(view)]`, run the vectorized NumPy op, and assign into `dst.buffer[_view_positions(dst)]`. Gathering all inputs before assigning into `dst.buffer` automatically protects in-place and overlapping-view writes.
+In `unary`, `binary`, and `where`, follow the same gather-compute-scatter pattern as `copy`: return early when any axis of `dst` has size 0, gather each input view using `_view_positions`, run the vectorized NumPy op, and scatter into the destination buffer at `_view_positions(dst)`. Gathering every input before writing automatically protects in-place and overlapping-view updates.
 
 ---
 
-Wrap the body of `_np_unary` and `_np_binary` in `with np.errstate(all="ignore"):` so NumPy does not emit runtime warnings on `0.0 / 0.0`, `log(0.0)`, `sqrt(-1.0)`, `exp(100.0)` in float32, or `int64` wraparound. For `maximum` and `minimum`, use `np.maximum` and `np.minimum` rather than `np.fmax` and `np.fmin` so `NaN` propagates from either operand as in PyTorch.
+Suppress NumPy runtime warnings inside `_np_unary` and `_np_binary` using `np.errstate` so division by zero, `log(0.0)`, `sqrt(-1.0)`, float32 overflow in `exp`, and `int64` wraparound run silently. For `maximum` and `minimum`, choose `np.maximum` and `np.minimum` rather than `np.fmax` and `np.fmin` so `NaN` propagates from either operand as in PyTorch.
 
 ---
 
-For `pow` when `x.dtype == np.int64`, clamp the exponent passed to `np.power` with `np.maximum(y, 0)` so NumPy never sees a negative integer exponent. Separately compute the negative-exponent branch (`1` where `x == 1`, `1` for even `y` and `-1` for odd `y` where `x == -1`, and `0` everywhere else), then combine the two branches with `np.where(y < 0, neg_pow, pos_pow)` cast to `np.int64`.
+For `pow` on `int64` inputs, clamp negative exponents up to `0` before calling `np.power` so NumPy never raises on negative integer powers. Separately compute the negative-exponent result (`1` for base `1`, `1` for even exponents and `-1` for odd exponents when the base is `-1`, and `0` for all other bases), then select between the two branches based on whether the exponent is negative and ensure the output remains `np.int64`.
 
 ---
 

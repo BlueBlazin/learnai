@@ -8,18 +8,18 @@ Search the file for `# ---- backend-numpy-elementwise ----`: your stubs sit in t
 
 ## Mental model
 
-By the time `dyad`'s front end invokes `unary`, `binary`, or `where`, it has already checked devices, promoted dtypes, allocated `dst`, and broadcast every operand to one shared `shape` using stride 0. Your device kernel never computes broadcast shapes or casts mismatched inputs: it only gathers flat operand vectors using `_view_positions`, evaluates the NumPy vectorized operation, and scatters the result into `dst.buffer[_view_positions(dst)]`.
+By the time `dyad`'s front end invokes `unary`, `binary`, or `where`, it has already checked devices, promoted dtypes, allocated `dst`, and broadcast every operand to one shared `shape` using stride 0. Your device kernel never computes broadcast shapes or casts mismatched inputs: it only gathers flat operand vectors using `_view_positions`, evaluates the NumPy vectorized operation, and scatters the result into the destination buffer positions produced by `_view_positions`.
 
-Because all inputs are gathered into flat NumPy arrays before the write hits `dst.buffer`, in-place aliasing (`dst is a`, `a.add_(a)`, or overlapping views over one buffer) is safe automatically.
+Because all inputs are gathered into flat NumPy arrays before any write hits `dst.buffer`, in-place aliasing (such as `dst is a`, `a.add_(a)`, or overlapping views over one buffer) is safe automatically.
 
 Three subtle NumPy vs. PyTorch edge cases require explicit care inside `_np_unary` and `_np_binary`:
 
-1. **Negative `int64` exponents.** NumPy raises `ValueError` for `np.power(int64, negative_int64)`. PyTorch keeps the `int64` dtype: for any `y < 0`, `1 ** y == 1`, `(-1) ** y == 1` when `y` is even and `-1` when `y` is odd, and `0` for every other base (including `0 ** -1 == 0`). For `y >= 0`, `np.power` wraps modulo $2^{64}$ identically to PyTorch.
+1. **Negative `int64` exponents.** NumPy raises `ValueError` when raising signed 64-bit integers to negative integer exponents. PyTorch keeps the `int64` dtype: for any negative exponent, base `1` gives `1`, base `-1` gives `1` for even exponents and `-1` for odd exponents, and every other base (including `0`) gives `0`. For non-negative exponents, `np.power` wraps modulo $2^{64}$ identically to PyTorch.
 2. **NaN propagation in `maximum` and `minimum`.** PyTorch propagates `NaN` when either operand is `NaN`, matching `np.maximum` and `np.minimum` (and differing from `np.fmax` and `np.fmin`, which ignore `NaN`).
-3. **IEEE edge values without warnings.** Floating-point `0.0 / 0.0`, `1.0 / 0.0`, `log(0.0)`, `log(-1.0)`, `sqrt(-1.0)`, and float32 `exp(100.0)` must produce `nan`, `inf`, or `-inf` cleanly (and `int64` arithmetic like `-( -2**63 )` or `(2**63 - 1) + 1` wraps modulo $2^{64}$) under `np.errstate(all="ignore")`.
+3. **IEEE edge values without warnings.** Floating-point `0.0 / 0.0`, `1.0 / 0.0`, `log(0.0)`, `log(-1.0)`, `sqrt(-1.0)`, and float32 `exp(100.0)` must produce `nan`, `inf`, or `-inf` cleanly (and `int64` arithmetic such as negating $-2^{63}$ or adding `1` to $2^{63} - 1$ wraps modulo $2^{64}$) with NumPy runtime warnings suppressed via `np.errstate`.
 
-> [!CHECK What happens if you call `np.power(np.array([2, -1, 1], dtype=np.int64), np.array([-3, -3, -3], dtype=np.int64))` directly in NumPy, and what exact `int64` result must `_np_binary("pow", x, y)` return instead?]
-> NumPy raises `ValueError: Integers to negative integer powers are not allowed.` Instead, `_np_binary("pow", x, y)` must return `np.array([0, -1, 1], dtype=np.int64)`: `2 ** -3` truncates to `0`, `(-1) ** -3` is `-1` because `-3` is odd, and `1 ** -3` is `1`.
+> [!CHECK What happens if you call `np.power` directly on `int64` bases `[2, -1, 1]` and exponents `[-3, -3, -3]` in NumPy, and what exact `int64` result must `_np_binary("pow", x, y)` return instead?]
+> NumPy raises `ValueError: Integers to negative integer powers are not allowed.` Instead, `_np_binary("pow", x, y)` must return `int64` values `[0, -1, 1]`: `2 ** -3` truncates to `0`, `(-1) ** -3` is `-1` because `-3` is odd, and `1 ** -3` is `1`.
 
 ## Specification
 
@@ -32,7 +32,7 @@ Implement `_np_unary`, `_np_binary`, and the three elementwise kernels on `Numpy
   - `neg`, `abs`, `exp`, `log`, `sqrt`, `tanh`, `logical_not`, `bitwise_not`, `isnan`.
 - **Output:** a NumPy `ndarray` of the same shape as `x`, with `x.dtype` for arithmetic/bitwise ops and `np.bool_` for `logical_not` and `isnan`.
 - **Edge cases & errors:**
-  - Evaluate under `np.errstate(all="ignore")` so IEEE `inf`/`nan` results and `int64` wraparound (`-(-2**63) == -2**63`, `abs(-2**63) == -2**63`) produce PyTorch's values without warnings.
+  - Suppress NumPy runtime warnings (via `np.errstate`) so IEEE `inf`/`nan` results and `int64` wraparound (negation and absolute value of $-2^{63}$ both stay $-2^{63}$) produce PyTorch's values without warnings.
   - Raise `ValueError` if `op` is not one of the 9 supported names.
 
 ### `_np_binary(op, x, y)`
@@ -44,8 +44,8 @@ Implement `_np_unary`, `_np_binary`, and the three elementwise kernels on `Numpy
   - Logical (for `bool`, return `np.bool_`): `logical_and`, `logical_or`, `logical_xor`.
   - Bitwise (for `int64`, return `np.int64`): `bitwise_and`, `bitwise_or`, `bitwise_xor`.
 - **Edge cases & errors:**
-  - Evaluate under `np.errstate(all="ignore")`.
-  - For `pow` on `np.int64`: compute `np.power(x, np.maximum(y, 0))` for non-negative exponents and replace entries where `y < 0` with `1` when `x == 1`, `1` (even `y`) or `-1` (odd `y`) when `x == -1`, and `0` otherwise, keeping dtype `np.int64`.
+  - Suppress NumPy runtime warnings via `np.errstate`.
+  - For `pow` on `int64`: clamp negative exponents to `0` before raising with `np.power`, and replace negative-exponent entries with `1` for base `1`, `1` (even exponent) or `-1` (odd exponent) for base `-1`, and `0` for every other base, keeping dtype `np.int64`.
   - `maximum` and `minimum` propagate `NaN` from either operand.
   - Raise `ValueError` if `op` is not one of the 19 supported names.
 
@@ -54,14 +54,14 @@ Implement `_np_unary`, `_np_binary`, and the three elementwise kernels on `Numpy
 Each kernel returns `None` and writes into `dst.buffer`.
 
 - `unary(self, op, dst, src)`:
-  - If `0 in dst.shape`, return immediately.
-  - Gather `src` via `_view_positions(src)`, compute `_np_unary(op, vals)`, and store into `dst.buffer[_view_positions(dst)]`.
+  - Return immediately if any dimension of `dst` has size 0.
+  - Gather `src` at `_view_positions(src)`, evaluate `_np_unary`, and write the result to the destination positions from `_view_positions(dst)`.
 - `binary(self, op, dst, a, b)`:
-  - If `0 in dst.shape`, return immediately.
-  - Gather `a` and `b` via `_view_positions`, compute `_np_binary(op, x, y)`, and store into `dst.buffer[_view_positions(dst)]`. Must be safe when `dst` shares a buffer with `a` or `b` (including `dst is a` or transposed overlap).
+  - Return immediately if any dimension of `dst` has size 0.
+  - Gather both `a` and `b` via `_view_positions`, evaluate `_np_binary`, and write the result to the destination positions from `_view_positions(dst)`. Must be safe when `dst` shares a buffer with `a` or `b` (including in-place aliasing or transposed overlap).
 - `where(self, dst, condition, a, b)`:
-  - If `0 in dst.shape`, return immediately.
-  - Gather `condition`, `a`, and `b` via `_view_positions`, select `a` where `condition` is true and `b` elsewhere, and store into `dst.buffer[_view_positions(dst)]`.
+  - Return immediately if any dimension of `dst` has size 0.
+  - Gather `condition`, `a`, and `b` via `_view_positions`, select `a` where `condition` is true and `b` elsewhere, and write the result to the destination positions from `_view_positions(dst)`. Must be safe when `dst` shares a buffer with `a` or `b`.
 
 ## Example
 

@@ -10,7 +10,7 @@ Your file imports `dyad as dd` and `numpy as np` and provides three given defini
 
 `NumpyDevice` subclasses `dd.Device` with `name = "numpy"` and `dtypes = (dd.float32, dd.float64, dd.int64, dd.bool)`. Every `dd.DType` carries `dtype.python_type` (`float`, `int`, or `bool`). Every kernel receives `dd.View(buffer, offset, shape, strides)` operands.
 
-Search the file for `# ---- backend-numpy-memory ----`: your stubs sit in two places (`_view_positions` at module level, and the seven memory and copy methods inside `NumpyDevice`).
+Search the file for `# ---- backend-numpy-memory ----`: your stubs sit in three places (`_view_positions` at module level, the `NumpyDevice` class header, and the seven memory and copy methods inside `NumpyDevice`).
 
 ## Mental model
 
