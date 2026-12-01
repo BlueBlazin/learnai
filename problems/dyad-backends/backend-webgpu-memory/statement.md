@@ -8,11 +8,10 @@ Your file already holds the complete NumPy backend (`NumpyDevice` and `FastNumpy
 - `_WGPU_TYPE`: maps `dd.float32 -> "f32"`, `dd.int64 -> "i32"`, and `dd.bool -> "u32"` (for WGSL shaders in later lessons).
 - `webgpu_available()`: probes whether a WebGPU adapter can be requested on this host.
 - `WebGPUBuffer(gpu_buffer, size, dtype)`: lightweight handle wrapping a `wgpu.GPUBuffer`, its logical element count `size`, and its `dd.DType`.
-- `WebGPUDevice.__init__(self, adapter=None, device=None)`: initializes `_adapter`, `_device`, `_pipelines = {}`, `readbacks = 0`, and `dispatches = 0`.
-- `WebGPUDevice.reset_stats(self)`: resets `readbacks` and `dispatches` to `0`.
+- `WebGPUDevice`: declares `name = "webgpu"` and `dtypes = (dd.float32, dd.int64, dd.bool)`, defines `__init__(self, adapter=None, device=None)` (initializing `_adapter`, `_device`, `_pipelines = {}`, `readbacks = 0`, and `dispatches = 0`) and `reset_stats(self)` (resetting `readbacks` and `dispatches` to `0`).
 - `webgpu_device = dd.register_device(WebGPUDevice())`: registers `"webgpu"` with `dyad` at import time.
 
-Search for `# ---- backend-webgpu-memory ----`: your stubs sit in two places (the `WebGPUDevice` class attributes and the six methods `_ensure_device`, `allocate`, `upload`, `download`, `read`, and `write`).
+Search for `# ---- backend-webgpu-memory ----`: `name = "webgpu"` and `dtypes = (dd.float32, dd.int64, dd.bool)` are already set on `WebGPUDevice`, and your six method stubs are `_ensure_device`, `allocate`, `upload`, `download`, `read`, and `write`.
 
 ## Mental model
 
@@ -32,7 +31,7 @@ Four hardware rules shape this memory layer:
 
 ## Specification
 
-Complete `WebGPUDevice` (`name = "webgpu"`, `dtypes = (dd.float32, dd.int64, dd.bool)`) and its six memory methods. Keep `_ensure_device` with its exact name and signature: later lessons in this chain call it directly.
+Implement the six memory methods on `WebGPUDevice` (`name = "webgpu"` and `dtypes = (dd.float32, dd.int64, dd.bool)` are already set on the class). Keep `_ensure_device` with its exact name and signature: later lessons in this chain call it directly.
 
 ### `WebGPUDevice._ensure_device(self)`
 

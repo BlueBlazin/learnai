@@ -160,7 +160,7 @@ def worked_example_and_pipeline_cache(ctx):
 def all_binary_ops_edge_cases(ctx):
     dev = dd.device("webgpu")
 
-    # Float32 edge values (avoiding (1.0, nan) pow where WGSL helper differs from IEEE 754)
+    # Float32 edge values
     a_edge = [0.0, -0.0, 1.0, -2.0, 2.0, -2.0, float("nan"), float("inf"), float("-inf")]
     b_edge = [0.0, -0.0, 2.0, 3.0, 0.5, 2.5, 1.0, -1.0, float("nan")]
     da = dd.tensor(a_edge, dtype=dd.float32, device=dev)
@@ -303,6 +303,86 @@ def strided_aliasing_and_workgroup_edges(ctx):
         sh.tolist(),
         [1.0, 2.0, 4.0, 6.0, 8.0, 10.0],
         label="shifted overlapping self-add must read clean GPU snapshot before writing",
+    )
+
+    # Direct aliasing where ONLY second read operand b aliases dst (a is a distinct buffer)
+    al_x = dd.tensor([1.0, 2.0, 3.0, 4.0, 5.0], dtype=dd.float32, device=dev)
+    al_y = dd.tensor([10.0, 20.0, 30.0, 40.0], dtype=dd.float32, device=dev)
+    dev.binary("add", al_x[1:5]._operand(), al_y._operand(), al_x[0:4]._operand())
+    check.equal(
+        al_x.tolist(),
+        [1.0, 11.0, 22.0, 33.0, 44.0],
+        label="binary where only operand b aliases dst must snapshot b on GPU",
+    )
+
+    # 2-D workgroup grid split for > 65535 workgroups (verified via lightweight mock GPUDevice)
+    dispatched = []
+
+    class _MockBuf:
+        def __init__(self, size):
+            self.size = size
+
+    class _MockPass:
+        def set_pipeline(self, p):
+            pass
+
+        def set_bind_group(self, idx, bg, *args, **kwargs):
+            pass
+
+        def dispatch_workgroups(self, gx, gy=1, gz=1):
+            dispatched.append((gx, gy, gz))
+
+        def end(self):
+            pass
+
+    class _MockEnc:
+        def copy_buffer_to_buffer(self, *args, **kwargs):
+            pass
+
+        def begin_compute_pass(self, *args, **kwargs):
+            return _MockPass()
+
+        def finish(self):
+            return object()
+
+    class _MockQueue:
+        def submit(self, cmds):
+            pass
+
+    class _MockGPU:
+        queue = _MockQueue()
+
+        def create_buffer_with_data(self, *, data, usage):
+            return _MockBuf(len(data))
+
+        def create_buffer(self, *, size, usage):
+            return _MockBuf(size)
+
+        def create_command_encoder(self):
+            return _MockEnc()
+
+        def create_bind_group(self, *, layout, entries):
+            return object()
+
+    class _MockPipe:
+        def get_bind_group_layout(self, idx):
+            return object()
+
+    sol = ctx.solution
+    mock_dev = sol.WebGPUDevice(device=_MockGPU())
+    mock_out = sol.WebGPUBuffer(_MockBuf(4), 1, dd.float32)
+    big_count = 65535 * 64 + 64
+    mock_dev._dispatch(_MockPipe(), (), mock_out, b"\x00" * 16, big_count)
+    check.equal(len(dispatched), 1, label="_dispatch must invoke dispatch_workgroups once")
+    gx, gy, gz = dispatched[0]
+    check.that(
+        1 <= gx <= 65535 and gy >= 2 and gx * gy * gz * 64 >= big_count,
+        f"_dispatch with count={big_count} must split into a 2-D grid with gx <= 65535 and gy >= 2, got {(gx, gy, gz)}",
+    )
+    add_wgsl = sol._wgsl_binary_source("add", dd.float32)
+    check.that(
+        ".y" in add_wgsl,
+        "_wgsl_binary_source must combine the y dimension of global_invocation_id for 2-D grids",
     )
 
     # 0-D scalar and empty tensors

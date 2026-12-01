@@ -164,12 +164,14 @@ def reduce_all_six_ops_and_edges(ctx):
         _check_torch(mv, tmv, f"max values {dt.name}")
         _check_torch(mi, tmi, f"max indices {dt.name}")
 
-    # Bool reductions: logical_and (all) and logical_or (any)
+    # Bool reductions: logical_and (all), logical_or (any), maximum (amax), and minimum (amin)
     db, tb = _make_strided_pair(rng, (2, 3, 4), dd.bool, dev)
     _check_torch(db.all(dim=1), tb.all(dim=1), "bool all dim=1")
     _check_torch(db.any(dim=(0, 2)), tb.any(dim=(0, 2)), "bool any dim=(0,2)")
     _check_torch(db.all(), tb.all(), "bool all scalar")
     _check_torch(db.any(), tb.any(), "bool any scalar")
+    _check_torch(db.amax(dim=1), tb.amax(dim=1), "bool amax dim=1")
+    _check_torch(db.amin(dim=1), tb.amin(dim=1), "bool amin dim=1")
 
     # Direct reduce with non-contiguous, non-zero-offset dst (neighbors must stay untouched!)
     src_d = dd.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=dd.float32, device=dev)
@@ -228,7 +230,7 @@ def matmul_shapes_and_zero_m(ctx):
             db, tb = _make_strided_pair(rng, sb, dt, dev)
             _check_torch(da @ db, ta @ tb, f"matmul {sa} @ {sb} ({dt.name})")
 
-    # Direct m == 0 matmul into a non-zero dst buffer MUST overwrite with 0!
+    # Direct m == 0 matmul into a non-zero dst buffer MUST overwrite with 0 (respecting offset/strides)!
     for dt, sentinel, zero in ((dd.float32, 99.5, 0.0), (dd.int64, 77, 0)):
         dst_buf = dev.upload([sentinel] * 6, dt)
         a_buf = dev.allocate(0, dt)
@@ -242,6 +244,19 @@ def matmul_shapes_and_zero_m(ctx):
             dev.download(dst_buf),
             [zero] * 6,
             label=f"direct matmul with m == 0 ({dt.name}) must write zeros into dst, not skip",
+        )
+
+        # Offset strided dst with m == 0 must zero only view cells and preserve sentinel neighbors
+        dst_off_buf = dev.upload([sentinel] * 10, dt)
+        dev.matmul(
+            dd.View(dst_off_buf, 2, (1, 2, 2), (8, 4, 2)),
+            dd.View(a_buf, 0, (1, 2, 0), (0, 0, 1)),
+            dd.View(b_buf, 0, (1, 0, 2), (0, 2, 1)),
+        )
+        check.equal(
+            dev.download(dst_off_buf),
+            [sentinel, sentinel, zero, sentinel, zero, sentinel, zero, sentinel, zero, sentinel],
+            label=f"offset strided matmul with m == 0 ({dt.name}) must respect dst offset/strides",
         )
 
     # Empty output (B == 0 or n == 0 or p == 0) must do 0 dispatches
@@ -334,7 +349,7 @@ def matmul_aliasing_strided_dst_and_broadcast(ctx):
     b2, tb2 = _make_strided_pair(rng, (1, 5, 4), dd.float32, dev)
     _check_torch(a2 @ b2, ta2 @ tb2, "broadcast batch (3,2,5) @ (1,5,4)")
 
-    # 2. Direct matmul with offset, non-contiguous dst (neighbors untouched!)
+    # 2. Direct matmul with offset, non-contiguous dst (including multi-batch dst_s0; neighbors untouched!)
     da = dd.tensor([[[1, 2, 3], [4, 5, 6]]], dtype=dd.int64, device=dev)
     db = dd.tensor([[[1, 0], [0, 2], [1, 1]]], dtype=dd.int64, device=dev)
     # Expected (1, 2, 2) = [[[4, 7], [10, 16]]]
@@ -345,6 +360,28 @@ def matmul_aliasing_strided_dst_and_broadcast(ctx):
         dst_full.tolist(),
         [-99, -99, 4, -99, 7, -99, 10, -99, 16, -99, -99, -99],
         label="direct matmul must respect dst offset and strides without touching neighbor cells",
+    )
+
+    da2 = dd.tensor(
+        [[[1, 2, 3], [4, 5, 6]], [[2, 0, 1], [0, 3, -1]]],
+        dtype=dd.int64,
+        device=dev,
+    )
+    db2 = dd.tensor(
+        [[[1, 0], [0, 2], [1, 1]], [[3, 1], [2, 0], [1, 4]]],
+        dtype=dd.int64,
+        device=dev,
+    )
+    dst_full2 = dd.full((22,), -99, dtype=dd.int64, device=dev)
+    dst_view2 = dd.View(dst_full2._storage.buffer, 1, (2, 2, 2), (10, 4, 2))
+    dev.matmul(dst_view2, da2._operand(), db2._operand())
+    expected_dst2 = [-99] * 22
+    for pos, val in ((1, 4), (3, 7), (5, 10), (7, 16), (11, 7), (13, 6), (15, 5), (17, -4)):
+        expected_dst2[pos] = val
+    check.equal(
+        dst_full2.tolist(),
+        expected_dst2,
+        label="batched direct matmul (B=2) must respect non-contiguous dst batch stride dst_s0",
     )
 
     # 3. Same-buffer aliasing: dst.buffer is a.buffer (in-place square of 2x2 matrix!)

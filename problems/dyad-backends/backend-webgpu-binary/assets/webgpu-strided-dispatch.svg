@@ -1,42 +1,42 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 256">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 668 256">
   <title>WebGPU compute pass bindings, aliasing copy, and strided thread dispatch</title>
   <desc>An aliased read buffer copies on the GPU before the compute pass; each thread decodes flat index i right to left through Meta into strided offsets.</desc>
 
   <!-- Left panel: Bind group 0 -->
-  <rect x="14" y="12" width="236" height="232" rx="6" fill="none" stroke="currentColor" stroke-width="1.5"/>
-  <text x="132" y="34" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">@group(0) storage bindings</text>
+  <rect x="14" y="12" width="264" height="232" rx="6" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="146" y="34" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">@group(0) storage bindings</text>
 
-  <rect x="28" y="46" width="208" height="36" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
-  <text x="132" y="69" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">@binding(0) A : read</text>
+  <rect x="28" y="46" width="236" height="36" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="146" y="69" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">@binding(0) A : read</text>
 
-  <rect x="28" y="90" width="208" height="36" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
-  <text x="132" y="113" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">@binding(1) B : read</text>
+  <rect x="28" y="90" width="236" height="36" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="146" y="113" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">@binding(1) B : read</text>
 
-  <rect x="28" y="134" width="208" height="36" rx="4" fill="none" stroke="currentColor" stroke-width="1.5"/>
-  <text x="132" y="157" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">@binding(2) O : read_write</text>
+  <rect x="28" y="134" width="236" height="36" rx="4" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="146" y="157" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">@binding(2) O : read_write</text>
 
-  <rect x="28" y="178" width="208" height="52" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
-  <text x="132" y="198" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">@binding(3) M : Meta</text>
-  <text x="132" y="218" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">ndim, size, offs, shape, str</text>
+  <rect x="28" y="178" width="236" height="52" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="146" y="198" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">@binding(3) M : Meta</text>
+  <text x="146" y="218" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">ndim, size, offs, shape, str</text>
 
   <!-- Arrow from Bindings to Shader -->
-  <path d="M250 128 H282" fill="none" stroke="currentColor" stroke-width="1.5"/>
-  <polygon points="288,128 281.5,124.7 281.5,131.3"/>
+  <path d="M278 128 H310" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="316,128 309.5,124.7 309.5,131.3"/>
 
   <!-- Right panel: Compute pass + thread odometer -->
-  <rect x="290" y="12" width="336" height="232" rx="6" fill="none" stroke="currentColor" stroke-width="1.5"/>
-  <text x="458" y="34" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">@compute @workgroup_size(64)</text>
+  <rect x="318" y="12" width="336" height="232" rx="6" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="486" y="34" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">@compute @workgroup_size(64)</text>
 
-  <rect x="306" y="46" width="304" height="42" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
-  <text x="458" y="63" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">Pre-pass aliasing guard (GPU copy)</text>
-  <text x="458" y="80" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">if read is O: copy_buffer_to_buffer</text>
+  <rect x="334" y="46" width="304" height="42" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="486" y="63" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">Pre-pass aliasing guard (GPU copy)</text>
+  <text x="486" y="80" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">if read is O: copy_buffer_to_buffer</text>
 
-  <rect x="306" y="100" width="304" height="68" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
-  <text x="458" y="118" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">Thread i = gid.x + gid.y * nwg.x * 64u</text>
-  <text x="458" y="137" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">if (i &gt;= M.size) return;</text>
-  <text x="458" y="156" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">Right-to-left loop: rem % shape[d]</text>
+  <rect x="334" y="100" width="304" height="68" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>
+  <text x="486" y="118" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">Thread i = gid.x + gid.y * nwg.x * 64u</text>
+  <text x="486" y="137" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">if (i &gt;= M.size) return;</text>
+  <text x="486" y="156" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">Right-to-left loop: rem % shape[d]</text>
 
-  <rect x="306" y="180" width="304" height="50" rx="4" fill="none" stroke="currentColor" stroke-width="1.5"/>
-  <text x="458" y="200" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">va = A[pa];  vb = B[pb];</text>
-  <text x="458" y="219" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">O[pd] = expr(va, vb);</text>
+  <rect x="334" y="180" width="304" height="50" rx="4" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="486" y="200" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">va = A[pa];  vb = B[pb];</text>
+  <text x="486" y="219" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">O[pd] = expr(va, vb);</text>
 </svg>

@@ -623,9 +623,8 @@ fn safe_div(a: f32, b: f32) -> f32 {
     return a / b;
 }
 fn safe_pow_f32(a: f32, b: f32) -> f32 {
-    if (b == 0.0) { return 1.0; }
+    if (a == 1.0 || b == 0.0) { return 1.0; }
     if (is_nan_f32(a) || is_nan_f32(b)) { return bitcast<f32>(0x7fc00000u); }
-    if (a == 1.0) { return 1.0; }
     if (a == 0.0) {
         let a_neg = (bitcast<u32>(a) & 0x80000000u) != 0u;
         let is_int = trunc(b) == b;

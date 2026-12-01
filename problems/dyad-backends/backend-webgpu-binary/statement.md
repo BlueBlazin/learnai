@@ -2,7 +2,7 @@ After this lesson your `"webgpu"` backend runs real WGSL compute shaders on the 
 
 ## What is already in your file
 
-Your file already holds the complete `WebGPUDevice` memory layer (`_WGPU_FMT`, `_WGPU_TYPE`, `WebGPUBuffer`, `_ensure_device`, `allocate`, `upload`, `download`, `read`, `write`, `reset_stats`, and `self._pipelines`, `self.dispatches`, `self.readbacks`) and imports `array`, `math`, `numpy as np`, `wgpu`, and `dyad as dd` (the standard library `struct` module is available to import). This lesson adds three given definitions:
+Your file already holds the complete `WebGPUDevice` memory layer (`_WGPU_FMT`, `_WGPU_TYPE`, `WebGPUBuffer`, `_ensure_device`, `allocate`, `upload`, `download`, `read`, `write`, `reset_stats`, and `self._pipelines`, `self.dispatches`, `self.readbacks`) and imports `math`, `numpy as np`, `wgpu`, and `dyad as dd` (import standard library modules such as `array` and `struct` if your chain-seeded file does not already have them). This lesson adds three given definitions:
 
 - `_MAX_DIMS = 8`: maximum tensor rank supported by the fixed-size WGSL metadata arrays.
 - `_WORKGROUP_SIZE = 64`: threads per compute workgroup (`@workgroup_size(64)`).

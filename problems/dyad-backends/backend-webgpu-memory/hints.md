@@ -1,4 +1,4 @@
-Start with `_ensure_device(self)` and the class attributes `name = "webgpu"` and `dtypes = (dd.float32, dd.int64, dd.bool)`. Make `_ensure_device` lazy and idempotent: if `self._device` is already set, return it immediately; otherwise request an adapter only when `self._adapter` is `None` (preferring `"high-performance"` and falling back to no power preference), raise `RuntimeError` if no adapter exists, and cache `self._adapter.request_device_sync()` on `self._device`.
+Start with `_ensure_device(self)` (`name = "webgpu"` and `dtypes = (dd.float32, dd.int64, dd.bool)` are already set on `WebGPUDevice`). Make `_ensure_device` lazy and idempotent: if `self._device` is already set, return it immediately; otherwise request an adapter only when `self._adapter` is `None` (preferring `"high-performance"` and falling back to no power preference), raise `RuntimeError` if no adapter exists, and cache `self._adapter.request_device_sync()` on `self._device`.
 
 ---
 

@@ -108,7 +108,7 @@ def worked_example_and_pipeline_cache(ctx):
     dev.reset_stats()
     for _ in range(3):
         x = dd.full((3, 4), 2.0, dtype=dd.float32, device=dev)
-        y = (x.tanh() + x.exp()).abs().clone()
+        _ = (x.tanh() + x.exp()).abs().clone()
     check.equal(dev.readbacks, 0, label="chained fill/tanh/exp/add/abs/clone must perform 0 readbacks")
     check.that(dev.dispatches >= 18, f"expected >= 18 dispatches, got {dev.dispatches}")
     check.equal(len(dev._pipelines), cached_before, label="repeated template ops must reuse cached pipelines")
@@ -117,21 +117,37 @@ def worked_example_and_pipeline_cache(ctx):
         f"expected compiled pipelines cached in dev._pipelines, got {cached_before}",
     )
 
-    # Verify unary specifically uses _get_pipeline (catches unary bypassing cache!)
-    calls = 0
+    # Verify fill, copy, unary, and where all obtain their pipelines via _get_pipeline
+    calls = {"fill": 0, "copy": 0, "unary": 0, "where": 0}
     orig_get = dev._get_pipeline
+    phase = "fill"
 
     def spy_get(key, source_fn):
-        nonlocal calls
-        calls += 1
+        calls[phase] += 1
         return orig_get(key, source_fn)
 
+    p_cond = dd.tensor([True, False], dtype=dd.bool, device=dev)
+    p_a = dd.tensor([1.0, 2.0], dtype=dd.float32, device=dev)
+    p_b = dd.tensor([3.0, 4.0], dtype=dd.float32, device=dev)
+    p_dst = dd.zeros((2,), dtype=dd.float32, device=dev)
     dev._get_pipeline = spy_get
     try:
-        _ = y.tanh()
+        phase = "fill"
+        dev.fill(p_dst._operand(), 1.5)
+        phase = "copy"
+        dev.copy(p_dst._operand(), p_a._operand())
+        phase = "unary"
+        dev.unary("tanh", p_dst._operand(), p_a._operand())
+        phase = "where"
+        dev.where(p_dst._operand(), p_cond._operand(), p_a._operand(), p_b._operand())
     finally:
         dev._get_pipeline = orig_get
-    check.equal(calls, 1, label="WebGPUDevice.unary must obtain its pipeline via _get_pipeline")
+    for op_name in ("fill", "copy", "unary", "where"):
+        check.equal(
+            calls[op_name],
+            1,
+            label=f"WebGPUDevice.{op_name} must obtain its pipeline via _get_pipeline",
+        )
     check.raises(
         ValueError,
         lambda: sol._wgsl_unary_source("bad_op", dd.float32),
@@ -191,6 +207,23 @@ def all_unary_ops_and_ieee_edges(ctx):
     _check_torch((-sf).abs(), (-stf).abs(), "strided 3-D float32 neg+abs")
     _check_torch(dd.tensor(-2.5, dtype=dd.float32, device=dev).abs(), torch.tensor(2.5), "0-D abs")
 
+    # Direct unary into offset strided dst (sentinel neighbors untouched) and overlapping self-buffer unary
+    u_dst_buf = dev.upload([-99.0] * 7, dd.float32)
+    u_src = dd.tensor([1.0, -2.5, 4.0], dtype=dd.float32, device=dev)
+    dev.unary("neg", dd.View(u_dst_buf, 1, (3,), (2,)), u_src._operand())
+    check.equal(
+        dev.download(u_dst_buf),
+        [-99.0, -1.0, -99.0, 2.5, -99.0, -4.0, -99.0],
+        label="direct unary must respect dst offset and strides without clobbering neighbors",
+    )
+    u_ov = dd.tensor([1.0, 2.0, 3.0, 4.0, 5.0], dtype=dd.float32, device=dev)
+    dev.unary("neg", u_ov[1:5]._operand(), u_ov[0:4]._operand())
+    check.equal(
+        u_ov.tolist(),
+        [1.0, -1.0, -2.0, -3.0, -4.0],
+        label="same-buffer overlapping unary must read GPU snapshot before writing",
+    )
+
     dev.reset_stats()
     emp = dd.zeros((2, 0, 3), dtype=dd.float32, device=dev)
     check.equal(emp.tanh().shape, (2, 0, 3), label="empty unary tanh shape")
@@ -228,6 +261,25 @@ def fill_and_cross_dtype_copy_and_overlap(ctx):
     dev.reset_stats()
     dd.zeros((2, 0), dtype=dd.float32, device=dev).fill_(1.0)
     check.equal(dev.dispatches, 0, label="empty fill must perform 0 dispatches")
+
+    # Empty cross-dtype copy must return immediately without looking up pipelines or dispatching
+    empty_copy_pipe_calls = 0
+    orig_get = dev._get_pipeline
+
+    def spy_empty_copy(key, source_fn):
+        nonlocal empty_copy_pipe_calls
+        empty_copy_pipe_calls += 1
+        return orig_get(key, source_fn)
+
+    dev.reset_stats()
+    dev._get_pipeline = spy_empty_copy
+    try:
+        emp_cast = dd.zeros((2, 0), dtype=dd.float32, device=dev).to(dd.int64)
+    finally:
+        dev._get_pipeline = orig_get
+    check.equal(emp_cast.shape, (2, 0), label="empty cross-dtype copy shape")
+    check.equal(dev.dispatches, 0, label="empty copy must perform 0 dispatches")
+    check.equal(empty_copy_pipe_calls, 0, label="empty copy must return early before _get_pipeline")
 
     # 2. All 3x3 = 9 cross-dtype casts on strided views (tests pipeline key includes BOTH dst_dt and src_dt!)
     for src_dt in GPU_DTYPES:
@@ -295,6 +347,18 @@ def where_strided_broadcast_and_edges(ctx):
     b_al = dd.tensor([-1.0, -2.0, -3.0, -4.0], dtype=dd.float32, device=dev)
     dev.where(a_al._operand(), c_al._operand(), a_al._operand(), b_al._operand())
     check.equal(a_al.tolist(), [10.0, -2.0, 30.0, -4.0], label="in-place aliased where")
+
+    # Direct where into offset strided dst with sentinel neighbors preserved
+    w_dst_buf = dev.upload([-99.0] * 7, dd.float32)
+    w_c = dd.tensor([True, False, True], dtype=dd.bool, device=dev)
+    w_a = dd.tensor([10.0, 20.0, 30.0], dtype=dd.float32, device=dev)
+    w_b = dd.tensor([-1.0, -2.0, -3.0], dtype=dd.float32, device=dev)
+    dev.where(dd.View(w_dst_buf, 1, (3,), (2,)), w_c._operand(), w_a._operand(), w_b._operand())
+    check.equal(
+        dev.download(w_dst_buf),
+        [-99.0, 10.0, -99.0, -2.0, -99.0, 30.0, -99.0],
+        label="direct where must respect dst offset and strides without clobbering neighbors",
+    )
 
     # 0-D and empty where
     c0 = dd.tensor(False, dtype=dd.bool, device=dev)

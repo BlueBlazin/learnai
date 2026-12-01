@@ -76,7 +76,7 @@ Implement `_wgsl_take_source`, `_wgsl_put_source`, `_wgsl_put_add_source`, `WebG
 
 1. **Accumulating scatter (`put_add`):** Starting from `[0.0, 0.0, 0.0, 0.0]`, calling `index_put_((idx,), vals, accumulate=True)` with `idx = [0, 2, 0, 2, 0]` and `vals = [1.5, 2.0, 0.5, 3.0, 4.0]` on `"webgpu"` yields `[6.0, 0.0, 5.0, 0.0]`.
 2. **Indexing readback telemetry:** Indexing an `(8, 4)` WebGPU table with `tok = [1, 3, 5]` (`table[tok]`) performs `2` CPU readbacks (for `dyad`'s `min`/`max` bounds check on `tok`) and `9` GPU compute dispatches.
-3. **Training on `"webgpu"` vs `"numpy"`:** Running `train_rnn_on_device([0, 1, 2, 3, 1, 2, 0, 3], vocab_size=4, embed_dim=6, hidden_dim=8, steps=8, lr=0.08, seed=0, device=dev)` produces step 0 loss `1.4923`, step 1 loss `1.1812`, and step 7 loss `0.3288` on both `"numpy"` and `"webgpu"`, with maximum step-for-step difference `< 1e-6`.
+3. **Training on `"webgpu"` vs `"numpy"`:** Running `train_rnn_on_device([0, 1, 2, 3, 1, 2], vocab_size=4, embed_dim=4, hidden_dim=6, steps=5, lr=0.12, seed=0, device=dev)` produces step 0 loss `1.4820`, step 1 loss `1.0355`, and step 4 loss `0.1701` on both `"numpy"` and `"webgpu"`, with maximum step-for-step difference `< 1e-6`.
 
 ## Constraints
 

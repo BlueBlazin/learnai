@@ -171,6 +171,12 @@ def upload_download_read_write_edge_cases(ctx):
     check.equal(dev.read(bf, 2), 1.25, label="write at index 3 must leave index 2 untouched")
     check.equal(dev.read(bf, 3), -9.5, label="write at odd index 3")
     check.equal(dev.read(bf, 6), 4.25, label="write at even index 6")
+    dev.write(bf, 0, 1e40)
+    w_inf = dev.read(bf, 0)
+    check.that(
+        math.isinf(w_inf) and w_inf > 0,
+        "write(bf, 0, 1e40) must overflow to +inf in float32 without raising",
+    )
 
     # int64 (i32 on GPU): boundaries, truncation, overflow raises OverflowError
     i_vals = [-(2**31), -17, 0, 42, 2**31 - 1]
@@ -186,6 +192,7 @@ def upload_download_read_write_edge_cases(ctx):
     check.raises(OverflowError, lambda: dev.upload([2**31], dd.int64), label="upload(2**31, int64)")
     check.raises(OverflowError, lambda: dev.upload([-(2**31) - 1], dd.int64), label="upload(-2**31-1, int64)")
     check.raises(OverflowError, lambda: dev.write(bi, 0, 2**31), label="write(2**31, int64)")
+    check.raises(OverflowError, lambda: dev.write(bi, 0, -(2**31) - 1), label="write(-2**31-1, int64)")
 
     # bool (u32 0/1 on GPU): truthiness on upload and write, native bool on download and read
     b_in = [False, True, 0, 1, -5, 0.0, -0.0, -1.0, float("nan"), float("inf")]
@@ -218,6 +225,62 @@ def dyad_roundtrips_and_device_caching(ctx):
     # Fresh instance with pre-supplied device reuses it
     fresh = sol.WebGPUDevice(device=gpu_dev1)
     check.that(fresh._ensure_device() is gpu_dev1, "WebGPUDevice(device=...) must reuse supplied GPUDevice")
+
+    # Pre-supplied adapter is reused without requesting a new adapter; fallback and RuntimeError paths work
+    orig_req = wgpu.gpu.request_adapter_sync
+    adapter_calls = []
+    fake_gpu_dev = object()
+
+    class _FakeAdapter:
+        def request_device_sync(self, *args, **kwargs):
+            return fake_gpu_dev
+
+    fake_adapter = _FakeAdapter()
+    try:
+        # 1. Passing adapter=dev._adapter must reuse _adapter without calling request_adapter_sync
+        def fail_req(*args, **kwargs):
+            adapter_calls.append((args, kwargs))
+            raise AssertionError("request_adapter_sync must not be called when adapter is provided")
+
+        wgpu.gpu.request_adapter_sync = fail_req
+        with_real_adapter = sol.WebGPUDevice(adapter=dev._adapter)
+        _ = with_real_adapter._ensure_device()
+        check.that(
+            with_real_adapter._adapter is dev._adapter,
+            "WebGPUDevice(adapter=...) must keep and reuse the supplied adapter",
+        )
+        check.equal(len(adapter_calls), 0, label="WebGPUDevice(adapter=...) must not call request_adapter_sync")
+
+        # 2. High-performance returning None must fall back to default request_adapter_sync()
+        fallback_calls = []
+
+        def fallback_req(*args, **kwargs):
+            fallback_calls.append(kwargs.get("power_preference"))
+            if kwargs.get("power_preference") == "high-performance":
+                return None
+            return fake_adapter
+
+        wgpu.gpu.request_adapter_sync = fallback_req
+        fb_dev = sol.WebGPUDevice()
+        got_fb = fb_dev._ensure_device()
+        check.that(got_fb is fake_gpu_dev, "_ensure_device fallback must use adapter returned by default call")
+        check.that(fb_dev._adapter is fake_adapter, "_ensure_device must cache the fallback adapter")
+        check.equal(
+            len(fallback_calls),
+            2,
+            label="_ensure_device must try high-performance first and fall back to default request_adapter_sync()",
+        )
+
+        # 3. Both calls returning None must raise RuntimeError
+        wgpu.gpu.request_adapter_sync = lambda *args, **kwargs: None
+        no_gpu_dev = sol.WebGPUDevice()
+        check.raises(
+            RuntimeError,
+            no_gpu_dev._ensure_device,
+            label="_ensure_device when no WebGPU adapter is available",
+        )
+    finally:
+        wgpu.gpu.request_adapter_sync = orig_req
 
     # Cross-device round-trips across 0-D, 1-D, 2-D, 3-D, and empty shapes
     for dt, sample in (

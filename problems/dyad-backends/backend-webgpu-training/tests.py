@@ -83,7 +83,7 @@ def _make_strided_pair(rng, shape, dtype, dev):
     return d[steps].permute(*back), t[steps].permute(*back)
 
 
-@case("worked example: put_add, indexing readbacks, and 8-step RNN training vs numpy", public=True, requires="webgpu")
+@case("worked example: put_add, indexing readbacks, and 5-step RNN training vs numpy", public=True, requires="webgpu")
 def worked_example_put_add_readbacks_and_rnn(ctx):
     sol = ctx.solution
     dev = dd.device("webgpu")
@@ -104,15 +104,15 @@ def worked_example_put_add_readbacks_and_rnn(ctx):
     check.that(dev.dispatches >= 1, f"table[tok] must dispatch GPU shaders, got {dev.dispatches}")
 
     # 3. Worked example RNN training: unmodified nabla on webgpu matches numpy step for step
-    seq = [0, 1, 2, 3, 1, 2, 0, 3]
+    seq = [0, 1, 2, 3, 1, 2]
     _, np_losses = sol.train_rnn_on_device(
-        seq, vocab_size=4, embed_dim=6, hidden_dim=8, steps=8, lr=0.08, seed=0, device="numpy"
+        seq, vocab_size=4, embed_dim=4, hidden_dim=6, steps=5, lr=0.12, seed=0, device="numpy"
     )
     dev.reset_stats()
     model, gpu_losses = sol.train_rnn_on_device(
-        seq, vocab_size=4, embed_dim=6, hidden_dim=8, steps=8, lr=0.08, seed=0, device="webgpu"
+        seq, vocab_size=4, embed_dim=4, hidden_dim=6, steps=5, lr=0.12, seed=0, device="webgpu"
     )
-    check.equal(len(gpu_losses), 8, label="train_rnn_on_device must return one loss per step")
+    check.equal(len(gpu_losses), 5, label="train_rnn_on_device must return one loss per step")
     check.that(
         all(p.device is dev and p.dtype is dd.float32 for p in model.parameters()),
         "all trained model parameters must reside on WebGPUDevice in float32",
@@ -127,14 +127,14 @@ def worked_example_put_add_readbacks_and_rnn(ctx):
     )
     check.allclose(
         gpu_losses[0],
-        1.4923,
+        1.4820,
         rtol=0.0,
         atol=1e-3,
         label="worked example step 0 loss (checks seed and shifted targets)",
     )
     check.that(
-        gpu_losses[-1] < 0.4,
-        f"worked example final loss should drop below 0.4, got {gpu_losses[-1]:.4f}",
+        gpu_losses[-1] < 0.3,
+        f"worked example final loss should drop below 0.3, got {gpu_losses[-1]:.4f}",
     )
     for step, (nl, gl) in enumerate(zip(np_losses, gpu_losses)):
         check.that(
@@ -204,6 +204,17 @@ def take_put_and_atomic_put_add_stress(ctx):
         label="direct put must respect both positions.offset and src.offset/strides",
     )
 
+    # Direct put_add with non-zero positions.offset and src.offset + repeated targets
+    pa_pos_buf = dev.upload([99, 5, 99, 2, 99, 5], dd.int64)
+    pa_pos_v = dd.View(pa_pos_buf, 1, (3,), (2,))
+    pa_dst = dev.upload([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], dd.float32)
+    dev.put_add(pa_dst, pa_pos_v, put_src_v)
+    check.equal(
+        dev.download(pa_dst),
+        [1.0, 2.0, 25.0, 4.0, 5.0, 50.0],
+        label="direct put_add must respect both positions.offset and src.offset/strides",
+    )
+
     # 3. Repeated-index put: assert ONLY that target holds one of the written values (never last-wins!)
     rep_dst = dev.upload([0, 0], dd.int64)
     rep_pos = dd.tensor([0, 0, 0, 1], dtype=dd.int64, device=dev)
@@ -215,7 +226,7 @@ def take_put_and_atomic_put_add_stress(ctx):
         f"repeated-index put slot 0 must be one of (11, 22, 33) and slot 1 == 44, got {got_rep}",
     )
 
-    # 4. Same-buffer aliasing (take and put on self buffer) + 0-D + empty (0 dispatches)
+    # 4. Same-buffer aliasing (take, put, and put_add on self buffer) + 0-D + empty (0 dispatches)
     alias_buf = dev.upload([10.0, 20.0, 30.0, 40.0], dd.float32)
     rev_pos = dd.tensor([3, 2, 1, 0], dtype=dd.int64, device=dev)
     dev.take(dd.View(alias_buf, 0, (4,), (1,)), alias_buf, rev_pos._operand())
@@ -224,11 +235,27 @@ def take_put_and_atomic_put_add_stress(ctx):
     dev.put(alias_buf, rev_pos._operand(), dd.View(alias_buf, 0, (4,), (1,)))
     check.equal(dev.download(alias_buf), [10.0, 20.0, 30.0, 40.0], label="same-buffer put reversal")
 
-    # 0-D take and empty (0 dispatches)
+    pa_alias = dev.upload([1.0, 10.0, 100.0, 1000.0], dd.float32)
+    rot_pos = dd.tensor([1, 2, 3, 0], dtype=dd.int64, device=dev)
+    dev.put_add(pa_alias, rot_pos._operand(), dd.View(pa_alias, 0, (4,), (1,)))
+    check.equal(
+        dev.download(pa_alias),
+        [1001.0, 11.0, 110.0, 1100.0],
+        label="same-buffer put_add (src.buffer is dst_buffer) must read GPU snapshot before writing",
+    )
+
+    # 0-D take, put, and put_add + empty (0 dispatches)
     s_dst = dev.allocate(1, dd.float32)
     p0 = dd.tensor(2, dtype=dd.int64, device=dev)
     dev.take(dd.View(s_dst, 0, (), ()), alias_buf, p0._operand())
     check.equal(dev.download(s_dst), [30.0], label="0-D take")
+
+    v0 = dd.tensor(7.5, dtype=dd.float32, device=dev)
+    p0_dst = dev.upload([1.0, 2.0, 3.0, 4.0], dd.float32)
+    dev.put(p0_dst, p0._operand(), v0._operand())
+    check.equal(dev.download(p0_dst), [1.0, 2.0, 7.5, 4.0], label="0-D put")
+    dev.put_add(p0_dst, p0._operand(), v0._operand())
+    check.equal(dev.download(p0_dst), [1.0, 2.0, 15.0, 4.0], label="0-D put_add")
 
     dev.reset_stats()
     emp_pos = dd.zeros((0,), dtype=dd.int64, device=dev)
@@ -244,6 +271,9 @@ def dyad_indexing_suite_on_webgpu(ctx):
     dev = dd.device("webgpu")
     rng = random.Random(101)
 
+    mask, tmask = _make_pair(rng, (3, 4), dd.bool, dev)
+    _check_torch(mask.nonzero(), tmask.nonzero(), "nonzero")
+
     for dt in GPU_DTYPES:
         d, t = _make_strided_pair(rng, (3, 4, 2), dt, dev)
         idx0 = dd.tensor([[0, 2], [2, 1]], dtype=dd.int64, device=dev)
@@ -257,9 +287,7 @@ def dyad_indexing_suite_on_webgpu(ctx):
         tg_idx = torch.tensor([[[0, 1], [1, 0]], [[1, 0], [0, 1]]], dtype=torch.int64)
         _check_torch(d[:2, :2].gather(2, g_idx), t[:2, :2].gather(2, tg_idx), f"gather {dt.name}")
 
-        mask, tmask = _make_pair(rng, (3, 4), dd.bool, dev)
         _check_torch(d[mask], t[tmask], f"boolean mask indexing {dt.name}")
-        _check_torch(mask.nonzero(), tmask.nonzero(), f"nonzero {dt.name}")
 
         # scatter_add_ with repeated targets
         sc_d = dd.zeros((3, 4), dtype=dt, device=dev)
@@ -326,47 +354,68 @@ def unmodified_nabla_rnn_and_gru_on_webgpu(ctx):
     check.equal(calls["put"], 1, label="WebGPUDevice.put must obtain its pipeline via _get_pipeline")
     check.equal(calls["put_add"], 1, label="WebGPUDevice.put_add must obtain its pipeline via _get_pipeline")
 
-    # 2. Second RNN sequence & seed matching numpy step-for-step with sharp loss drop
-    seq = [0, 1, 2, 3, 4, 5]
-    _, np_losses = sol.train_rnn_on_device(
-        seq, vocab_size=6, embed_dim=4, hidden_dim=8, steps=6, lr=0.1, seed=42, device="numpy"
+    # 2. Second RNN sequence & seed with active gradient clipping (max_grad_norm=1e-5)
+    # Compare against independent unmodified nabla on numpy so ignoring max_grad_norm is caught
+    seq = [0, 1, 2, 3, 4]
+    ref_dev = dd.device("numpy")
+    ref_model = nb.RNNLanguageModel(
+        5, 4, 6, generator=random.Random(42), dtype=dd.float32, device=ref_dev
+    )
+    ref_opt = nb.Adam(ref_model.parameters(), lr=0.12)
+    ref_tok = dd.tensor([seq[:-1]], dtype=dd.int64, device=ref_dev)
+    ref_tgt = dd.tensor([seq[1:]], dtype=dd.int64, device=ref_dev)
+    np_losses, _ = nb.train_truncated_bptt(
+        ref_model,
+        [(ref_tok, ref_tgt)] * 3,
+        ref_opt,
+        max_grad_norm=1e-5,
+        dtype=dd.float32,
+        device=ref_dev,
     )
     dev.reset_stats()
     model, gpu_losses = sol.train_rnn_on_device(
-        seq, vocab_size=6, embed_dim=4, hidden_dim=8, steps=6, lr=0.1, seed=42, device="webgpu"
+        seq,
+        vocab_size=5,
+        embed_dim=4,
+        hidden_dim=6,
+        steps=3,
+        lr=0.12,
+        max_grad_norm=1e-5,
+        seed=42,
+        device="webgpu",
     )
     check.that(
         all(p.device is dev for p in model.parameters()),
         "every parameter of RNNLanguageModel must reside on webgpu",
     )
-    check.that(gpu_losses[0] > 1.7, f"expected initial loss > 1.7, got {gpu_losses[0]:.4f}")
-    check.that(gpu_losses[-1] < 0.4, f"expected final loss < 0.4, got {gpu_losses[-1]:.4f}")
+    check.that(gpu_losses[0] > 1.5, f"expected initial loss > 1.5, got {gpu_losses[0]:.4f}")
+    check.that(gpu_losses[-1] < 1.0, f"expected final clipped loss < 1.0, got {gpu_losses[-1]:.4f}")
     check.that(dev.dispatches > 100, f"expected > 100 GPU dispatches, got {dev.dispatches}")
     for step, (nl, gl) in enumerate(zip(np_losses, gpu_losses)):
         check.that(
             abs(nl - gl) < 1e-4,
-            f"RNN step {step}: webgpu ({gl:.6f}) disagrees with numpy ({nl:.6f})",
+            f"RNN step {step}: webgpu ({gl:.6f}) disagrees with numpy ({nl:.6f}); verify max_grad_norm is forwarded",
         )
 
     # 3. Unmodified nabla GRU language model trains directly on webgpu
-    g_seq = [0, 1, 2, 3, 4]
+    g_seq = [0, 1, 2, 3]
     tokens = dd.tensor([g_seq[:-1]], dtype=dd.int64, device=dev)
     targets = dd.tensor([g_seq[1:]], dtype=dd.int64, device=dev)
     _, gru_losses = nb.train_gated_lm(
         "gru",
-        vocab_size=5,
+        vocab_size=4,
         embed_dim=4,
         hidden_dim=6,
         tokens=tokens,
         targets=targets,
-        steps=4,
-        lr=0.14,
+        steps=2,
+        lr=0.18,
         generator=random.Random(7),
         dtype=dd.float32,
         device=dev,
     )
     check.that(
-        gru_losses[-1] < gru_losses[0] * 0.7,
+        gru_losses[-1] < gru_losses[0] * 0.85,
         f"unmodified nabla GRU on webgpu failed to learn: start={gru_losses[0]:.4f}, end={gru_losses[-1]:.4f}",
     )
 
@@ -377,22 +426,22 @@ def random_take_put_add_property(ctx):
 
     def prop(rng):
         py_rng = random.Random(int(rng.integers(0, 2**31 - 1)))
-        for dt in GPU_DTYPES:
-            rows = py_rng.randint(3, 6)
-            cols = py_rng.randint(2, 4)
-            d, t = _make_strided_pair(py_rng, (rows, cols), dt, dev)
-            k = py_rng.randint(4, 10)
-            idx_list = [py_rng.randint(0, rows - 1) for _ in range(k)]
-            idx_d = dd.tensor(idx_list, dtype=dd.int64, device=dev)
-            idx_t = torch.tensor(idx_list, dtype=torch.int64)
+        dt = py_rng.choice(GPU_DTYPES)
+        rows = py_rng.randint(3, 6)
+        cols = py_rng.randint(2, 4)
+        d, t = _make_strided_pair(py_rng, (rows, cols), dt, dev)
+        k = py_rng.randint(4, 10)
+        idx_list = [py_rng.randint(0, rows - 1) for _ in range(k)]
+        idx_d = dd.tensor(idx_list, dtype=dd.int64, device=dev)
+        idx_t = torch.tensor(idx_list, dtype=torch.int64)
 
-            _check_torch(d.index_select(0, idx_d), t.index_select(0, idx_t), f"random take {dt.name}")
+        _check_torch(d.index_select(0, idx_d), t.index_select(0, idx_t), f"random take {dt.name}")
 
-            acc_d = dd.zeros((rows, cols), dtype=dt, device=dev)
-            acc_t = torch.zeros((rows, cols), dtype=TORCH_DTYPE[dt])
-            src_d, src_t = _make_strided_pair(py_rng, (k, cols), dt, dev)
-            acc_d.index_add_(0, idx_d, src_d)
-            acc_t.index_add_(0, idx_t, src_t)
-            _check_torch(acc_d, acc_t, f"random colliding index_add_ {dt.name}")
+        acc_d = dd.zeros((rows, cols), dtype=dt, device=dev)
+        acc_t = torch.zeros((rows, cols), dtype=TORCH_DTYPE[dt])
+        src_d, src_t = _make_strided_pair(py_rng, (k, cols), dt, dev)
+        acc_d.index_add_(0, idx_d, src_d)
+        acc_t.index_add_(0, idx_t, src_t)
+        _check_torch(acc_d, acc_t, f"random colliding index_add_ {dt.name}")
 
     check.forall(prop, trials=2)

@@ -706,6 +706,12 @@ class TestBackendWebGPUBinary:
             assert_matches_torch(fn(da, db), fn(ta, tb), f"webgpu {name}")
         assert_matches_torch(dd.maximum(da, db), torch.maximum(ta, tb), "webgpu maximum")
         assert_matches_torch(dd.minimum(da, db), torch.minimum(ta, tb), "webgpu minimum")
+        # IEEE-754 / PyTorch parity: 1.0 ** NaN == 1.0 and NaN ** 0.0 == 1.0
+        dp_a = dd.tensor([1.0, float("nan")], dtype=dd.float32, device=dev)
+        dp_b = dd.tensor([float("nan"), 0.0], dtype=dd.float32, device=dev)
+        tp_a = torch.tensor([1.0, float("nan")], dtype=torch.float32)
+        tp_b = torch.tensor([float("nan"), 0.0], dtype=torch.float32)
+        assert_matches_torch(dp_a**dp_b, tp_a**tp_b, "webgpu pow 1**nan and nan**0")
 
         # Int64 arithmetic, pow, bitwise
         dia = dd.tensor([-3, -1, 0, 1, 2, 7], dtype=dd.int64, device=dev)
