@@ -1,0 +1,16 @@
+id = "nabla-rnn-backward"
+title = "The RNN, Forward Only"
+track = "nabla"
+order = 150
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["autograd", "rnn", "bptt", "sgd", "milestone", "from-scratch"]
+prerequisites = ["nabla-custom-function"]
+requires = "cpu"
+entry = ["rnn_forward", "rnn_loss", "train_rnn_sgd"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

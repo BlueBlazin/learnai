@@ -17,4 +17,7 @@ core = [
     "nabla-matmul",
     "nabla-indexing",
     "nabla-cat-stack-split",
+    "nabla-nonlinear-losses",
+    "nabla-custom-function",
+    "nabla-rnn-backward",
 ]

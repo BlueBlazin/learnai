@@ -1,0 +1,16 @@
+id = "nabla-custom-function"
+title = "Custom Functions"
+track = "nabla"
+order = 140
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["autograd", "custom-function", "extensibility", "multi-output", "from-scratch"]
+prerequisites = ["nabla-nonlinear-losses"]
+requires = "cpu"
+entry = ["FunctionContext", "CustomFunctionNode", "Function"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

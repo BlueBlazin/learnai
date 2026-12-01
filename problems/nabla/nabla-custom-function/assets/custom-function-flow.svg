@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 264">
+  <title>Custom Function forward and backward lifecycle through FunctionContext and CustomFunctionNode</title>
+  <desc>MyOp.apply runs forward with grad disabled, saves tensors on ctx, attaches one CustomFunctionNode to differentiable outputs, and dispatches backward through ctx.</desc>
+
+  <!-- Entry call -->
+  <rect x="24" y="16" width="160" height="44" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-linear)"/>
+  <text x="104" y="34" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">MyOp.apply(x, k)</text>
+  <text x="104" y="51" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-muted)">Tensor + scalar</text>
+
+  <!-- Arrow right to forward -->
+  <path d="M184 38 H234" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="240,38 233.5,34.7 233.5,41.3"/>
+
+  <!-- Forward box (grad disabled) -->
+  <rect x="242" y="16" width="214" height="58" rx="6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="349" y="36" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">MyOp.forward(ctx, x, k)</text>
+  <text x="349" y="54" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono); fill: var(--figure-accent)">_grad_enabled = False</text>
+
+  <!-- Arrow down from forward to ctx / node -->
+  <path d="M349 74 V108" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="349,114 345.7,107.5 352.3,107.5"/>
+  <text x="360" y="99" font-size="13" text-anchor="start" style="font-family: var(--figure-mono); fill: var(--figure-muted)">save + wrap</text>
+
+  <!-- Center CustomFunctionNode holding ctx -->
+  <rect x="24" y="116" width="432" height="64" rx="6" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-norm)"/>
+  <text x="240" y="136" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">CustomFunctionNode (num_inputs = len(outputs))</text>
+
+  <rect x="38" y="146" width="184" height="24" rx="4" stroke="currentColor" stroke-width="1" style="fill: var(--figure-cache)"/>
+  <text x="130" y="163" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">ctx: saved_tensors</text>
+
+  <rect x="236" y="146" width="206" height="24" rx="4" stroke="currentColor" stroke-width="1" style="fill: var(--figure-embed)"/>
+  <text x="339" y="163" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">edges: [x, Edge(None)]</text>
+
+  <!-- Arrow down to backward -->
+  <path d="M240 180 V206" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="240,212 236.7,205.5 243.3,205.5"/>
+  <text x="252" y="201" font-size="13" text-anchor="start" style="font-family: var(--figure-mono); fill: var(--figure-accent)">apply(*grads)</text>
+
+  <!-- Bottom backward dispatch -->
+  <rect x="44" y="214" width="392" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-mlp)"/>
+  <text x="240" y="237" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">MyOp.backward(ctx, *grads) -&gt; (gx, None)</text>
+</svg>
