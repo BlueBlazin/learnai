@@ -1,0 +1,208 @@
+# The lesson manifest of chain `backends`: which lesson owns each definition of backends.py.
+#
+#   id      the chain's id: the name of this directory, and `chain` in a lesson's problem.toml.
+#   module  the name the library is imported under; the library file is <module>.py.
+#
+# This chain powers Module 5: `dyad-backends` (order 350), 10 lessons:
+#   - Part A (orders 10..50): NumPy backend (`NumpyDevice`, then `FastNumpyDevice`)
+#   - Part B (orders 60..100): WebGPU backend (`WebGPUDevice`, `requires = "webgpu"`)
+#
+# Conventions:
+#   - Imports provided `dyad as dd` and `numpy as np`.
+#   - `wgpu`, `struct`, `array` are only referenced from `backend-webgpu-memory` (60) onward,
+#     so `chain.py` prunes them automatically from the NumPy-only lessons (10..50).
+#   - `nabla as nb` and `random` are only referenced in `train_rnn_on_device` (100), so
+#     `chain.py` prunes them automatically from lessons 10..90.
+#   - Zero `extends` / hand-off lines: `FastNumpyDevice` subclasses `NumpyDevice` in lesson 50,
+#     upgrading the registered `"numpy"` device while keeping `NumpyDevice` intact as the plain
+#     baseline for speed benchmarks.
+#   - Size budget (docs/CURRICULUM.md 11.2): every lesson teaches one mechanism with
+#     <= 10 stubbed functions (<= 6 needing thought).
+#
+# Cross-lesson private helpers (kept with stable names across lessons):
+#   _view_positions         backend-numpy-memory, used by lessons 20..40
+#   _np_unary, _np_binary   backend-numpy-elementwise, used by FastNumpyDevice in lesson 50
+#   _pack_strided_meta      backend-webgpu-binary, used by lessons 80 and 100
+#   WebGPUDevice._ensure_device   backend-webgpu-memory, used by lessons 70..100
+#   WebGPUDevice._get_pipeline    backend-webgpu-binary, used by lessons 80..100
+#   WebGPUDevice._dispatch        backend-webgpu-binary, used by lessons 80..100
+
+id = "backends"
+module = "backends"
+
+# ---- Part A: NumPy backend (orders 10..50) ----
+
+[[lesson]]
+id = "backend-numpy-memory"
+order = 10
+title = "A Second Device: Memory and Copies"
+pieces = [
+    "_view_positions",
+    "NumpyDevice",
+    "NumpyDevice.allocate",
+    "NumpyDevice.upload",
+    "NumpyDevice.download",
+    "NumpyDevice.read",
+    "NumpyDevice.write",
+    "NumpyDevice.fill",
+    "NumpyDevice.copy",
+]
+extends = []
+given = [
+    "_NP_DTYPE",
+    "_DD_DTYPE",
+    "numpy_device",
+]
+
+[[lesson]]
+id = "backend-numpy-elementwise"
+order = 20
+title = "Vectorized Elementwise Kernels"
+pieces = [
+    "_np_unary",
+    "_np_binary",
+    "NumpyDevice.unary",
+    "NumpyDevice.binary",
+    "NumpyDevice.where",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "backend-numpy-reduce-matmul"
+order = 30
+title = "Vectorized Reductions and `matmul`"
+pieces = [
+    "NumpyDevice.reduce",
+    "NumpyDevice.matmul",
+]
+extends = []
+given = [
+    "_REDUCE_UFUNCS",
+]
+
+[[lesson]]
+id = "backend-numpy-positions"
+order = 40
+title = "`take`, `put`, `put_add`, and Conformance"
+pieces = [
+    "NumpyDevice.take",
+    "NumpyDevice.put",
+    "NumpyDevice.put_add",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "backend-fast-paths"
+order = 50
+title = "Fast Paths"
+pieces = [
+    "is_contiguous",
+    "coalesce_axes",
+    "as_numpy_view",
+    "FastNumpyDevice",
+    "FastNumpyDevice.fill",
+    "FastNumpyDevice.copy",
+    "FastNumpyDevice.unary",
+    "FastNumpyDevice.binary",
+    "FastNumpyDevice.where",
+    "FastNumpyDevice.reduce",
+    "FastNumpyDevice.matmul",
+]
+extends = []
+given = [
+    "_is_non_overlapping_view",
+    "fast_numpy_device",
+]
+
+# ---- Part B: WebGPU backend (orders 60..100, requires = "webgpu") ----
+
+[[lesson]]
+id = "backend-webgpu-memory"
+order = 60
+title = "GPU Buffers"
+pieces = [
+    "WebGPUDevice",
+    "WebGPUDevice._ensure_device",
+    "WebGPUDevice.allocate",
+    "WebGPUDevice.upload",
+    "WebGPUDevice.download",
+    "WebGPUDevice.read",
+    "WebGPUDevice.write",
+]
+extends = []
+given = [
+    "_WGPU_FMT",
+    "_WGPU_TYPE",
+    "webgpu_available",
+    "WebGPUBuffer",
+    "WebGPUDevice.__init__",
+    "WebGPUDevice.reset_stats",
+    "webgpu_device",
+]
+
+[[lesson]]
+id = "backend-webgpu-binary"
+order = 70
+title = "The First Compute Shader"
+pieces = [
+    "_pack_strided_meta",
+    "_wgsl_binary_expr",
+    "_wgsl_binary_source",
+    "WebGPUDevice._get_pipeline",
+    "WebGPUDevice._dispatch",
+    "WebGPUDevice.binary",
+]
+extends = []
+given = [
+    "_MAX_DIMS",
+    "_WORKGROUP_SIZE",
+    "_WGSL_HELPERS",
+]
+
+[[lesson]]
+id = "backend-webgpu-templates"
+order = 80
+title = "One Shader per Operation"
+pieces = [
+    "_wgsl_fill_source",
+    "_wgsl_copy_source",
+    "_wgsl_unary_source",
+    "_wgsl_where_source",
+    "WebGPUDevice.fill",
+    "WebGPUDevice.copy",
+    "WebGPUDevice.unary",
+    "WebGPUDevice.where",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "backend-webgpu-reduce-matmul"
+order = 90
+title = "Reductions and `matmul` on the GPU"
+pieces = [
+    "_wgsl_reduce_source",
+    "WebGPUDevice.reduce",
+    "_wgsl_matmul_source",
+    "WebGPUDevice.matmul",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "backend-webgpu-training"
+order = 100
+title = "Training on the GPU"
+pieces = [
+    "_wgsl_take_source",
+    "WebGPUDevice.take",
+    "_wgsl_put_source",
+    "WebGPUDevice.put",
+    "_wgsl_put_add_source",
+    "WebGPUDevice.put_add",
+    "train_rnn_on_device",
+]
+extends = []
+given = []
