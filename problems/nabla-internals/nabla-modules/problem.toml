@@ -1,0 +1,16 @@
+id = "nabla-modules"
+title = "Parameters and Modules"
+track = "nabla-internals"
+order = 90
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["autograd", "modules", "parameters", "linear", "embedding", "from-scratch"]
+prerequisites = ["nabla-forward-mode"]
+requires = "cpu"
+entry = ["Parameter", "Module", "Linear", "Embedding"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

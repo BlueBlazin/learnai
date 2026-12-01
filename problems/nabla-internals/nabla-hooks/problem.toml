@@ -1,0 +1,16 @@
+id = "nabla-hooks"
+title = "Hooks and `retain_grad`"
+track = "nabla-internals"
+order = 70
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["autograd", "hooks", "retain-grad", "backward", "from-scratch"]
+prerequisites = ["nabla-create-graph"]
+requires = "cpu"
+entry = ["HookHandle", "_apply_hooks", "Tensor", "Engine"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

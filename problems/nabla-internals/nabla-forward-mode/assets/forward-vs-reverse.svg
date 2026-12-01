@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 232">
+  <title>Forward-mode JVP and forward-over-reverse HVP</title>
+  <desc>DualTensor propagates primal and tangent forward in one pass; differentiating the resulting tangent with nabla.grad yields an exact Hessian-vector product.</desc>
+
+  <!-- Row 1: Forward pass -->
+  <rect x="16" y="16" width="112" height="50" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="72" y="37" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">DualTensor</text>
+  <text x="72" y="55" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">(x, v)</text>
+
+  <path d="M128 41 H166" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="172,41 165.5,37.7 165.5,44.3"/>
+
+  <rect x="172" y="16" width="136" height="50" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="240" y="37" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">forward ops</text>
+  <text x="240" y="55" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">(f(x), J(x) v)</text>
+
+  <path d="M308 41 H346" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="352,41 345.5,37.7 345.5,44.3"/>
+
+  <rect x="352" y="16" width="112" height="50" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="408" y="37" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">jvp output</text>
+  <text x="408" y="55" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">(y, dy)</text>
+
+  <!-- Divider label -->
+  <text x="240" y="96" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">when x has requires_grad=True, dy records a reverse graph</text>
+
+  <!-- Arrow down from (y, dy) to reverse pass -->
+  <path d="M408 66 V120" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="408,126 404.7,119.5 411.3,119.5"/>
+
+  <!-- Row 2: Forward-over-reverse HVP -->
+  <rect x="332" y="126" width="132" height="46" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="398" y="146" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">dy = grad(f) . v</text>
+  <text x="398" y="164" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">scalar Tensor</text>
+
+  <path d="M332 149 H292" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="286,149 292.5,145.7 292.5,152.3"/>
+
+  <rect x="150" y="126" width="136" height="46" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="218" y="146" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">nabla.grad(dy, x)</text>
+  <text x="218" y="164" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">reverse pass</text>
+
+  <path d="M150 149 H114" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="108,149 114.5,145.7 114.5,152.3"/>
+
+  <rect x="16" y="126" width="92" height="46" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="62" y="146" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">H(x) v</text>
+  <text x="62" y="164" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">exact HVP</text>
+
+  <!-- Footer -->
+  <text x="240" y="208" font-size="13" text-anchor="middle" style="fill: var(--figure-muted)">Forward-over-reverse needs 1 forward JVP + 1 reverse pass</text>
+</svg>

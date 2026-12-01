@@ -1,0 +1,16 @@
+id = "nabla-forward-mode"
+title = "Forward Mode"
+track = "nabla-internals"
+order = 80
+difficulty = "medium"
+level = 3
+frameworks = ["python"]
+judges = ["numeric"]
+tags = ["autograd", "forward-mode", "jvp", "dual-numbers", "hvp", "from-scratch"]
+prerequisites = ["nabla-hooks"]
+requires = "cpu"
+entry = ["DualTensor", "jvp"]
+time_limit_s = 10
+chain = "nabla"
+libraries = ["dyad"]
+forbidden_source = ["numpy", "torch", "jax", "mlx", "autograd", "tensorflow"]

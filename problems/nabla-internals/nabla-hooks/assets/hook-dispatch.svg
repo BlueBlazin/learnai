@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 246">
+  <title>Backward hook dispatch and retain_grad ordering</title>
+  <desc>A popped node passes each slot gradient through user hooks in registration order, then retain_grad hooks, before target capture and node.apply.</desc>
+
+  <!-- Step 1: Popped slot gradient -->
+  <rect x="70" y="12" width="340" height="36" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="240" y="34" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">slots[slot_idx] from InputBuffer</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <path d="M240 48 V70" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="240,76 236.7,69.5 243.3,69.5"/>
+
+  <!-- Step 2: User hooks -->
+  <rect x="40" y="76" width="400" height="44" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="240" y="95" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">1. user hooks (FIFO, via register_hook)</text>
+  <text x="240" y="112" font-size="13" text-anchor="middle" style="fill: var(--figure-accent)">None keeps grad; Tensor replaces (check shape, dtype)</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <path d="M240 120 V142" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="240,148 236.7,141.5 243.3,141.5"/>
+
+  <!-- Step 3: retain_grad hooks -->
+  <rect x="40" y="148" width="400" height="36" rx="5" stroke="currentColor" stroke-width="1.5" style="fill: var(--figure-cache)"/>
+  <text x="240" y="170" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">2. retain_grad hooks -&gt; accumulate into tensor.grad</text>
+
+  <!-- Arrow 3 -> 4 -->
+  <path d="M240 184 V200" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <polygon points="240,206 236.7,199.5 243.3,199.5"/>
+
+  <!-- Step 4: Downstream consumers -->
+  <rect x="20" y="206" width="210" height="32" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="125" y="226" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">nabla.grad target capture</text>
+
+  <rect x="250" y="206" width="210" height="32" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <text x="355" y="226" font-size="13" text-anchor="middle" style="font-family: var(--figure-mono)">node.apply / AccumulateGrad</text>
+</svg>

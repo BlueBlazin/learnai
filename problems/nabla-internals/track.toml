@@ -11,4 +11,7 @@ core = [
     "nabla-version-counters",
     "nabla-grad-function",
     "nabla-create-graph",
+    "nabla-hooks",
+    "nabla-forward-mode",
+    "nabla-modules",
 ]
