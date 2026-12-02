@@ -4,17 +4,19 @@
 
 <h1 align="center">Learn AI</h1>
 
-Learn AI is a native desktop app for mastering LLM inference and serving through
-LeetCode-style practice problems. You write solutions in PyTorch, JAX, MLX, or plain
-Python, and a local judge runs them against public and hidden tests.
+Learn AI is a native desktop app for mastering LLM inference, frontier model
+architectures, and foundational ML systems from scratch through LeetCode-style practice
+problems. You write solutions in PyTorch, JAX, MLX, or plain Python, and a local judge
+runs them against public and hidden tests.
 
-The catalog has 252 problems in 21 tracks, from tensor indexing drills to capstones such as a
-continuous-batching engine and a complete runtime for a real model, with a core list of
-problems in each module. Catalog and cores: `docs/CURRICULUM.md`. Writing problems:
-`docs/PROBLEM_AUTHORING.md`. Producing and verifying a batch of problems:
-`docs/PROBLEM_PROCESS.md`.
+The catalog has 327 problems in 26 tracks across three areas: Inference and serving,
+Model architectures, and From Scratch (building a PyTorch-faithful strided tensor library,
+manual backpropagation, a reverse-mode autodiff engine, and vectorized NumPy and WebGPU
+WGSL backends), with a core list of problems in each module. Catalog and cores:
+`docs/CURRICULUM.md`. Writing problems: `docs/PROBLEM_AUTHORING.md`. Producing and
+verifying a batch of problems: `docs/PROBLEM_PROCESS.md`.
 
-The Accomplishments screen shows 18 skills as a tree. A skill is a group of problems, and
+The Accomplishments screen shows 27 skills as a tree. A skill is a group of problems, and
 it is earned once each of them is solved and every skill it builds on is earned.
 
 Architecture and contracts: `docs/ARCHITECTURE.md`. Dependency versions: `docs/VERSIONS.md`.
@@ -30,6 +32,13 @@ Architecture and contracts: `docs/ARCHITECTURE.md`. Dependency versions: `docs/V
   <img src="docs/screenshots/library.png" width="49%" alt="Library: every problem, filtered by module, difficulty, status, framework, and judge">
   <br>
   <sub>Curriculum and library</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/from-scratch.png" width="49%" alt="From Scratch: five chain modules building a tensor library, autodiff engine, and NumPy and WebGPU backends">
+  <img src="docs/screenshots/from-scratch-problem.png" width="49%" alt="From Scratch chain lesson with an interactive ready-queue backward-pass figure alongside the Python editor">
+  <br>
+  <sub>From Scratch modules, and a chain lesson with an interactive ready-queue figure</sub>
 </p>
 
 <p align="center">
@@ -143,11 +152,11 @@ cargo clippy --workspace --all-targets
 cargo run -p learnai-devbridge
 
 # Python (always pass the full set of extras; a bare `uv sync` removes them)
-# (`editor` is the ty language server behind the app's completion and hover)
-uv sync --project python --extra jax --extra mlx --extra models --extra editor
-uv run --project python --extra jax --extra mlx --extra models --extra editor learnai
-uv run --project python --extra jax --extra mlx --extra models --extra editor learnai validate --all   # the catalog's quality gate
-uv run --project python --extra jax --extra mlx --extra models --extra editor pytest python/tests
+# (`editor` is the ty language server behind the app's completion and hover; `webgpu` adds wgpu for Dyad Backends)
+uv sync --project python --extra jax --extra mlx --extra models --extra editor --extra webgpu
+uv run --project python --extra jax --extra mlx --extra models --extra editor --extra webgpu learnai
+uv run --project python --extra jax --extra mlx --extra models --extra editor --extra webgpu learnai validate --all   # the catalog's quality gate
+uv run --project python --extra jax --extra mlx --extra models --extra editor --extra webgpu pytest python/tests
 uv run --project python ruff check python
 ```
 

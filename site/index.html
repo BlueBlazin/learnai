@@ -536,18 +536,18 @@
         <img
           src="assets/library.webp"
           width="2880"
-          height="5312"
+          height="5304"
           alt="The Library: every problem by track, with difficulty, judges, and frameworks"
         />
       </div>
 
       <section id="catalog">
         <div class="kicker">Catalog</div>
-        <h2>252 problems in 21 tracks</h2>
+        <h2>327 problems in 26 tracks</h2>
         <div class="counts">
-          <span><b>116</b> easy</span><span><b>94</b> medium</span
-          ><span><b>42</b> hard</span>
-          <span>PyTorch, JAX, or MLX</span>
+          <span><b>123</b> easy</span><span><b>152</b> medium</span
+          ><span><b>52</b> hard</span>
+          <span>PyTorch, JAX, MLX, or pure Python</span>
         </div>
 
         <div class="area">
@@ -573,6 +573,20 @@
             </p>
           </div>
           <div class="tracks" data-area="b"></div>
+        </div>
+
+        <div class="area">
+          <div class="area-head">
+            <h3>From Scratch</h3>
+            <span>5 tracks, 75 problems</span>
+            <p>
+              Build the machinery yourself: a tensor library that works the way
+              PyTorch does, a recurrent network trained with gradients derived
+              by hand, an autodiff engine that runs on your tensors, and
+              backends that move the same library to other devices.
+            </p>
+          </div>
+          <div class="tracks" data-area="c"></div>
         </div>
       </section>
 
@@ -622,6 +636,27 @@
 
         <div class="feature">
           <div>
+            <h3>Build from scratch</h3>
+            <p>
+              Chain lessons build one real library file lesson by lesson,
+              carrying your accepted code forward with regression tests and
+              interactive figures. Here, stepping through a PyTorch-style ready
+              queue in your own autodiff engine.
+            </p>
+          </div>
+          <div class="shot">
+            <img
+              src="assets/from-scratch.webp"
+              width="2560"
+              height="1600"
+              loading="lazy"
+              alt="Dependency Counts and the Ready Queue: interactive backward-pass figure alongside the chain-seeded Python editor"
+            />
+          </div>
+        </div>
+
+        <div class="feature">
+          <div>
             <h3>Figures</h3>
             <p>
               Statements are illustrated where a drawing says it faster. Here,
@@ -643,9 +678,10 @@
           <div>
             <h3>GPU code</h3>
             <p>
-              MLX problems run on the Apple GPU. CUDA problems, down to Triton
-              kernels, check their logic on the CPU and run the rest on a remote
-              NVIDIA machine you add.
+              MLX problems run on the Apple GPU, WebGPU lessons write WGSL
+              compute shaders that train your own autodiff engine on a local
+              GPU, and CUDA and Triton kernels check their logic on the CPU and
+              run the rest on a remote NVIDIA machine you add.
             </p>
           </div>
           <div class="shot">
@@ -782,6 +818,11 @@
           "#8652ce",
         ],
         ["b", "A Real Hybrid Model", 3, "ship", "#ebae23"],
+        ["c", "Dyad: A Tensor Library", 30, "spires", "#b92836"],
+        ["c", "Backpropagation by Hand", 8, "campfire", "#d14e15"],
+        ["c", "Nabla: An Autodiff Engine", 15, "colossi", "#ed674a"],
+        ["c", "Nabla: Inside a Real Engine", 12, "gate", "#6d35bc"],
+        ["c", "Dyad Backends", 10, "yachts", "#e9c411"],
       ];
       for (const [area, title, n, scene, color] of TRACKS) {
         document
