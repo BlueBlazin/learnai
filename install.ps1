@@ -25,7 +25,7 @@ function Install-LearnAI {
     $appName = 'Learn AI'
     $archive = 'learnai-x86_64-pc-windows-msvc.zip'
     # The extras the app can use. `mlx` installs nothing off Apple silicon.
-    $extras = @('--extra', 'editor', '--extra', 'jax', '--extra', 'mlx', '--extra', 'models')
+    $extras = @('--extra', 'editor', '--extra', 'jax', '--extra', 'mlx', '--extra', 'models', '--extra', 'webgpu')
 
     function Step($text) { Write-Host ''; Write-Host "==> $text" }
 

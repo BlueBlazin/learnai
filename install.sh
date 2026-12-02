@@ -24,7 +24,7 @@ REPO="BlueBlazin/learnai"
 APP_ID="dev.learnai.app"
 APP_NAME="Learn AI"
 # The extras the app can use. `mlx` installs nothing off Apple silicon.
-EXTRAS="--extra editor --extra jax --extra mlx --extra models"
+EXTRAS="--extra editor --extra jax --extra mlx --extra models --extra webgpu"
 
 say() { printf '%s\n' "$*"; }
 step() { printf '\n==> %s\n' "$*"; }

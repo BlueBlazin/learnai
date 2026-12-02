@@ -25,7 +25,7 @@ defaults:
 env:
   CARGO_TERM_COLOR: always
   # Every uv command passes the full set of extras; a partial set removes the rest.
-  UV_EXTRAS: --extra jax --extra mlx --extra models --extra editor
+  UV_EXTRAS: --extra jax --extra mlx --extra models --extra editor --extra webgpu
 
 jobs:
   python:
