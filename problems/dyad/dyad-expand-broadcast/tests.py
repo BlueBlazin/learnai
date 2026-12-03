@@ -175,7 +175,9 @@ def random_sizes(rng, shape):
     r = rng.random()
     if r < 0.08 and shape:
         sizes[rng.randrange(len(sizes))] = rng.choice([5, 7])  # a size no axis has
-    elif r < 0.14 and lead:
+    elif r < 0.14 and lead and shape:
+        # PyTorch 2.15 on Windows does not reject -1 on new leading axes of a 0-d tensor;
+        # expand_errors checks that case directly on dyad.
         lead[rng.randrange(len(lead))] = -1
     elif r < 0.2 and sizes:
         sizes = sizes[1:]
@@ -331,8 +333,9 @@ def expand_errors(ctx):
         what = f"x.expand({args_text(sizes)}) on shape (2, 0): 0 is not 1"
         dc.check_raises(lambda: z_d.expand(*sizes), lambda: z_t.expand(*sizes), what, REFUSE)
     s_d, _ = dc.pair(dd, 5.0)
-    # PyTorch 2.15 on Windows accepts expand(-1) on a 0-d tensor; dyad rejects -1 on any new axis.
+    # PyTorch 2.15 on Windows accepts -1 on new leading axes of a 0-d tensor; dyad rejects it.
     check.raises(RuntimeError, lambda: s_d.expand(-1), label="x.expand(-1) on a 0-d tensor")
+    check.raises(RuntimeError, lambda: s_d.expand(-1, 3), label="x.expand(-1, 3) on a 0-d tensor")
 
 
 @case("broadcast_to and broadcast_tensors return views with the root as `_base`; errors", public=True)
