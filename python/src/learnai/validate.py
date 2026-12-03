@@ -588,7 +588,9 @@ def _judge(
                 f"{_not_run(result)} ({what} not validated: {_skipped_ids(result)})"
             )
         elif verdict != "accepted":
-            failing = [c for c in result.cases if c.get("status") != "pass"]
+            failing = [
+                c for c in result.cases if c.get("status") not in ("pass", "skipped")
+            ] or [c for c in result.cases if c.get("status") != "pass"]
             # A run that ended before any case (a harness error) has no failing case.
             first = (
                 f" (first failing case {failing[0]['id']}: {failing[0].get('message')})"

@@ -491,12 +491,17 @@ def negative_arguments(ctx):
         ((-1,), (1,), 0),
         ((2, -1), (4, 1), 0),
         ((-2, -3), (1, 1), 0),  # the product of the sizes is positive
-        ((-1,), (0,), 3),
     ]:
         what = f"x.as_strided({size}, {stride}, {offset}) on a storage of 24 cells"
         dc.check_raises(
             lambda: d.as_strided(size, stride, offset), lambda: t.as_strided(size, stride, offset), what, BELOW_ZERO
         )
+    # PyTorch 2.15 on Windows does not reject ((-1,), (0,), 3); dyad still rejects every negative size.
+    check.raises(
+        RuntimeError,
+        lambda: d.as_strided((-1,), (0,), 3),
+        label="x.as_strided((-1,), (0,), 3) on a storage of 24 cells",
+    )
     m_d, m_t = counting(dd)
     for source_d, source_t, name in [(d, t, "x of shape (24,)"), (m_d, m_t, "x of shape (3, 4)"), (*dc.pair(dd, 5.0), "a 0-d tensor")]:
         for dim, size, step in [(0, -1, 1), (-1, -2, 3), (0, -1, 2)]:

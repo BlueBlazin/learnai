@@ -5,12 +5,14 @@ dtype, and values, and the result must own a contiguous storage of exactly its e
 on the device of the operands. Strides are not compared with PyTorch's: dyad lays every
 new tensor out in row-major order (the statement says so).
 
-Tolerances. `+`, `-`, `*`, `/`, `sqrt`, negation, `abs`, `maximum`, and `minimum` are
+Tolerances. `+`, `-`, `*`, `/`, negation, `abs`, `maximum`, and `minimum` are
 compared exactly: for these, a double result stored as float32 is the correctly rounded
-float32 result. `exp`, `log`, `tanh`, `**`, and a number divided by a tensor (`2 / x`,
-which PyTorch computes as `x.reciprocal() * 2`) are compared within `dc.tolerance` (2e-6
-relative for float32, 1e-12 for float64): measured against PyTorch 2.15 they differ by at
-most one unit in the last place. Integer and bool results are exact.
+float32 result. `exp`, `log`, `sqrt`, `tanh`, `**`, and a number divided by a tensor
+(`2 / x`, which PyTorch computes as `x.reciprocal() * 2`) are compared within
+`dc.tolerance` (2e-6 relative for float32, 1e-12 for float64): measured against PyTorch
+2.15 across arm64 and x86_64 they differ by at most one unit in the last place (double
+rounding of `math.sqrt` through float64 can differ by 1 ULP from x86_64 `sqrtf`).
+Integer and bool results are exact.
 
 The two kernels are also called directly with `View` records over buffers of the python
 device. The whole destination buffer is compared, so a write outside `dst` shows.
@@ -107,7 +109,7 @@ UNARY = {
     "abs": ("x.abs()", lambda a: a.abs(), True),
     "exp": ("x.exp()", lambda a: a.exp(), False),
     "log": ("x.log()", lambda a: a.log(), False),
-    "sqrt": ("x.sqrt()", lambda a: a.sqrt(), True),
+    "sqrt": ("x.sqrt()", lambda a: a.sqrt(), False),
     "tanh": ("x.tanh()", lambda a: a.tanh(), False),
 }
 # Pairs of shapes that broadcast: every axis has its own size, and 1 appears everywhere.

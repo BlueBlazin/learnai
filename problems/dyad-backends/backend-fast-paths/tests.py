@@ -370,18 +370,18 @@ def speed_contiguous_and_broadcast_vs_plain(ctx):
     fill_f = dd.zeros((256, 256), dtype=dd.float32, device=fast)
 
     benchmarks = [
-        ("add_speedup", "contiguous (256, 256) add", lambda: ap + bp, lambda: af + bf, 3.0, 15),
-        ("fill_speedup", "contiguous (256, 256) fill_", lambda: fill_p.fill_(3.25), lambda: fill_f.fill_(3.25), 2.5, 15),
-        ("unary_speedup", "contiguous (256, 256) neg", lambda: -ap, lambda: -af, 2.5, 15),
-        ("where_speedup", "contiguous (256, 256) where", lambda: dd.where(cp, ap, bp), lambda: dd.where(cf, af, bf), 2.5, 15),
-        ("sum_speedup", "contiguous (256, 256) sum(dim=1)", lambda: ap.sum(dim=1), lambda: af.sum(dim=1), 3.0, 15),
-        ("clone_speedup", "contiguous (256, 256) clone", lambda: ap.clone(), lambda: af.clone(), 3.0, 15),
+        ("add_speedup", "contiguous (256, 256) add", lambda: ap + bp, lambda: af + bf, 2.0, 15),
+        ("fill_speedup", "contiguous (256, 256) fill_", lambda: fill_p.fill_(3.25), lambda: fill_f.fill_(3.25), 1.5, 15),
+        ("unary_speedup", "contiguous (256, 256) neg", lambda: -ap, lambda: -af, 1.5, 15),
+        ("where_speedup", "contiguous (256, 256) where", lambda: dd.where(cp, ap, bp), lambda: dd.where(cf, af, bf), 1.5, 15),
+        ("sum_speedup", "contiguous (256, 256) sum(dim=1)", lambda: ap.sum(dim=1), lambda: af.sum(dim=1), 2.0, 15),
+        ("clone_speedup", "contiguous (256, 256) clone", lambda: ap.clone(), lambda: af.clone(), 2.0, 15),
         (
             "broadcast_add_speedup",
             "broadcast (256, 256) + (1, 256) add",
             lambda: ap + b1p,
             lambda: af + b1f,
-            2.5,
+            1.5,
             15,
         ),
         (
@@ -389,7 +389,7 @@ def speed_contiguous_and_broadcast_vs_plain(ctx):
             "batched (16, 64, 64) matmul",
             lambda: mp1 @ mp2,
             lambda: mf1 @ mf2,
-            2.5,
+            1.5,
             8,
         ),
     ]

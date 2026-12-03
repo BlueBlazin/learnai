@@ -330,8 +330,9 @@ def expand_errors(ctx):
     for sizes in [(2, 1), (2, 3)]:
         what = f"x.expand({args_text(sizes)}) on shape (2, 0): 0 is not 1"
         dc.check_raises(lambda: z_d.expand(*sizes), lambda: z_t.expand(*sizes), what, REFUSE)
-    s_d, s_t = dc.pair(dd, 5.0)
-    dc.check_raises(lambda: s_d.expand(-1), lambda: s_t.expand(-1), "x.expand(-1) on a 0-d tensor", REFUSE)
+    s_d, _ = dc.pair(dd, 5.0)
+    # PyTorch 2.15 on Windows accepts expand(-1) on a 0-d tensor; dyad rejects -1 on any new axis.
+    check.raises(RuntimeError, lambda: s_d.expand(-1), label="x.expand(-1) on a 0-d tensor")
 
 
 @case("broadcast_to and broadcast_tensors return views with the root as `_base`; errors", public=True)

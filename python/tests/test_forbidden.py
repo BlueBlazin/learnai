@@ -470,3 +470,20 @@ def test_a_forbidden_call_at_import_time_is_an_import_error(tmp_path):
 def test_problems_without_a_list_are_untouched(sum_list):
     run = run_harness(sum_list, SOLUTIONS / "good.py")
     assert run.end["status"] == "accepted"
+
+
+def test_guarding_builtins_len_does_not_recurse_on_ntpath(tmp_path, monkeypatch):
+    import ntpath
+    import os
+
+    path, ns = load(tmp_path, "def count(xs): return len(xs)")
+    # Reproduce Windows os.path.basename -> ntpath.split -> builtins.len.
+    monkeypatch.setattr(os.path, "basename", ntpath.basename)
+    guard = Guard(["builtins.len"], path)
+    guard.install()
+    try:
+        with pytest.raises(ForbiddenCall) as info:
+            ns["count"]([1, 2, 3])
+        assert "`builtins.len` is not allowed" in info.value.message
+    finally:
+        guard.uninstall()

@@ -172,6 +172,11 @@ class Guard:
         #: Identifiers that must not appear in the solution's source (``forbidden_source``).
         self.source_names = tuple(dict.fromkeys(source_names))
         self.solution_file = str(solution_file)
+        # Precomputed before any guards are installed: on Windows, os.path.basename
+        # goes through ntpath.split, which calls builtins.len and would recurse if
+        # builtins.len is itself guarded.
+        self.solution_name = os.path.basename(self.solution_file)
+        self._checking = False
         self.violations: list[Violation] = []
         #: name -> why it could not be guarded (reported by ``learnai validate``).
         self.unresolved: dict[str, str] = {}
@@ -343,17 +348,24 @@ class Guard:
     # -- enforcing ----------------------------------------------------------------
 
     def _check(self, name: str) -> None:
+        if self._checking:
+            return
         frame = sys._getframe(2)  # the caller of the guard
         while frame is not None:
             code = frame.f_code
             if code.co_filename in self.trusted_files:
                 return
             if code.co_filename == self.solution_file:
-                violation = Violation(
-                    name, os.path.basename(self.solution_file), frame.f_lineno, code.co_name
-                )
-                self.violations.append(violation)
-                raise ForbiddenCall(violation.message, self.rule_text())
+                self._checking = True
+                try:
+                    violation = Violation(
+                        name, self.solution_name, frame.f_lineno, code.co_name
+                    )
+                    self.violations.append(violation)
+                    exc = ForbiddenCall(violation.message, self.rule_text())
+                finally:
+                    self._checking = False
+                raise exc
             frame = frame.f_back
 
     def rule_text(self) -> str:

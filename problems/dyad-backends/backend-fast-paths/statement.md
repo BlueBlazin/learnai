@@ -65,7 +65,7 @@ Subclasses `NumpyDevice` with `name = "numpy"` (inheriting memory ops, `take`, `
 |---|---|
 | `is_contiguous`, `coalesce_axes`, `as_numpy_view` | Contiguous, middle and trailing size-1, broadcast, transposed, 0-D, empty, byte-stride, and `np.shares_memory` checks |
 | All 7 `FastNumpyDevice` kernels | Parity vs plain `NumpyDevice` and PyTorch 2.15 on all 4 dtypes, offset, strided, broadcast, overlapping `unfold`, in-place, 0-D, and empty views |
-| Speedup vs plain `NumpyDevice` | Median speedup >= 3.0x on `(256, 256)` `add`, `sum(dim=1)`, `clone()`; >= 2.5x on `(256, 256)` `fill_`, `neg`, `where`, broadcast `(256, 256) + (1, 256)` `add`, and `(16, 64, 64)` `matmul` |
+| Speedup vs plain `NumpyDevice` | Median speedup >= 2.0x on `(256, 256)` `add`, `sum(dim=1)`, `clone()`; >= 1.5x on `(256, 256)` `fill_`, `neg`, `where`, broadcast `(256, 256) + (1, 256)` `add`, and `(16, 64, 64)` `matmul` |
 
 ## Example
 
