@@ -1,0 +1,13 @@
+id = "kernel-fused-softmax"
+title = "Fused Online Softmax Kernel in WGSL"
+track = "gpu-kernels"
+order = 30
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["gpu", "softmax", "online-softmax", "fusion", "reduction", "wgsl", "webgpu"]
+prerequisites = ["gpu-tree-reduction"]
+requires = "webgpu"
+entry = ["online_softmax_merge", "fused_softmax_wgsl"]
+time_limit_s = 15

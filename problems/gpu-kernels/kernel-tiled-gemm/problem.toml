@@ -1,0 +1,13 @@
+id = "kernel-tiled-gemm"
+title = "Shared-Memory Tiled GEMM in WGSL"
+track = "gpu-kernels"
+order = 10
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "cost", "speed"]
+tags = ["gpu", "gemm", "matmul", "shared-memory", "tiling", "wgsl", "webgpu"]
+prerequisites = ["gpu-shared-transpose"]
+requires = "webgpu"
+entry = ["tiled_gemm_grid", "tiled_gemm_wgsl"]
+time_limit_s = 20

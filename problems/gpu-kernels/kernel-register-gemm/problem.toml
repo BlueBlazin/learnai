@@ -1,0 +1,13 @@
+id = "kernel-register-gemm"
+title = "2D Register-Blocked and Vectorized GEMM"
+track = "gpu-kernels"
+order = 20
+difficulty = "hard"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "cost", "speed"]
+tags = ["gpu", "gemm", "matmul", "register-tiling", "vec4", "wgsl", "webgpu"]
+prerequisites = ["kernel-tiled-gemm", "gpu-register-tiling"]
+requires = "webgpu"
+entry = ["reg_gemm_grid", "register_gemm_wgsl"]
+time_limit_s = 25
