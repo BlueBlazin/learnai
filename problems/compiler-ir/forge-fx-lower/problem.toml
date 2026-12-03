@@ -1,0 +1,14 @@
+id = "forge-fx-lower"
+title = "Lowering `torch.fx` Graphs to SSA IR"
+track = "compiler-ir"
+order = 20
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["compiler", "torch-fx", "lowering", "ssa", "pytorch"]
+prerequisites = ["forge-ssa-ir"]
+requires = "cpu"
+entry = ["from_fx"]
+time_limit_s = 10
+chain = "forge"

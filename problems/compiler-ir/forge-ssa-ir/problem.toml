@@ -1,0 +1,14 @@
+id = "forge-ssa-ir"
+title = "Typed SSA Graph IR and Interpreter"
+track = "compiler-ir"
+order = 10
+difficulty = "easy"
+level = 3
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["compiler", "ssa", "graph-ir", "interpreter", "topological-sort"]
+prerequisites = []
+requires = "cpu"
+entry = ["Graph", "eval_graph"]
+time_limit_s = 10
+chain = "forge"

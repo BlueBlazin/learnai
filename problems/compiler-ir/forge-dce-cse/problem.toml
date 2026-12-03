@@ -1,0 +1,14 @@
+id = "forge-dce-cse"
+title = "Dead-Code and Common Subexpression Elimination"
+track = "compiler-ir"
+order = 40
+difficulty = "easy"
+level = 3
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["compiler", "dce", "cse", "value-numbering", "optimization"]
+prerequisites = ["forge-shape-inference"]
+requires = "cpu"
+entry = ["replace_all_uses", "eliminate_dead_code", "eliminate_common_subexpressions"]
+time_limit_s = 10
+chain = "forge"

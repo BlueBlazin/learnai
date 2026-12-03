@@ -1,0 +1,14 @@
+id = "forge-shape-inference"
+title = "Shape, Stride, and Dtype Inference"
+track = "compiler-ir"
+order = 30
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["compiler", "shape-inference", "strides", "broadcasting", "type-checking"]
+prerequisites = ["forge-fx-lower"]
+requires = "cpu"
+entry = ["promote_dtype", "broadcast_shapes", "infer_matmul_shape", "infer_reduce_shape", "infer_view_type", "infer_types"]
+time_limit_s = 10
+chain = "forge"

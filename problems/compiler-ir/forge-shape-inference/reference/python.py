@@ -1,0 +1,1766 @@
+"""forge: a standalone mini-ML-compiler library.
+
+Compiles PyTorch (torch.fx) modules and typed SSA graphs through shape
+inference, optimization passes, view folding, symbolic shape guards,
+min-cut partitioning, cycle-free fusion, static arena memory planning,
+budgeted rematerialization, affine index lowering, and WGSL WebGPU
+compute shader codegen.
+"""
+
+from __future__ import annotations
+
+import math
+import operator
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from torch import nn
+
+# ---- Lesson 10: forge-ssa-ir ------------------------------------------------
+
+DTYPE_SIZES: dict[str, int] = {
+    "float32": 4,
+    "int64": 8,
+    "bool": 1,
+}
+
+DTYPE_TO_NP: dict[str, Any] = {
+    "float32": np.float32,
+    "int64": np.int64,
+    "bool": np.bool_,
+}
+
+UNARY_OPS: frozenset[str] = frozenset(
+    {"neg", "exp", "log", "sqrt", "rsqrt", "silu", "relu", "tanh"}
+)
+BINARY_OPS: frozenset[str] = frozenset(
+    {"add", "sub", "mul", "div", "pow", "gt", "lt", "eq"}
+)
+TERNARY_OPS: frozenset[str] = frozenset({"where"})
+REDUCE_OPS: frozenset[str] = frozenset({"sum", "amax"})
+VIEW_OPS: frozenset[str] = frozenset({"reshape", "permute", "slice", "expand"})
+ELEMENTWISE_OPS: frozenset[str] = UNARY_OPS | BINARY_OPS | TERNARY_OPS
+ALL_OPS: frozenset[str] = (
+    ELEMENTWISE_OPS
+    | REDUCE_OPS
+    | VIEW_OPS
+    | frozenset({"input", "const", "matmul", "contiguous"})
+)
+
+
+class GraphError(ValueError):
+    """Raised when an SSA graph is structurally invalid."""
+
+
+def contiguous_strides(shape: tuple[int, ...]) -> tuple[int, ...]:
+    """Return C-order contiguous strides for ``shape``."""
+    if not shape:
+        return ()
+    strides = [1] * len(shape)
+    running = 1
+    for i in range(len(shape) - 1, -1, -1):
+        strides[i] = running
+        running *= shape[i]
+    return tuple(strides)
+
+
+@dataclass(frozen=True)
+class TensorType:
+    """Static shape, strides, and dtype of a tensor value in the IR."""
+
+    shape: tuple[int, ...]
+    strides: tuple[int, ...]
+    dtype: str = "float32"
+
+    @classmethod
+    def contiguous(cls, shape: tuple[int, ...], dtype: str = "float32") -> TensorType:
+        """Create a contiguous ``TensorType`` with the given shape and dtype."""
+        shape_t = tuple(int(d) for d in shape)
+        return cls(shape=shape_t, strides=contiguous_strides(shape_t), dtype=dtype)
+
+    @property
+    def numel(self) -> int:
+        """Total number of elements."""
+        return math.prod(self.shape) if self.shape else 1
+
+    @property
+    def nbytes(self) -> int:
+        """Total byte size assuming contiguous storage of ``numel`` elements."""
+        return self.numel * DTYPE_SIZES[self.dtype]
+
+    @property
+    def is_contiguous(self) -> bool:
+        """Whether the strides describe a row-major contiguous layout."""
+        if self.numel == 0:
+            return True
+        expected = 1
+        for size, stride in zip(reversed(self.shape), reversed(self.strides)):
+            if size == 1:
+                continue
+            if stride != expected:
+                return False
+            expected *= size
+        return True
+
+
+@dataclass
+class Node:
+    """A single SSA value definition inside a ``Graph``."""
+
+    name: str
+    op: str
+    inputs: tuple[str, ...] = ()
+    attrs: dict[str, Any] = field(default_factory=dict)
+    type: TensorType | None = None
+
+
+class Graph:
+    """Typed Static Single Assignment (SSA) computation graph."""
+
+    def __init__(self) -> None:
+        self.nodes: dict[str, Node] = {}
+        self.inputs: list[str] = []
+        self.outputs: list[str] = []
+
+    def node(self, name: str) -> Node:
+        """Return the ``Node`` named ``name`` or raise ``GraphError``."""
+        if name not in self.nodes:
+            raise GraphError(f"unknown node {name!r}")
+        return self.nodes[name]
+
+    def __contains__(self, name: str) -> bool:
+        return name in self.nodes
+
+    def __len__(self) -> int:
+        return len(self.nodes)
+
+    def clone(self) -> Graph:
+        """Return a deep copy of this graph's structure and node attributes."""
+        out = Graph()
+        for name, n in self.nodes.items():
+            attrs_copy: dict[str, Any] = {}
+            for k, v in n.attrs.items():
+                attrs_copy[k] = v.copy() if isinstance(v, np.ndarray) else v
+            out.nodes[name] = Node(
+                name=n.name,
+                op=n.op,
+                inputs=tuple(n.inputs),
+                attrs=attrs_copy,
+                type=n.type,
+            )
+        out.inputs = list(self.inputs)
+        out.outputs = list(self.outputs)
+        return out
+
+    def add_input(
+        self,
+        name: str,
+        shape: tuple[int, ...] | None = None,
+        dtype: str = "float32",
+        *,
+        is_weight: bool = False,
+    ) -> Node:
+        """Add an input placeholder node to the graph.
+
+        Args:
+            name: Unique SSA node name.
+            shape: Optional concrete shape tuple for the input tensor.
+            dtype: Element dtype name (``"float32"``, ``"int64"``, or ``"bool"``).
+            is_weight: Whether this input holds an immutable model weight or buffer.
+
+        Returns:
+            The newly created ``Node``.
+
+        Raises:
+            GraphError: If ``name`` already exists in the graph or ``dtype`` is unknown.
+        """
+        if name in self.nodes:
+            raise GraphError(f"duplicate node name {name!r}")
+        if dtype not in DTYPE_SIZES:
+            raise GraphError(f"unknown dtype {dtype!r}")
+        ttype = TensorType.contiguous(shape, dtype) if shape is not None else None
+        node = Node(name=name, op="input", inputs=(), attrs={"is_weight": is_weight}, type=ttype)
+        self.nodes[name] = node
+        self.inputs.append(name)
+        return node
+
+    def add_const(
+        self,
+        name: str,
+        value: Any,
+        dtype: str | None = None,
+    ) -> Node:
+        """Add a constant tensor or scalar node to the graph.
+
+        Args:
+            name: Unique SSA node name.
+            value: Python scalar, nested list, or NumPy array.
+            dtype: Optional explicit IR dtype; inferred from ``value`` if omitted.
+
+        Returns:
+            The newly created ``Node`` with ``attrs["value"]`` as a NumPy array.
+
+        Raises:
+            GraphError: If ``name`` already exists or ``dtype`` is unsupported.
+        """
+        if name in self.nodes:
+            raise GraphError(f"duplicate node name {name!r}")
+        if dtype is None:
+            if isinstance(value, (bool, np.bool_)):
+                dtype = "bool"
+            elif isinstance(value, (int, np.integer)):
+                dtype = "int64"
+            elif isinstance(value, np.ndarray):
+                if value.dtype == np.bool_:
+                    dtype = "bool"
+                elif np.issubdtype(value.dtype, np.integer):
+                    dtype = "int64"
+                else:
+                    dtype = "float32"
+            else:
+                dtype = "float32"
+        if dtype not in DTYPE_TO_NP:
+            raise GraphError(f"unknown dtype {dtype!r}")
+        arr = np.ascontiguousarray(np.asarray(value, dtype=DTYPE_TO_NP[dtype]))
+        ttype = TensorType.contiguous(arr.shape, dtype)
+        node = Node(name=name, op="const", inputs=(), attrs={"value": arr}, type=ttype)
+        self.nodes[name] = node
+        return node
+
+    def add_node(
+        self,
+        name: str,
+        op: str,
+        inputs: tuple[str, ...] | list[str] = (),
+        attrs: dict[str, Any] | None = None,
+        type: TensorType | None = None,
+    ) -> Node:
+        """Add an operation node to the graph.
+
+        Args:
+            name: Unique SSA node name.
+            op: Operation name from ``ALL_OPS``.
+            inputs: Ordered tuple or list of producer node names.
+            attrs: Optional dictionary of operation attributes.
+            type: Optional ``TensorType`` annotation.
+
+        Returns:
+            The newly created ``Node``.
+
+        Raises:
+            GraphError: If ``name`` already exists or ``op`` is not in ``ALL_OPS``.
+        """
+        if name in self.nodes:
+            raise GraphError(f"duplicate node name {name!r}")
+        if op not in ALL_OPS:
+            raise GraphError(f"unknown op {op!r}")
+        node = Node(
+            name=name,
+            op=op,
+            inputs=tuple(inputs),
+            attrs=dict(attrs) if attrs is not None else {},
+            type=type,
+        )
+        self.nodes[name] = node
+        return node
+
+    def set_outputs(self, names: list[str] | tuple[str, ...]) -> None:
+        """Set the ordered list of graph output node names.
+
+        Args:
+            names: Sequence of existing node names in the graph.
+
+        Raises:
+            GraphError: If any name does not exist in the graph.
+        """
+        out = list(names)
+        for name in out:
+            if name not in self.nodes:
+                raise GraphError(f"unknown output node {name!r}")
+        self.outputs = out
+
+    def users(self, name: str) -> list[str]:
+        """Return the names of all nodes that consume ``name`` as an input.
+
+        Args:
+            name: Existing node name in the graph.
+
+        Returns:
+            List of consumer node names in graph insertion order (no duplicates).
+
+        Raises:
+            GraphError: If ``name`` is not in the graph.
+        """
+        if name not in self.nodes:
+            raise GraphError(f"unknown node {name!r}")
+        return [n.name for n in self.nodes.values() if name in n.inputs]
+
+    def topo_sort(self) -> list[str]:
+        """Return all node names in a valid deterministic topological order.
+
+        Returns:
+            List of every node name in ``self.nodes`` such that each producer
+            precedes all of its consumers.
+
+        Raises:
+            GraphError: If any node references an unknown input or the graph
+                contains a cycle.
+        """
+        indegree: dict[str, int] = {name: 0 for name in self.nodes}
+        consumers: dict[str, list[str]] = {name: [] for name in self.nodes}
+        for name, node in self.nodes.items():
+            seen: set[str] = set()
+            for inp in node.inputs:
+                if inp not in self.nodes:
+                    raise GraphError(f"node {name!r} references unknown input {inp!r}")
+                if inp not in seen:
+                    seen.add(inp)
+                    indegree[name] += 1
+                    consumers[inp].append(name)
+        queue: deque[str] = deque(name for name, deg in indegree.items() if deg == 0)
+        order: list[str] = []
+        while queue:
+            cur = queue.popleft()
+            order.append(cur)
+            for nxt in consumers[cur]:
+                indegree[nxt] -= 1
+                if indegree[nxt] == 0:
+                    queue.append(nxt)
+        if len(order) != len(self.nodes):
+            raise GraphError("graph contains a cycle")
+        return order
+
+    def validate(self) -> None:
+        """Validate graph structure, ops, references, outputs, and acyclicity.
+
+        Raises:
+            GraphError: If any op is unknown, any input or output reference is
+                missing, or the graph contains a cycle.
+        """
+        for name, node in self.nodes.items():
+            if node.name != name:
+                raise GraphError(f"node key {name!r} does not match node.name {node.name!r}")
+            if node.op not in ALL_OPS:
+                raise GraphError(f"node {name!r} has unknown op {node.op!r}")
+        for out in self.outputs:
+            if out not in self.nodes:
+                raise GraphError(f"unknown output node {out!r}")
+        self.topo_sort()
+
+
+def eval_graph(graph: Graph, inputs: dict[str, np.ndarray]) -> list[np.ndarray]:
+    """Execute ``graph`` with the NumPy reference interpreter.
+
+    Args:
+        graph: Validated SSA graph to execute.
+        inputs: Mapping from input node name to NumPy array.
+
+    Returns:
+        List of NumPy arrays corresponding to ``graph.outputs`` in order.
+
+    Raises:
+        GraphError: If the graph is invalid or a required input is missing.
+    """
+    graph.validate()
+    order = graph.topo_sort()
+    env: dict[str, np.ndarray] = {}
+    dtype_order = {np.dtype(np.bool_): 0, np.dtype(np.int64): 1, np.dtype(np.float32): 2}
+
+    def _promote_pair(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        ra = dtype_order.get(a.dtype, 2)
+        rb = dtype_order.get(b.dtype, 2)
+        target = [np.bool_, np.int64, np.float32][max(ra, rb)]
+        return a.astype(target, copy=False), b.astype(target, copy=False)
+
+    for name in order:
+        node = graph.nodes[name]
+        op = node.op
+        if op == "input":
+            if name not in inputs:
+                raise GraphError(f"missing runtime input {name!r}")
+            arr = np.asarray(inputs[name])
+            if node.type is not None:
+                arr = arr.astype(DTYPE_TO_NP[node.type.dtype], copy=False)
+            env[name] = arr
+        elif op == "const":
+            env[name] = np.asarray(node.attrs["value"])
+        elif op in UNARY_OPS:
+            x = env[node.inputs[0]]
+            if op == "neg":
+                env[name] = -x
+            elif op == "exp":
+                env[name] = np.exp(x.astype(np.float32))
+            elif op == "log":
+                env[name] = np.log(x.astype(np.float32))
+            elif op == "sqrt":
+                env[name] = np.sqrt(x.astype(np.float32))
+            elif op == "rsqrt":
+                env[name] = (np.float32(1.0) / np.sqrt(x.astype(np.float32))).astype(np.float32)
+            elif op == "silu":
+                xf = x.astype(np.float32)
+                env[name] = (xf / (np.float32(1.0) + np.exp(-xf))).astype(np.float32)
+            elif op == "relu":
+                env[name] = np.maximum(x, np.zeros((), dtype=x.dtype))
+            elif op == "tanh":
+                env[name] = np.tanh(x.astype(np.float32))
+        elif op in BINARY_OPS:
+            a, b = env[node.inputs[0]], env[node.inputs[1]]
+            if op == "div":
+                env[name] = (a.astype(np.float32) / b.astype(np.float32)).astype(np.float32)
+            elif op == "pow":
+                ap, bp = _promote_pair(a, b)
+                if ap.dtype == np.float32:
+                    env[name] = np.power(ap, bp).astype(np.float32)
+                else:
+                    env[name] = np.power(ap, bp)
+            elif op in ("gt", "lt", "eq"):
+                ap, bp = _promote_pair(a, b)
+                if op == "gt":
+                    env[name] = np.greater(ap, bp)
+                elif op == "lt":
+                    env[name] = np.less(ap, bp)
+                else:
+                    env[name] = np.equal(ap, bp)
+            else:
+                ap, bp = _promote_pair(a, b)
+                if op == "add":
+                    env[name] = ap + bp
+                elif op == "sub":
+                    env[name] = ap - bp
+                elif op == "mul":
+                    env[name] = ap * bp
+        elif op == "where":
+            cond = env[node.inputs[0]].astype(np.bool_)
+            ap, bp = _promote_pair(env[node.inputs[1]], env[node.inputs[2]])
+            env[name] = np.where(cond, ap, bp)
+        elif op in REDUCE_OPS:
+            x = env[node.inputs[0]]
+            dim = node.attrs.get("dim", None)
+            keepdim = bool(node.attrs.get("keepdim", False))
+            if op == "sum":
+                out_dtype = np.float32 if x.dtype == np.float32 else np.int64
+                env[name] = np.sum(x, axis=dim, keepdims=keepdim, dtype=out_dtype)
+            else:
+                env[name] = np.max(x, axis=dim, keepdims=keepdim)
+        elif op == "matmul":
+            a = env[node.inputs[0]].astype(np.float32)
+            b = env[node.inputs[1]].astype(np.float32)
+            env[name] = np.matmul(a, b).astype(np.float32)
+        elif op == "reshape":
+            env[name] = env[node.inputs[0]].reshape(node.attrs["shape"])
+        elif op == "permute":
+            env[name] = np.transpose(env[node.inputs[0]], node.attrs["dims"])
+        elif op == "slice":
+            x = env[node.inputs[0]]
+            slices = tuple(
+                slice(s, e, st)
+                for s, e, st in zip(
+                    node.attrs["starts"], node.attrs["stops"], node.attrs["steps"]
+                )
+            )
+            env[name] = x[slices]
+        elif op == "expand":
+            x = env[node.inputs[0]]
+            raw = list(node.attrs["shape"])
+            pad = len(raw) - x.ndim
+            resolved = [
+                x.shape[i - pad] if d == -1 else d for i, d in enumerate(raw)
+            ]
+            env[name] = np.broadcast_to(x, tuple(resolved))
+        elif op == "contiguous":
+            env[name] = np.ascontiguousarray(env[node.inputs[0]])
+        else:
+            raise GraphError(f"unsupported op {op!r}")
+    return [np.asarray(env[out]) for out in graph.outputs]
+
+
+# ---- Lesson 20: forge-fx-lower ----------------------------------------------
+
+_FX_UNARY_FUNCS: dict[Any, str] = {
+    operator.neg: "neg",
+    torch.neg: "neg",
+    torch.exp: "exp",
+    torch.log: "log",
+    torch.sqrt: "sqrt",
+    torch.rsqrt: "rsqrt",
+    torch.relu: "relu",
+    F.relu: "relu",
+    torch.tanh: "tanh",
+    F.tanh: "tanh",
+    F.silu: "silu",
+}
+
+_FX_BINARY_FUNCS: dict[Any, str] = {
+    operator.add: "add",
+    torch.add: "add",
+    operator.sub: "sub",
+    torch.sub: "sub",
+    operator.mul: "mul",
+    torch.mul: "mul",
+    operator.truediv: "div",
+    torch.div: "div",
+    operator.pow: "pow",
+    torch.pow: "pow",
+    operator.gt: "gt",
+    torch.gt: "gt",
+    operator.lt: "lt",
+    torch.lt: "lt",
+    operator.eq: "eq",
+    torch.eq: "eq",
+    operator.matmul: "matmul",
+    torch.matmul: "matmul",
+    torch.bmm: "matmul",
+    torch.mm: "matmul",
+}
+
+
+def _torch_dtype_to_str(dtype: torch.dtype) -> str:
+    """Convert a PyTorch dtype to its forge IR dtype string."""
+    if dtype == torch.bool:
+        return "bool"
+    if dtype in (torch.int64, torch.int32, torch.int16, torch.int8, torch.uint8):
+        return "int64"
+    return "float32"
+
+
+def _lower_fx_linear(
+    graph: Graph,
+    weights: dict[str, np.ndarray],
+    name: str,
+    x_name: str,
+    module: nn.Linear,
+    target: str,
+) -> tuple[str, tuple[int, ...]]:
+    """Lower an ``nn.Linear`` leaf module into weight inputs, permute, matmul, and bias add.
+
+    Args:
+        graph: Destination SSA graph.
+        weights: Dictionary populated with contiguous NumPy weight arrays.
+        name: Base SSA name for the lowered output.
+        x_name: SSA node name of the activation input.
+        module: The ``nn.Linear`` module instance.
+        target: Dotted FX module path used to derive unique weight names.
+
+    Returns:
+        Tuple ``(output_node_name, output_shape)`` where ``output_shape`` is the
+        concrete shape of the linear layer output.
+    """
+    w_name = f"{target}.weight"
+    w_arr = np.ascontiguousarray(module.weight.detach().cpu().numpy().astype(np.float32))
+    if w_name not in graph:
+        graph.add_input(w_name, shape=w_arr.shape, dtype="float32", is_weight=True)
+        weights[w_name] = w_arr
+    wt_name = f"{name}_wt"
+    graph.add_node(wt_name, "permute", (w_name,), {"dims": (1, 0)})
+    x_node = graph.node(x_name)
+    in_shape = x_node.type.shape if x_node.type is not None else ()
+    out_features = w_arr.shape[0]
+    out_shape = (*in_shape[:-1], out_features) if in_shape else (out_features,)
+    mm_name = f"{name}_mm" if module.bias is not None else name
+    graph.add_node(
+        mm_name, "matmul", (x_name, wt_name), {}, TensorType.contiguous(out_shape, "float32")
+    )
+    if module.bias is None:
+        return mm_name, out_shape
+    b_name = f"{target}.bias"
+    b_arr = np.ascontiguousarray(module.bias.detach().cpu().numpy().astype(np.float32))
+    if b_name not in graph:
+        graph.add_input(b_name, shape=b_arr.shape, dtype="float32", is_weight=True)
+        weights[b_name] = b_arr
+    graph.add_node(
+        name, "add", (mm_name, b_name), {}, TensorType.contiguous(out_shape, "float32")
+    )
+    return name, out_shape
+
+
+def _lower_fx_softmax(
+    graph: Graph,
+    name: str,
+    x_name: str,
+    x_shape: tuple[int, ...],
+    dim: int,
+) -> tuple[str, tuple[int, ...]]:
+    """Decompose softmax along ``dim`` into ``amax``, ``sub``, ``exp``, ``sum``, and ``div``.
+
+    Args:
+        graph: Destination SSA graph.
+        name: SSA name for the final softmax output node.
+        x_name: SSA node name of the input tensor.
+        x_shape: Concrete shape of the input tensor.
+        dim: Axis along which to compute softmax (negative indices allowed).
+
+    Returns:
+        Tuple ``(output_node_name, output_shape)``.
+    """
+    ndim = len(x_shape)
+    norm_dim = dim if dim >= 0 else ndim + dim
+    red_shape = tuple(1 if i == norm_dim else d for i, d in enumerate(x_shape))
+    max_name = f"{name}_max"
+    sub_name = f"{name}_sub"
+    exp_name = f"{name}_exp"
+    sum_name = f"{name}_sum"
+    graph.add_node(
+        max_name,
+        "amax",
+        (x_name,),
+        {"dim": norm_dim, "keepdim": True},
+        TensorType.contiguous(red_shape, "float32"),
+    )
+    graph.add_node(
+        sub_name, "sub", (x_name, max_name), {}, TensorType.contiguous(x_shape, "float32")
+    )
+    graph.add_node(
+        exp_name, "exp", (sub_name,), {}, TensorType.contiguous(x_shape, "float32")
+    )
+    graph.add_node(
+        sum_name,
+        "sum",
+        (exp_name,),
+        {"dim": norm_dim, "keepdim": True},
+        TensorType.contiguous(red_shape, "float32"),
+    )
+    graph.add_node(
+        name, "div", (exp_name, sum_name), {}, TensorType.contiguous(x_shape, "float32")
+    )
+    return name, x_shape
+
+
+def _lower_fx_getitem(
+    graph: Graph,
+    name: str,
+    src_name: str,
+    src_shape: tuple[int, ...],
+    src_dtype: str,
+    index: Any,
+) -> tuple[str, tuple[int, ...]]:
+    """Lower tensor ``operator.getitem`` slicing and ``None`` unsqueeze to IR ops.
+
+    Args:
+        graph: Destination SSA graph.
+        name: SSA name for the output node.
+        src_name: SSA node name of the indexed tensor.
+        src_shape: Concrete shape of the source tensor.
+        src_dtype: Dtype string of the source tensor.
+        index: Slice, int, ``None``, or tuple of those passed to ``getitem``.
+
+    Returns:
+        Tuple ``(output_node_name, output_shape)``.
+    """
+    idx_tuple = index if isinstance(index, tuple) else (index,)
+    # Expand Ellipsis if present
+    non_none = sum(1 for item in idx_tuple if item is not None and item is not Ellipsis)
+    expanded: list[Any] = []
+    for item in idx_tuple:
+        if item is Ellipsis:
+            expanded.extend([slice(None)] * (len(src_shape) - non_none))
+        else:
+            expanded.append(item)
+    while sum(1 for item in expanded if item is not None) < len(src_shape):
+        expanded.append(slice(None))
+
+    starts: list[int] = []
+    stops: list[int] = []
+    steps: list[int] = []
+    sliced_shape: list[int] = []
+    final_shape: list[int] = []
+    need_slice = False
+    need_reshape = False
+    src_axis = 0
+
+    for item in expanded:
+        if item is None:
+            final_shape.append(1)
+            need_reshape = True
+        elif isinstance(item, int):
+            dim_size = src_shape[src_axis]
+            pos = item if item >= 0 else dim_size + item
+            starts.append(pos)
+            stops.append(pos + 1)
+            steps.append(1)
+            sliced_shape.append(1)
+            need_slice = True
+            need_reshape = True
+            src_axis += 1
+        elif isinstance(item, slice):
+            dim_size = src_shape[src_axis]
+            st, sp, step = item.indices(dim_size)
+            starts.append(st)
+            stops.append(sp)
+            steps.append(step)
+            length = max(0, (sp - st + step - 1) // step)
+            sliced_shape.append(length)
+            final_shape.append(length)
+            if st != 0 or sp != dim_size or step != 1:
+                need_slice = True
+            src_axis += 1
+        else:
+            raise GraphError(f"unsupported getitem index {item!r}")
+
+    cur = src_name
+    if need_slice:
+        sl_name = f"{name}_slice" if need_reshape else name
+        graph.add_node(
+            sl_name,
+            "slice",
+            (cur,),
+            {"starts": tuple(starts), "stops": tuple(stops), "steps": tuple(steps)},
+            TensorType.contiguous(tuple(sliced_shape), src_dtype),
+        )
+        cur = sl_name
+    if need_reshape:
+        graph.add_node(
+            name,
+            "reshape",
+            (cur,),
+            {"shape": tuple(final_shape)},
+            TensorType.contiguous(tuple(final_shape), src_dtype),
+        )
+        cur = name
+    if not need_slice and not need_reshape:
+        graph.add_node(
+            name,
+            "reshape",
+            (cur,),
+            {"shape": tuple(final_shape)},
+            TensorType.contiguous(tuple(final_shape), src_dtype),
+        )
+        cur = name
+    return cur, tuple(final_shape)
+
+
+def from_fx(
+    module: nn.Module,
+    example_inputs: torch.Tensor | tuple[torch.Tensor, ...] | list[torch.Tensor],
+) -> tuple[Graph, dict[str, np.ndarray]]:
+    """Trace a PyTorch ``nn.Module`` with ``torch.fx`` and lower it to a forge ``Graph``.
+
+    Args:
+        module: Traceable PyTorch ``nn.Module``.
+        example_inputs: Single example ``torch.Tensor`` or sequence matching
+            ``module.forward`` positional arguments.
+
+    Returns:
+        Tuple ``(graph, weights)`` where ``graph`` is the lowered SSA graph
+        (with parameter/buffer inputs flagged ``is_weight=True``) and
+        ``weights`` maps each weight input name to a contiguous NumPy array.
+
+    Raises:
+        GraphError: If an unsupported FX opcode, function, method, or module
+            is encountered.
+    """
+    if isinstance(example_inputs, torch.Tensor):
+        examples = (example_inputs,)
+    else:
+        examples = tuple(example_inputs)
+
+    traced = torch.fx.symbolic_trace(module)
+    graph = Graph()
+    weights: dict[str, np.ndarray] = {}
+    node_map: dict[str, str] = {}
+    shapes: dict[str, tuple[int, ...]] = {}
+    dtypes: dict[str, str] = {}
+    # Maps FX node name -> concrete tuple/int for getattr(..., 'shape') & getitem unpacking
+    shape_tuples: dict[str, tuple[int, ...]] = {}
+    shape_refs: dict[str, tuple[tuple[str, int] | int, ...]] = {}
+    dim_values: dict[str, int] = {}
+    dim_refs: dict[str, tuple[str, int] | int] = {}
+    const_counter = 0
+    placeholder_idx = 0
+
+    def _next_const(val: Any, dtype: str | None = None) -> str:
+        nonlocal const_counter
+        cname = f"_c{const_counter}"
+        const_counter += 1
+        cnode = graph.add_const(cname, val, dtype=dtype)
+        shapes[cname] = cnode.type.shape if cnode.type is not None else ()
+        dtypes[cname] = cnode.type.dtype if cnode.type is not None else "float32"
+        return cname
+
+    def _as_node(arg: Any) -> str:
+        if isinstance(arg, torch.fx.Node):
+            if arg.name in dim_values:
+                return _next_const(dim_values[arg.name], dtype="int64")
+            return node_map[arg.name]
+        return _next_const(arg)
+
+    def _resolve_dim(arg: Any) -> tuple[int, tuple[str, int] | int]:
+        if isinstance(arg, torch.fx.Node):
+            return dim_values[arg.name], dim_refs[arg.name]
+        return int(arg), int(arg)
+
+    def _broadcast_shape(sa: tuple[int, ...], sb: tuple[int, ...]) -> tuple[int, ...]:
+        na, nb = len(sa), len(sb)
+        n = max(na, nb)
+        pa = (1,) * (n - na) + sa
+        pb = (1,) * (n - nb) + sb
+        return tuple(max(a, b) for a, b in zip(pa, pb))
+
+    def _broadcast_refs(
+        ra: tuple[tuple[str, int] | int, ...],
+        sa: tuple[int, ...],
+        rb: tuple[tuple[str, int] | int, ...],
+        sb: tuple[int, ...],
+    ) -> tuple[tuple[str, int] | int, ...]:
+        n = max(len(sa), len(sb))
+        pa = (1,) * (n - len(sa)) + sa
+        pb = (1,) * (n - len(sb)) + sb
+        pra: tuple[tuple[str, int] | int, ...] = (1,) * (n - len(ra)) + ra
+        prb: tuple[tuple[str, int] | int, ...] = (1,) * (n - len(rb)) + rb
+        out: list[tuple[str, int] | int] = []
+        for da, db, r_a, r_b in zip(pa, pb, pra, prb):
+            if da == 1 and db != 1:
+                out.append(r_b)
+            elif db == 1 and da != 1:
+                out.append(r_a)
+            else:
+                out.append(r_a if isinstance(r_a, tuple) else r_b)
+        return tuple(out)
+
+    def _matmul_shape(sa: tuple[int, ...], sb: tuple[int, ...]) -> tuple[int, ...]:
+        if len(sa) == 2 and len(sb) == 2:
+            return (sa[0], sb[1])
+        batch = _broadcast_shape(sa[:-2], sb[:-2])
+        return (*batch, sa[-2], sb[-1])
+
+    def _reduce_shape(
+        shape: tuple[int, ...], dim: int | tuple[int, ...] | None, keepdim: bool
+    ) -> tuple[int, ...]:
+        if dim is None:
+            return (1,) * len(shape) if keepdim else ()
+        dims = (dim,) if isinstance(dim, int) else tuple(dim)
+        norm = {d if d >= 0 else len(shape) + d for d in dims}
+        out = []
+        for i, d in enumerate(shape):
+            if i in norm:
+                if keepdim:
+                    out.append(1)
+            else:
+                out.append(d)
+        return tuple(out)
+
+    def _resolve_target_shape(
+        in_shape: tuple[int, ...], raw_args: tuple[Any, ...]
+    ) -> tuple[tuple[int, ...], tuple[tuple[str, int] | int, ...]]:
+        if len(raw_args) == 1 and isinstance(raw_args[0], (tuple, list)):
+            items = tuple(raw_args[0])
+        else:
+            items = raw_args
+        vals: list[int] = []
+        refs: list[tuple[str, int] | int] = []
+        for item in items:
+            v, r = _resolve_dim(item)
+            vals.append(v)
+            refs.append(r)
+        if -1 in vals:
+            known = math.prod(d for d in vals if d != -1)
+            inferred = math.prod(in_shape) // known
+            idx = vals.index(-1)
+            vals[idx] = inferred
+            refs[idx] = -1
+        return tuple(vals), tuple(refs)
+
+    for fx_node in traced.graph.nodes:
+        op = fx_node.op
+        target = fx_node.target
+        name = fx_node.name
+
+        if op == "placeholder":
+            ex = examples[placeholder_idx]
+            placeholder_idx += 1
+            sh = tuple(int(d) for d in ex.shape)
+            dt = _torch_dtype_to_str(ex.dtype)
+            graph.add_input(name, shape=sh, dtype=dt, is_weight=False)
+            node_map[name] = name
+            shapes[name] = sh
+            dtypes[name] = dt
+            shape_refs[name] = tuple((name, i) for i in range(len(sh)))
+
+        elif op == "get_attr":
+            attr_val: Any = traced
+            for part in str(target).split("."):
+                attr_val = getattr(attr_val, part)
+            dt = _torch_dtype_to_str(attr_val.dtype)
+            arr = np.ascontiguousarray(attr_val.detach().cpu().numpy().astype(DTYPE_TO_NP[dt]))
+            w_name = str(target)
+            if w_name not in graph:
+                graph.add_input(w_name, shape=arr.shape, dtype=dt, is_weight=True)
+                weights[w_name] = arr
+            node_map[name] = w_name
+            shapes[w_name] = arr.shape
+            dtypes[w_name] = dt
+            shapes[name] = arr.shape
+            dtypes[name] = dt
+            shape_refs[name] = tuple(int(d) for d in arr.shape)
+
+        elif op == "call_module":
+            submod = traced.get_submodule(str(target))
+            x_name = _as_node(fx_node.args[0])
+            if isinstance(submod, nn.Linear):
+                out_name, out_sh = _lower_fx_linear(graph, weights, name, x_name, submod, str(target))
+                node_map[name] = out_name
+                shapes[out_name] = out_sh
+                shapes[name] = out_sh
+                dtypes[out_name] = "float32"
+                dtypes[name] = "float32"
+                in_refs = shape_refs.get(fx_node.args[0].name, ())
+                shape_refs[name] = (*in_refs[:-1], out_sh[-1]) if in_refs else out_sh
+            elif isinstance(submod, (nn.SiLU, nn.ReLU, nn.Tanh)):
+                uop = {nn.SiLU: "silu", nn.ReLU: "relu", nn.Tanh: "tanh"}[type(submod)]
+                in_sh = shapes[x_name]
+                graph.add_node(name, uop, (x_name,), {}, TensorType.contiguous(in_sh, "float32"))
+                node_map[name] = name
+                shapes[name] = in_sh
+                dtypes[name] = "float32"
+                shape_refs[name] = shape_refs.get(fx_node.args[0].name, in_sh)
+            elif isinstance(submod, nn.Identity):
+                node_map[name] = x_name
+                shapes[name] = shapes[x_name]
+                dtypes[name] = dtypes[x_name]
+                shape_refs[name] = shape_refs.get(fx_node.args[0].name, shapes[x_name])
+            else:
+                raise GraphError(f"unsupported FX leaf module {type(submod).__name__}")
+
+        elif op == "call_function":
+            if target is getattr:
+                src_fx, attr_name = fx_node.args
+                if attr_name == "shape":
+                    shape_tuples[name] = shapes[node_map[src_fx.name]]
+                    shape_refs[name] = shape_refs.get(src_fx.name, shape_tuples[name])
+                elif attr_name == "T":
+                    src = node_map[src_fx.name]
+                    in_sh = shapes[src]
+                    dims = tuple(reversed(range(len(in_sh))))
+                    out_sh = tuple(in_sh[d] for d in dims)
+                    graph.add_node(
+                        name, "permute", (src,), {"dims": dims},
+                        TensorType.contiguous(out_sh, dtypes[src]),
+                    )
+                    node_map[name] = name
+                    shapes[name] = out_sh
+                    dtypes[name] = dtypes[src]
+                    in_r = shape_refs.get(src_fx.name, in_sh)
+                    shape_refs[name] = tuple(in_r[d] for d in dims)
+                else:
+                    raise GraphError(f"unsupported getattr({attr_name!r})")
+
+            elif target is operator.getitem:
+                src_fx, idx = fx_node.args
+                if src_fx.name in shape_tuples:
+                    dim_values[name] = shape_tuples[src_fx.name][idx]
+                    dim_refs[name] = shape_refs[src_fx.name][idx]
+                else:
+                    src = node_map[src_fx.name]
+                    out_name, out_sh = _lower_fx_getitem(
+                        graph, name, src, shapes[src], dtypes[src], idx
+                    )
+                    node_map[name] = out_name
+                    shapes[out_name] = out_sh
+                    shapes[name] = out_sh
+                    dtypes[out_name] = dtypes[src]
+                    dtypes[name] = dtypes[src]
+                    shape_refs[name] = out_sh
+
+            elif target in (F.softmax, torch.softmax):
+                x_name = _as_node(fx_node.args[0])
+                dim = fx_node.kwargs.get("dim", fx_node.args[1] if len(fx_node.args) > 1 else -1)
+                out_name, out_sh = _lower_fx_softmax(graph, name, x_name, shapes[x_name], int(dim))
+                node_map[name] = out_name
+                shapes[out_name] = out_sh
+                shapes[name] = out_sh
+                dtypes[out_name] = "float32"
+                dtypes[name] = "float32"
+                shape_refs[name] = shape_refs.get(fx_node.args[0].name, out_sh)
+
+            elif target in _FX_UNARY_FUNCS:
+                uop = _FX_UNARY_FUNCS[target]
+                x_name = _as_node(fx_node.args[0])
+                in_sh = shapes[x_name]
+                dt = dtypes[x_name] if uop in ("neg", "relu") else "float32"
+                graph.add_node(name, uop, (x_name,), {}, TensorType.contiguous(in_sh, dt))
+                node_map[name] = name
+                shapes[name] = in_sh
+                dtypes[name] = dt
+                shape_refs[name] = shape_refs.get(fx_node.args[0].name, in_sh)
+
+            elif target in _FX_BINARY_FUNCS:
+                bop = _FX_BINARY_FUNCS[target]
+                a_name = _as_node(fx_node.args[0])
+                b_name = _as_node(fx_node.args[1])
+                sa, sb = shapes[a_name], shapes[b_name]
+                if bop == "matmul":
+                    out_sh = _matmul_shape(sa, sb)
+                    dt = "float32"
+                else:
+                    out_sh = _broadcast_shape(sa, sb)
+                    if bop in ("gt", "lt", "eq"):
+                        dt = "bool"
+                    elif bop == "div":
+                        dt = "float32"
+                    else:
+                        dt = "float32" if "float32" in (dtypes[a_name], dtypes[b_name]) else dtypes[a_name]
+                graph.add_node(
+                    name, bop, (a_name, b_name), {}, TensorType.contiguous(out_sh, dt)
+                )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = dt
+                ra = (
+                    shape_refs.get(fx_node.args[0].name, sa)
+                    if isinstance(fx_node.args[0], torch.fx.Node)
+                    else sa
+                )
+                rb = (
+                    shape_refs.get(fx_node.args[1].name, sb)
+                    if isinstance(fx_node.args[1], torch.fx.Node)
+                    else sb
+                )
+                if bop == "matmul":
+                    b_refs = _broadcast_refs(ra[:-2], sa[:-2], rb[:-2], sb[:-2])
+                    shape_refs[name] = (*b_refs, ra[-2], rb[-1])
+                else:
+                    shape_refs[name] = _broadcast_refs(ra, sa, rb, sb)
+
+            elif target is torch.where:
+                c_name = _as_node(fx_node.args[0])
+                a_name = _as_node(fx_node.args[1])
+                b_name = _as_node(fx_node.args[2])
+                out_sh = _broadcast_shape(
+                    shapes[c_name], _broadcast_shape(shapes[a_name], shapes[b_name])
+                )
+                dt = "float32" if "float32" in (dtypes[a_name], dtypes[b_name]) else dtypes[a_name]
+                graph.add_node(
+                    name, "where", (c_name, a_name, b_name), {}, TensorType.contiguous(out_sh, dt)
+                )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = dt
+                rc = (
+                    shape_refs.get(fx_node.args[0].name, shapes[c_name])
+                    if isinstance(fx_node.args[0], torch.fx.Node)
+                    else shapes[c_name]
+                )
+                ra = (
+                    shape_refs.get(fx_node.args[1].name, shapes[a_name])
+                    if isinstance(fx_node.args[1], torch.fx.Node)
+                    else shapes[a_name]
+                )
+                rb = (
+                    shape_refs.get(fx_node.args[2].name, shapes[b_name])
+                    if isinstance(fx_node.args[2], torch.fx.Node)
+                    else shapes[b_name]
+                )
+                ab_sh = _broadcast_shape(shapes[a_name], shapes[b_name])
+                ab_r = _broadcast_refs(ra, shapes[a_name], rb, shapes[b_name])
+                shape_refs[name] = _broadcast_refs(rc, shapes[c_name], ab_r, ab_sh)
+
+            elif target in (torch.sum, torch.amax):
+                rop = "sum" if target is torch.sum else "amax"
+                x_name = _as_node(fx_node.args[0])
+                dim = fx_node.kwargs.get("dim", fx_node.args[1] if len(fx_node.args) > 1 else None)
+                keepdim = bool(
+                    fx_node.kwargs.get("keepdim", fx_node.args[2] if len(fx_node.args) > 2 else False)
+                )
+                out_sh = _reduce_shape(shapes[x_name], dim, keepdim)
+                dt = dtypes[x_name]
+                graph.add_node(
+                    name,
+                    rop,
+                    (x_name,),
+                    {"dim": dim, "keepdim": keepdim},
+                    TensorType.contiguous(out_sh, dt),
+                )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = dt
+                shape_refs[name] = out_sh
+
+            elif target is torch.mean:
+                x_name = _as_node(fx_node.args[0])
+                dim = fx_node.kwargs.get("dim", fx_node.args[1] if len(fx_node.args) > 1 else None)
+                keepdim = bool(
+                    fx_node.kwargs.get("keepdim", fx_node.args[2] if len(fx_node.args) > 2 else False)
+                )
+                in_sh = shapes[x_name]
+                out_sh = _reduce_shape(in_sh, dim, keepdim)
+                denom = math.prod(in_sh) // max(1, math.prod(out_sh))
+                sum_name = f"{name}_sum"
+                graph.add_node(
+                    sum_name,
+                    "sum",
+                    (x_name,),
+                    {"dim": dim, "keepdim": keepdim},
+                    TensorType.contiguous(out_sh, "float32"),
+                )
+                c_denom = _next_const(float(denom), dtype="float32")
+                graph.add_node(
+                    name, "div", (sum_name, c_denom), {}, TensorType.contiguous(out_sh, "float32")
+                )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = "float32"
+                shape_refs[name] = out_sh
+
+            elif target is torch.transpose:
+                x_name = _as_node(fx_node.args[0])
+                in_sh = shapes[x_name]
+                ndim = len(in_sh)
+                d0 = int(fx_node.args[1]) % ndim
+                d1 = int(fx_node.args[2]) % ndim
+                dims = list(range(ndim))
+                dims[d0], dims[d1] = dims[d1], dims[d0]
+                out_sh = tuple(in_sh[d] for d in dims)
+                graph.add_node(
+                    name, "permute", (x_name,), {"dims": tuple(dims)},
+                    TensorType.contiguous(out_sh, dtypes[x_name]),
+                )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = dtypes[x_name]
+                in_r = shape_refs.get(fx_node.args[0].name, in_sh)
+                shape_refs[name] = tuple(in_r[d] for d in dims)
+
+            elif target is torch.permute:
+                x_name = _as_node(fx_node.args[0])
+                in_sh = shapes[x_name]
+                raw_dims = fx_node.args[1]
+                dims = tuple(int(d) % len(in_sh) for d in raw_dims)
+                out_sh = tuple(in_sh[d] for d in dims)
+                graph.add_node(
+                    name, "permute", (x_name,), {"dims": dims},
+                    TensorType.contiguous(out_sh, dtypes[x_name]),
+                )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = dtypes[x_name]
+                in_r = shape_refs.get(fx_node.args[0].name, in_sh)
+                shape_refs[name] = tuple(in_r[d] for d in dims)
+
+            elif target is torch.reshape:
+                x_name = _as_node(fx_node.args[0])
+                in_sh = shapes[x_name]
+                out_sh, sym_sh = _resolve_target_shape(in_sh, (fx_node.args[1],))
+                attrs: dict[str, Any] = {"shape": out_sh}
+                if any(isinstance(r, tuple) for r in sym_sh):
+                    attrs["sym_shape"] = sym_sh
+                graph.add_node(
+                    name, "reshape", (x_name,), attrs,
+                    TensorType.contiguous(out_sh, dtypes[x_name]),
+                )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = dtypes[x_name]
+                shape_refs[name] = sym_sh
+
+            elif target is torch.narrow:
+                x_name = _as_node(fx_node.args[0])
+                in_sh = shapes[x_name]
+                ndim = len(in_sh)
+                dim = int(fx_node.args[1]) % ndim
+                start_v, _ = _resolve_dim(fx_node.args[2])
+                len_v, len_r = _resolve_dim(fx_node.args[3])
+                starts = [0] * ndim
+                stops = list(in_sh)
+                steps = [1] * ndim
+                sym_stops: list[tuple[str, int] | int] = list(
+                    shape_refs.get(fx_node.args[0].name, in_sh)
+                )
+                starts[dim] = start_v
+                stops[dim] = start_v + len_v
+                if start_v == 0 and isinstance(len_r, tuple):
+                    sym_stops[dim] = len_r
+                else:
+                    sym_stops[dim] = start_v + len_v
+                out_sh = tuple(stops[i] - starts[i] for i in range(ndim))
+                attrs = {
+                    "starts": tuple(starts),
+                    "stops": tuple(stops),
+                    "steps": tuple(steps),
+                }
+                if any(isinstance(r, tuple) for r in sym_stops):
+                    attrs["sym_stops"] = tuple(sym_stops)
+                graph.add_node(
+                    name, "slice", (x_name,), attrs,
+                    TensorType.contiguous(out_sh, dtypes[x_name]),
+                )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = dtypes[x_name]
+                shape_refs[name] = tuple(sym_stops)
+
+            elif target is F.linear:
+                x_name = _as_node(fx_node.args[0])
+                w_name = _as_node(fx_node.args[1])
+                wt_name = f"{name}_wt"
+                graph.add_node(wt_name, "permute", (w_name,), {"dims": (1, 0)})
+                in_sh = shapes[x_name]
+                w_sh = shapes[w_name]
+                out_sh = (*in_sh[:-1], w_sh[0])
+                has_bias = len(fx_node.args) > 2 and fx_node.args[2] is not None
+                mm_name = f"{name}_mm" if has_bias else name
+                graph.add_node(
+                    mm_name, "matmul", (x_name, wt_name), {},
+                    TensorType.contiguous(out_sh, "float32"),
+                )
+                if has_bias:
+                    b_name = _as_node(fx_node.args[2])
+                    graph.add_node(
+                        name, "add", (mm_name, b_name), {},
+                        TensorType.contiguous(out_sh, "float32"),
+                    )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = "float32"
+                shape_refs[name] = out_sh
+
+            else:
+                raise GraphError(f"unsupported FX call_function {target!r}")
+
+        elif op == "call_method":
+            method = str(target)
+            src_fx = fx_node.args[0]
+            x_name = _as_node(src_fx)
+            in_sh = shapes[x_name]
+            in_dt = dtypes[x_name]
+
+            if method in ("pow", "add", "sub", "mul", "div"):
+                b_name = _as_node(fx_node.args[1])
+                out_sh = _broadcast_shape(in_sh, shapes[b_name])
+                dt = "float32" if method == "div" or "float32" in (in_dt, dtypes[b_name]) else in_dt
+                graph.add_node(
+                    name, method, (x_name, b_name), {}, TensorType.contiguous(out_sh, dt)
+                )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = dt
+                ra = shape_refs.get(src_fx.name, in_sh)
+                rb = (
+                    shape_refs.get(fx_node.args[1].name, shapes[b_name])
+                    if isinstance(fx_node.args[1], torch.fx.Node)
+                    else shapes[b_name]
+                )
+                shape_refs[name] = _broadcast_refs(ra, in_sh, rb, shapes[b_name])
+
+            elif method in UNARY_OPS:
+                dt = in_dt if method in ("neg", "relu") else "float32"
+                graph.add_node(name, method, (x_name,), {}, TensorType.contiguous(in_sh, dt))
+                node_map[name] = name
+                shapes[name] = in_sh
+                dtypes[name] = dt
+                shape_refs[name] = shape_refs.get(src_fx.name, in_sh)
+
+            elif method in ("sum", "amax"):
+                dim = fx_node.kwargs.get("dim", fx_node.args[1] if len(fx_node.args) > 1 else None)
+                keepdim = bool(
+                    fx_node.kwargs.get("keepdim", fx_node.args[2] if len(fx_node.args) > 2 else False)
+                )
+                out_sh = _reduce_shape(in_sh, dim, keepdim)
+                graph.add_node(
+                    name,
+                    method,
+                    (x_name,),
+                    {"dim": dim, "keepdim": keepdim},
+                    TensorType.contiguous(out_sh, in_dt),
+                )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = in_dt
+                shape_refs[name] = out_sh
+
+            elif method == "mean":
+                dim = fx_node.kwargs.get("dim", fx_node.args[1] if len(fx_node.args) > 1 else None)
+                keepdim = bool(
+                    fx_node.kwargs.get("keepdim", fx_node.args[2] if len(fx_node.args) > 2 else False)
+                )
+                out_sh = _reduce_shape(in_sh, dim, keepdim)
+                denom = math.prod(in_sh) // max(1, math.prod(out_sh))
+                sum_name = f"{name}_sum"
+                graph.add_node(
+                    sum_name,
+                    "sum",
+                    (x_name,),
+                    {"dim": dim, "keepdim": keepdim},
+                    TensorType.contiguous(out_sh, "float32"),
+                )
+                c_denom = _next_const(float(denom), dtype="float32")
+                graph.add_node(
+                    name, "div", (sum_name, c_denom), {}, TensorType.contiguous(out_sh, "float32")
+                )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = "float32"
+                shape_refs[name] = out_sh
+
+            elif method in ("view", "reshape"):
+                out_sh, sym_sh = _resolve_target_shape(in_sh, fx_node.args[1:])
+                attrs = {"shape": out_sh}
+                if any(isinstance(r, tuple) for r in sym_sh):
+                    attrs["sym_shape"] = sym_sh
+                graph.add_node(
+                    name, "reshape", (x_name,), attrs, TensorType.contiguous(out_sh, in_dt)
+                )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = in_dt
+                shape_refs[name] = sym_sh
+
+            elif method == "transpose":
+                ndim = len(in_sh)
+                d0 = int(fx_node.args[1]) % ndim
+                d1 = int(fx_node.args[2]) % ndim
+                dims = list(range(ndim))
+                dims[d0], dims[d1] = dims[d1], dims[d0]
+                out_sh = tuple(in_sh[d] for d in dims)
+                graph.add_node(
+                    name, "permute", (x_name,), {"dims": tuple(dims)},
+                    TensorType.contiguous(out_sh, in_dt),
+                )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = in_dt
+                in_r = shape_refs.get(src_fx.name, in_sh)
+                shape_refs[name] = tuple(in_r[d] for d in dims)
+
+            elif method == "permute":
+                raw_dims = (
+                    fx_node.args[1]
+                    if len(fx_node.args) == 2 and isinstance(fx_node.args[1], (tuple, list))
+                    else fx_node.args[1:]
+                )
+                dims = tuple(int(d) % len(in_sh) for d in raw_dims)
+                out_sh = tuple(in_sh[d] for d in dims)
+                graph.add_node(
+                    name, "permute", (x_name,), {"dims": dims},
+                    TensorType.contiguous(out_sh, in_dt),
+                )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = in_dt
+                in_r = shape_refs.get(src_fx.name, in_sh)
+                shape_refs[name] = tuple(in_r[d] for d in dims)
+
+            elif method == "expand":
+                raw = (
+                    tuple(fx_node.args[1])
+                    if len(fx_node.args) == 2 and isinstance(fx_node.args[1], (tuple, list))
+                    else fx_node.args[1:]
+                )
+                vals: list[int] = []
+                refs: list[tuple[str, int] | int] = []
+                pad = len(raw) - len(in_sh)
+                in_r = shape_refs.get(src_fx.name, in_sh)
+                for i, item in enumerate(raw):
+                    v, r = _resolve_dim(item)
+                    if v == -1:
+                        vals.append(in_sh[i - pad])
+                        refs.append(in_r[i - pad])
+                    else:
+                        vals.append(v)
+                        refs.append(r)
+                out_sh = tuple(vals)
+                attrs = {"shape": out_sh}
+                if any(isinstance(r, tuple) for r in refs):
+                    attrs["sym_shape"] = tuple(refs)
+                graph.add_node(
+                    name, "expand", (x_name,), attrs, TensorType.contiguous(out_sh, in_dt)
+                )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = in_dt
+                shape_refs[name] = tuple(refs)
+
+            elif method == "contiguous":
+                graph.add_node(
+                    name, "contiguous", (x_name,), {}, TensorType.contiguous(in_sh, in_dt)
+                )
+                node_map[name] = name
+                shapes[name] = in_sh
+                dtypes[name] = in_dt
+                shape_refs[name] = shape_refs.get(src_fx.name, in_sh)
+
+            elif method == "narrow":
+                ndim = len(in_sh)
+                dim = int(fx_node.args[1]) % ndim
+                start_v, _ = _resolve_dim(fx_node.args[2])
+                len_v, len_r = _resolve_dim(fx_node.args[3])
+                starts = [0] * ndim
+                stops = list(in_sh)
+                steps = [1] * ndim
+                sym_stops = list(shape_refs.get(src_fx.name, in_sh))
+                starts[dim] = start_v
+                stops[dim] = start_v + len_v
+                if start_v == 0 and isinstance(len_r, tuple):
+                    sym_stops[dim] = len_r
+                else:
+                    sym_stops[dim] = start_v + len_v
+                out_sh = tuple(stops[i] - starts[i] for i in range(ndim))
+                attrs = {
+                    "starts": tuple(starts),
+                    "stops": tuple(stops),
+                    "steps": tuple(steps),
+                }
+                if any(isinstance(r, tuple) for r in sym_stops):
+                    attrs["sym_stops"] = tuple(sym_stops)
+                graph.add_node(
+                    name, "slice", (x_name,), attrs, TensorType.contiguous(out_sh, in_dt)
+                )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = in_dt
+                shape_refs[name] = tuple(sym_stops)
+
+            elif method == "unsqueeze":
+                d = int(fx_node.args[1])
+                norm = d if d >= 0 else len(in_sh) + 1 + d
+                out_sh = (*in_sh[:norm], 1, *in_sh[norm:])
+                in_r = shape_refs.get(src_fx.name, in_sh)
+                sym_sh = (*in_r[:norm], 1, *in_r[norm:])
+                attrs = {"shape": out_sh}
+                if any(isinstance(r, tuple) for r in sym_sh):
+                    attrs["sym_shape"] = sym_sh
+                graph.add_node(
+                    name, "reshape", (x_name,), attrs, TensorType.contiguous(out_sh, in_dt)
+                )
+                node_map[name] = name
+                shapes[name] = out_sh
+                dtypes[name] = in_dt
+                shape_refs[name] = sym_sh
+
+            elif method == "size":
+                if len(fx_node.args) == 1:
+                    shape_tuples[name] = in_sh
+                    shape_refs[name] = shape_refs.get(src_fx.name, in_sh)
+                else:
+                    d = int(fx_node.args[1])
+                    dim_values[name] = in_sh[d]
+                    dim_refs[name] = shape_refs.get(src_fx.name, in_sh)[d]
+
+            else:
+                raise GraphError(f"unsupported FX call_method {method!r}")
+
+        elif op == "output":
+            ret = fx_node.args[0]
+            if isinstance(ret, (tuple, list)):
+                graph.set_outputs([node_map[item.name] for item in ret])
+            else:
+                graph.set_outputs([node_map[ret.name]])
+
+        else:
+            raise GraphError(f"unsupported FX opcode {op!r}")
+
+    return graph, weights
+
+
+# ---- Lesson 30: forge-shape-inference ---------------------------------------
+
+class ShapeError(GraphError):
+    """Raised when tensor shapes, ranks, strides, or dtypes are incompatible."""
+
+
+_DTYPE_RANK: dict[str, int] = {"bool": 0, "int64": 1, "float32": 2}
+_RANK_TO_DTYPE: tuple[str, ...] = ("bool", "int64", "float32")
+
+
+def promote_dtype(a: str, b: str) -> str:
+    """Return the promoted IR dtype for a binary operation on ``a`` and ``b``.
+
+    Follows the total order ``bool < int64 < float32``.
+
+    Args:
+        a: First IR dtype string.
+        b: Second IR dtype string.
+
+    Returns:
+        Promoted IR dtype string.
+
+    Raises:
+        ShapeError: If either dtype string is unknown.
+    """
+    if a not in _DTYPE_RANK or b not in _DTYPE_RANK:
+        raise ShapeError(f"unknown dtype in promotion: {a!r}, {b!r}")
+    return _RANK_TO_DTYPE[max(_DTYPE_RANK[a], _DTYPE_RANK[b])]
+
+
+def broadcast_shapes(a: tuple[int, ...], b: tuple[int, ...]) -> tuple[int, ...]:
+    """Compute the NumPy/PyTorch broadcast output shape for ``a`` and ``b``.
+
+    Args:
+        a: First tensor shape tuple.
+        b: Second tensor shape tuple.
+
+    Returns:
+        Broadcasted shape tuple.
+
+    Raises:
+        ShapeError: If any aligned dimension pair is incompatible.
+    """
+    n = max(len(a), len(b))
+    pa = (1,) * (n - len(a)) + a
+    pb = (1,) * (n - len(b)) + b
+    out: list[int] = []
+    for da, db in zip(pa, pb):
+        if da == db:
+            out.append(da)
+        elif da == 1:
+            out.append(db)
+        elif db == 1:
+            out.append(da)
+        else:
+            raise ShapeError(f"cannot broadcast shapes {a} and {b}")
+    return tuple(out)
+
+
+def infer_matmul_shape(a: tuple[int, ...], b: tuple[int, ...]) -> tuple[int, ...]:
+    """Infer the output shape of 2D or batched ``matmul(a, b)``.
+
+    Args:
+        a: Shape of left-hand operand (rank >= 1).
+        b: Shape of right-hand operand (rank >= 1).
+
+    Returns:
+        Result shape tuple matching PyTorch ``torch.matmul`` semantics.
+
+    Raises:
+        ShapeError: If either operand is 0-D or contracting dimensions mismatch.
+    """
+    if len(a) == 0 or len(b) == 0:
+        raise ShapeError(f"matmul requires rank >= 1, got {a} and {b}")
+    if len(a) == 1 and len(b) == 1:
+        if a[0] != b[0]:
+            raise ShapeError(f"matmul contraction mismatch: {a} vs {b}")
+        return ()
+    if len(a) == 1:
+        if a[0] != b[-2]:
+            raise ShapeError(f"matmul contraction mismatch: {a} vs {b}")
+        return (*b[:-2], b[-1])
+    if len(b) == 1:
+        if a[-1] != b[0]:
+            raise ShapeError(f"matmul contraction mismatch: {a} vs {b}")
+        return a[:-1]
+    if a[-1] != b[-2]:
+        raise ShapeError(f"matmul contraction mismatch: {a} vs {b}")
+    batch = broadcast_shapes(a[:-2], b[:-2])
+    return (*batch, a[-2], b[-1])
+
+
+def infer_reduce_shape(
+    shape: tuple[int, ...],
+    dim: int | tuple[int, ...] | None,
+    keepdim: bool,
+) -> tuple[int, ...]:
+    """Infer the output shape of a reduction over ``dim``.
+
+    Args:
+        shape: Input tensor shape.
+        dim: Axis index, tuple of axis indices, or ``None`` to reduce all axes.
+        keepdim: Whether reduced axes remain with size 1.
+
+    Returns:
+        Reduced shape tuple.
+
+    Raises:
+        ShapeError: If any axis is out of range or duplicated.
+    """
+    ndim = len(shape)
+    if dim is None:
+        return (1,) * ndim if keepdim else ()
+    raw = (dim,) if isinstance(dim, int) else tuple(dim)
+    norm_list: list[int] = []
+    for d in raw:
+        nd = d if d >= 0 else ndim + d
+        if nd < 0 or nd >= ndim:
+            raise ShapeError(f"reduction dim {d} out of range for rank {ndim}")
+        if nd in norm_list:
+            raise ShapeError(f"duplicate reduction dim {d}")
+        norm_list.append(nd)
+    norm = set(norm_list)
+    out: list[int] = []
+    for i, s in enumerate(shape):
+        if i in norm:
+            if keepdim:
+                out.append(1)
+        else:
+            out.append(s)
+    return tuple(out)
+
+
+def infer_view_type(in_type: TensorType, op: str, attrs: dict[str, Any]) -> TensorType:
+    """Infer output ``TensorType`` (including exact strides) for a view operation.
+
+    Args:
+        in_type: Input ``TensorType``.
+        op: One of ``"reshape"``, ``"permute"``, ``"slice"``, ``"expand"``.
+        attrs: Operation attribute dictionary.
+
+    Returns:
+        Inferred ``TensorType`` with propagated shape, strides, and dtype.
+
+    Raises:
+        ShapeError: If the view parameters are incompatible with ``in_type``.
+    """
+    shape = in_type.shape
+    strides = in_type.strides
+    dtype = in_type.dtype
+
+    if op == "reshape":
+        raw = list(attrs["shape"])
+        neg_indices = [i for i, d in enumerate(raw) if d < 0]
+        if len(neg_indices) > 1 or any(d < -1 for d in raw):
+            raise ShapeError(f"invalid reshape target {tuple(raw)}")
+        in_numel = in_type.numel
+        if neg_indices:
+            known = math.prod(d for d in raw if d != -1)
+            if known == 0 or in_numel % known != 0:
+                raise ShapeError(f"cannot reshape {shape} to {tuple(raw)}")
+            raw[neg_indices[0]] = in_numel // known
+        target = tuple(int(d) for d in raw)
+        if math.prod(target) != in_numel:
+            raise ShapeError(f"cannot reshape {shape} ({in_numel}) to {target}")
+        return TensorType.contiguous(target, dtype)
+
+    if op == "permute":
+        raw_dims = attrs["dims"]
+        ndim = len(shape)
+        if len(raw_dims) != ndim:
+            raise ShapeError(f"permute dims {raw_dims} do not match rank {ndim}")
+        dims = tuple(d if d >= 0 else ndim + d for d in raw_dims)
+        if sorted(dims) != list(range(ndim)):
+            raise ShapeError(f"permute dims {raw_dims} are not a valid permutation")
+        return TensorType(
+            shape=tuple(shape[d] for d in dims),
+            strides=tuple(strides[d] for d in dims),
+            dtype=dtype,
+        )
+
+    if op == "slice":
+        starts = attrs["starts"]
+        stops = attrs["stops"]
+        steps = attrs["steps"]
+        ndim = len(shape)
+        if not (len(starts) == len(stops) == len(steps) == ndim):
+            raise ShapeError(f"slice spec rank mismatch for shape {shape}")
+        out_shape: list[int] = []
+        out_strides: list[int] = []
+        for dim_sz, st, sp, step, stride in zip(shape, starts, stops, steps, strides):
+            if step <= 0:
+                raise ShapeError(f"slice step must be positive, got {step}")
+            s_norm, e_norm, step_norm = slice(st, sp, step).indices(dim_sz)
+            length = max(0, (e_norm - s_norm + step_norm - 1) // step_norm)
+            out_shape.append(length)
+            out_strides.append(stride * step_norm)
+        return TensorType(tuple(out_shape), tuple(out_strides), dtype)
+
+    if op == "expand":
+        raw = tuple(attrs["shape"])
+        if len(raw) < len(shape):
+            raise ShapeError(f"expand target {raw} has lower rank than {shape}")
+        pad = len(raw) - len(shape)
+        out_shape = []
+        out_strides = []
+        for i, target_d in enumerate(raw):
+            if i < pad:
+                if target_d < 0:
+                    raise ShapeError(f"cannot use -1 for prepended expand dim in {raw}")
+                out_shape.append(int(target_d))
+                out_strides.append(0)
+            else:
+                src_d = shape[i - pad]
+                src_st = strides[i - pad]
+                if target_d == -1 or target_d == src_d:
+                    out_shape.append(src_d)
+                    out_strides.append(src_st)
+                elif src_d == 1:
+                    out_shape.append(int(target_d))
+                    out_strides.append(0)
+                else:
+                    raise ShapeError(f"cannot expand dim {src_d} to {target_d}")
+        return TensorType(tuple(out_shape), tuple(out_strides), dtype)
+
+    raise ShapeError(f"unsupported view op {op!r}")
+
+
+def infer_types(graph: Graph) -> Graph:
+    """Propagate ``TensorType`` (shape, strides, dtype) to every node in ``graph``.
+
+    Args:
+        graph: SSA graph whose ``input`` nodes carry ``TensorType`` annotations.
+
+    Returns:
+        The same ``graph`` instance with every node's ``type`` field populated.
+
+    Raises:
+        ShapeError: If any input lacks a type or any operation has invalid
+            operand shapes, ranks, or dtypes.
+    """
+    graph.validate()
+    for name in graph.topo_sort():
+        node = graph.nodes[name]
+        op = node.op
+        if op == "input":
+            if node.type is None:
+                raise ShapeError(f"input node {name!r} has no TensorType")
+        elif op == "const":
+            if node.type is None:
+                arr = np.asarray(node.attrs["value"])
+                dt = (
+                    "bool"
+                    if arr.dtype == np.bool_
+                    else "int64"
+                    if np.issubdtype(arr.dtype, np.integer)
+                    else "float32"
+                )
+                node.type = TensorType.contiguous(arr.shape, dt)
+        elif op in UNARY_OPS:
+            in_t = graph.nodes[node.inputs[0]].type
+            assert in_t is not None
+            dt = in_t.dtype if op in ("neg", "relu") else "float32"
+            node.type = TensorType.contiguous(in_t.shape, dt)
+        elif op in BINARY_OPS:
+            ta = graph.nodes[node.inputs[0]].type
+            tb = graph.nodes[node.inputs[1]].type
+            assert ta is not None and tb is not None
+            out_shape = broadcast_shapes(ta.shape, tb.shape)
+            if op in ("gt", "lt", "eq"):
+                dt = "bool"
+            elif op == "div":
+                dt = "float32"
+            else:
+                dt = promote_dtype(ta.dtype, tb.dtype)
+            node.type = TensorType.contiguous(out_shape, dt)
+        elif op == "where":
+            tc = graph.nodes[node.inputs[0]].type
+            ta = graph.nodes[node.inputs[1]].type
+            tb = graph.nodes[node.inputs[2]].type
+            assert tc is not None and ta is not None and tb is not None
+            if tc.dtype != "bool":
+                raise ShapeError(f"where condition must be bool, got {tc.dtype!r}")
+            out_shape = broadcast_shapes(tc.shape, broadcast_shapes(ta.shape, tb.shape))
+            node.type = TensorType.contiguous(out_shape, promote_dtype(ta.dtype, tb.dtype))
+        elif op in REDUCE_OPS:
+            in_t = graph.nodes[node.inputs[0]].type
+            assert in_t is not None
+            dim = node.attrs.get("dim", None)
+            keepdim = bool(node.attrs.get("keepdim", False))
+            out_shape = infer_reduce_shape(in_t.shape, dim, keepdim)
+            out_dt = "int64" if (op == "sum" and in_t.dtype == "bool") else in_t.dtype
+            node.type = TensorType.contiguous(out_shape, out_dt)
+        elif op == "matmul":
+            ta = graph.nodes[node.inputs[0]].type
+            tb = graph.nodes[node.inputs[1]].type
+            assert ta is not None and tb is not None
+            out_shape = infer_matmul_shape(ta.shape, tb.shape)
+            node.type = TensorType.contiguous(out_shape, "float32")
+        elif op in VIEW_OPS:
+            in_t = graph.nodes[node.inputs[0]].type
+            assert in_t is not None
+            node.type = infer_view_type(in_t, op, node.attrs)
+        elif op == "contiguous":
+            in_t = graph.nodes[node.inputs[0]].type
+            assert in_t is not None
+            node.type = TensorType.contiguous(in_t.shape, in_t.dtype)
+        else:
+            raise ShapeError(f"unsupported op {op!r}")
+    return graph
