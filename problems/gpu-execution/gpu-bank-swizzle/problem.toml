@@ -1,0 +1,13 @@
+id = "gpu-bank-swizzle"
+title = "CUTLASS XOR Swizzling for 2D Tensor Tiles"
+track = "gpu-execution"
+order = 80
+difficulty = "hard"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property", "cost"]
+tags = ["gpu", "shared-memory", "bank-conflicts", "swizzle", "cutlass", "cute", "bitwise", "hardware-model"]
+prerequisites = ["gpu-shared-transpose"]
+requires = "cpu"
+entry = ["swizzle", "unswizzle", "swizzle_2d_word", "verify_tile_swizzle"]
+time_limit_s = 10

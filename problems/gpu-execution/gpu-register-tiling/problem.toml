@@ -1,0 +1,13 @@
+id = "gpu-register-tiling"
+title = "Thread Coarsening and Vectorized vec4 Loads"
+track = "gpu-execution"
+order = 70
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "speed"]
+tags = ["gpu", "register-tiling", "thread-coarsening", "vectorization", "vec4", "fusion", "wgsl", "webgpu"]
+prerequisites = ["gpu-memory-coalescing"]
+requires = "webgpu"
+entry = ["coarsened_grid", "fused_axpy_bias_relu_vec4"]
+time_limit_s = 15

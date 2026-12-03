@@ -1,0 +1,13 @@
+id = "gpu-hierarchical-reduction"
+title = "Two-Pass Reductions and Atomic Privatization"
+track = "gpu-execution"
+order = 60
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["gpu", "reduction", "hierarchical", "atomics", "privatization", "shared-memory", "wgsl", "webgpu"]
+prerequisites = ["gpu-tree-reduction"]
+requires = "webgpu"
+entry = ["two_pass_workgroups", "two_pass_reduce_sum", "privatized_atomic_sum_i32"]
+time_limit_s = 10

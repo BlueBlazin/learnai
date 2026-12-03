@@ -1,0 +1,13 @@
+id = "gpu-prefix-scan"
+title = "Work-Efficient Blelloch Prefix Sum"
+track = "gpu-execution"
+order = 50
+difficulty = "medium"
+level = 3
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["gpu", "scan", "prefix-sum", "blelloch", "shared-memory", "bank-conflicts", "wgsl", "webgpu"]
+prerequisites = ["gpu-tree-reduction"]
+requires = "webgpu"
+entry = ["conflict_free_index", "exclusive_scan_wgsl", "inclusive_scan_wgsl"]
+time_limit_s = 10
