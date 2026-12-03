@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sizing and Benchmarking | Learn AI</title>
+    <meta name="description" content="Before renting a cluster or shipping a model, systems engineers calculate whether it will even fit and where the hardware will bottleneck. Back-of-the-envelope math saves days of blind tuning, and disciplined benchmarking makes sure you measure the right thing. Compute parameter counts, KV cache footprints, FLOPs, memory bandwidth limits, latency percentiles, and goodput SLOs." />
+    <link rel="icon" href="../../assets/icon.png" />
+    <link rel="stylesheet" href="../../styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#content">Skip to main content</a>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="../../"
+          ><img src="../../assets/icon.png" width="30" height="30" alt="" /><span
+            >Learn AI</span
+          ></a
+        >
+        <nav aria-label="Primary">
+          <a href="../../#catalog">Catalog</a>
+          <a href="../../#problems">Problems</a>
+          <a href="../../#progress">Progress</a>
+          <a href="../../#install">Install</a>
+          <a class="keep" href="https://github.com/BlueBlazin/learnai">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="content" class="wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumbs">
+        <ol>
+          <li><a href="../../">Learn AI</a></li>
+          <li><a href="../../#area-inference-and-serving">Inference and serving</a></li>
+          <li><a href="./" aria-current="page">Sizing and Benchmarking</a></li>
+        </ol>
+      </nav>
+
+      <img
+        class="module-banner"
+        src="../../assets/scenes/tower.webp"
+        width="1584"
+        height="672"
+        alt=""
+      />
+
+      <div class="module-head">
+        <div class="module-title">
+          <i style="background:#c2332f" aria-hidden="true"></i>
+          <h1>Sizing and Benchmarking</h1>
+        </div>
+        <p class="module-desc">Before renting a cluster or shipping a model, systems engineers calculate whether it will even fit and where the hardware will bottleneck. Back-of-the-envelope math saves days of blind tuning, and disciplined benchmarking makes sure you measure the right thing. Compute parameter counts, KV cache footprints, FLOPs, memory bandwidth limits, latency percentiles, and goodput SLOs.</p>
+      </div>
+
+      <section class="module-problems">
+        <h2>Problems<span>11</span></h2>
+        <ol class="problem-list" role="list">
+          <li>
+            <span class="problem-num" aria-hidden="true">01</span>
+            <span class="problem-name">Counting Parameters</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">02</span>
+            <span class="problem-name">KV Cache Bytes per Token</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Easy</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">03</span>
+            <span class="problem-name">TTFT, ITL, and TPOT</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Easy</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">04</span>
+            <span class="problem-name">Percentiles Done Right</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">05</span>
+            <span class="problem-name">FLOPs for Prefill and Decode</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">06</span>
+            <span class="problem-name">The Memory-Bandwidth Bound on Tokens per Second</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">07</span>
+            <span class="problem-name">How Many Sequences Fit</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">08</span>
+            <span class="problem-name">Goodput Under an SLO</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">09</span>
+            <span class="problem-name">Measuring a Token Stream</span>
+            <span class="difficulty" data-difficulty="hard" title="Hard, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Hard</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">10</span>
+            <span class="problem-name">Capacity Planning from a Cost Model</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Medium</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">11</span>
+            <span class="problem-name">Sizing a Real Checkpoint</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Medium</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+        </ol>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <span>Learn AI 0.8.0</span>
+        <nav aria-label="Footer">
+          <a href="https://github.com/BlueBlazin/learnai">GitHub</a>
+          <a
+            href="https://github.com/BlueBlazin/learnai/blob/master/docs/CURRICULUM.md"
+            >Curriculum</a
+          >
+          <a href="https://github.com/BlueBlazin/learnai/releases">Releases</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

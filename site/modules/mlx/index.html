@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MLX GPU Programming | Learn AI</title>
+    <meta name="description" content="Apple Silicon changed local inference by giving the CPU and GPU one shared pool of unified memory. MLX was designed around that architecture with lazy evaluation, which rewards clean graph boundaries and punishes unnecessary synchronization. Write half-precision inference loops, mask-free indexing, compiled decode steps, and custom Metal kernels judged directly on Apple GPUs." />
+    <link rel="icon" href="../../assets/icon.png" />
+    <link rel="stylesheet" href="../../styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#content">Skip to main content</a>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="../../"
+          ><img src="../../assets/icon.png" width="30" height="30" alt="" /><span
+            >Learn AI</span
+          ></a
+        >
+        <nav aria-label="Primary">
+          <a href="../../#catalog">Catalog</a>
+          <a href="../../#problems">Problems</a>
+          <a href="../../#progress">Progress</a>
+          <a href="../../#install">Install</a>
+          <a class="keep" href="https://github.com/BlueBlazin/learnai">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="content" class="wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumbs">
+        <ol>
+          <li><a href="../../">Learn AI</a></li>
+          <li><a href="../../#area-inference-and-serving">Inference and serving</a></li>
+          <li><a href="./" aria-current="page">MLX GPU Programming</a></li>
+        </ol>
+      </nav>
+
+      <img
+        class="module-banner"
+        src="../../assets/scenes/glacier.webp"
+        width="1584"
+        height="672"
+        alt=""
+      />
+
+      <div class="module-head">
+        <div class="module-title">
+          <i style="background:#22964c" aria-hidden="true"></i>
+          <h1>MLX GPU Programming</h1>
+        </div>
+        <p class="module-desc">Apple Silicon changed local inference by giving the CPU and GPU one shared pool of unified memory. MLX was designed around that architecture with lazy evaluation, which rewards clean graph boundaries and punishes unnecessary synchronization. Write half-precision inference loops, mask-free indexing, compiled decode steps, and custom Metal kernels judged directly on Apple GPUs.</p>
+      </div>
+
+      <section class="module-problems">
+        <h2>Problems<span>18</span></h2>
+        <ol class="problem-list" role="list">
+          <li>
+            <span class="problem-num" aria-hidden="true">01</span>
+            <span class="problem-name">Where to Evaluate</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">02</span>
+            <span class="problem-name">Filtering Without Boolean Indexing</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">03</span>
+            <span class="problem-name">Staying in Half Precision</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Easy</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">04</span>
+            <span class="problem-name">Measuring Unified Memory</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">05</span>
+            <span class="problem-name">Using the Fused Attention Kernel</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">06</span>
+            <span class="problem-name">Loading Weights into a Module Tree</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">07</span>
+            <span class="problem-name">Compiling a Decode Step</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">08</span>
+            <span class="problem-name">Compiling Without Retracing</span>
+            <span class="difficulty" data-difficulty="hard" title="Hard, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Hard</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">09</span>
+            <span class="problem-name">A Step-Allocated KV Cache</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">10</span>
+            <span class="problem-name">A Quantized Linear Layer</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">11</span>
+            <span class="problem-name">Quantizing a Model with a Mixed Recipe</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">12</span>
+            <span class="problem-name">Streaming Generation with Async Evaluation</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">13</span>
+            <span class="problem-name">Benchmarking a Lazy Framework</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">14</span>
+            <span class="problem-name">A Custom Metal Kernel</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">15</span>
+            <span class="problem-name">A Metal Kernel That Unpacks and Dequantizes</span>
+            <span class="difficulty" data-difficulty="hard" title="Hard, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Hard</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">16</span>
+            <span class="problem-name">Batched Generation with Ragged Prompts</span>
+            <span class="difficulty" data-difficulty="hard" title="Hard, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Hard</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">17</span>
+            <span class="problem-name">A Real Model in mlx.nn</span>
+            <span class="difficulty" data-difficulty="hard" title="Hard, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Hard</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">18</span>
+            <span class="problem-name">Running a 3B Model at 8 Bits</span>
+            <span class="difficulty" data-difficulty="hard" title="Hard, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Hard</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+        </ol>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <span>Learn AI 0.8.0</span>
+        <nav aria-label="Footer">
+          <a href="https://github.com/BlueBlazin/learnai">GitHub</a>
+          <a
+            href="https://github.com/BlueBlazin/learnai/blob/master/docs/CURRICULUM.md"
+            >Curriculum</a
+          >
+          <a href="https://github.com/BlueBlazin/learnai/releases">Releases</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Foundations | Learn AI</title>
+    <meta name="description" content="Deep neural networks fail quietly when a single exponent overflows or a normalization layer drifts out of range. Every inference engine rests on a small set of numerically solid building blocks that keep math stable across half-precision hardware. Build softmax, RMSNorm, activations, attention masks, log-likelihood, and safetensors parsing from exact specifications." />
+    <link rel="icon" href="../../assets/icon.png" />
+    <link rel="stylesheet" href="../../styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#content">Skip to main content</a>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="../../"
+          ><img src="../../assets/icon.png" width="30" height="30" alt="" /><span
+            >Learn AI</span
+          ></a
+        >
+        <nav aria-label="Primary">
+          <a href="../../#catalog">Catalog</a>
+          <a href="../../#problems">Problems</a>
+          <a href="../../#progress">Progress</a>
+          <a href="../../#install">Install</a>
+          <a class="keep" href="https://github.com/BlueBlazin/learnai">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="content" class="wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumbs">
+        <ol>
+          <li><a href="../../">Learn AI</a></li>
+          <li><a href="../../#area-inference-and-serving">Inference and serving</a></li>
+          <li><a href="./" aria-current="page">Foundations</a></li>
+        </ol>
+      </nav>
+
+      <img
+        class="module-banner"
+        src="../../assets/scenes/trailhead.webp"
+        width="1584"
+        height="672"
+        alt=""
+      />
+
+      <div class="module-head">
+        <div class="module-title">
+          <i style="background:#ed9b11" aria-hidden="true"></i>
+          <h1>Foundations</h1>
+        </div>
+        <p class="module-desc">Deep neural networks fail quietly when a single exponent overflows or a normalization layer drifts out of range. Every inference engine rests on a small set of numerically solid building blocks that keep math stable across half-precision hardware. Build softmax, RMSNorm, activations, attention masks, log-likelihood, and safetensors parsing from exact specifications.</p>
+      </div>
+
+      <section class="module-problems">
+        <h2>Problems<span>13</span></h2>
+        <ol class="problem-list" role="list">
+          <li>
+            <span class="problem-num" aria-hidden="true">01</span>
+            <span class="problem-name">Numerically Stable Softmax</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Easy</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">02</span>
+            <span class="problem-name">RMSNorm</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">03</span>
+            <span class="problem-name">GELU and SiLU</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Easy</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">04</span>
+            <span class="problem-name">Splitting and Merging Attention Heads</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Easy</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">05</span>
+            <span class="problem-name">Causal and Padding Masks</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">06</span>
+            <span class="problem-name">Gathering the Last Real Token</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Easy</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">07</span>
+            <span class="problem-name">Sequence Log-Likelihood and Perplexity</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">08</span>
+            <span class="problem-name">Decoding bfloat16 by Hand</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">09</span>
+            <span class="problem-name">LayerNorm</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Easy</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">10</span>
+            <span class="problem-name">KL Divergence Between Logit Sets</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">11</span>
+            <span class="problem-name">RMSNorm That Survives float16</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Medium</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">12</span>
+            <span class="problem-name">Parsing safetensors by Hand</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">13</span>
+            <span class="problem-name">Perplexity of a Real Model</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+        </ol>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <span>Learn AI 0.8.0</span>
+        <nav aria-label="Footer">
+          <a href="https://github.com/BlueBlazin/learnai">GitHub</a>
+          <a
+            href="https://github.com/BlueBlazin/learnai/blob/master/docs/CURRICULUM.md"
+            >Curriculum</a
+          >
+          <a href="https://github.com/BlueBlazin/learnai/releases">Releases</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

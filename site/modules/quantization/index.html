@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Quantization and Compression | Learn AI</title>
+    <meta name="description" content="A 70-billion-parameter model in 16-bit floats barely fits on a single server, yet many of its weights do not need that much precision. Quantization shrinks models into 8-bit and 4-bit integers so they run faster and fit on far smaller hardware. Here you implement affine, per-channel, and groupwise quantization, quantized matrix multiplication, LoRA merging, and GPTQ error compensation." />
+    <link rel="icon" href="../../assets/icon.png" />
+    <link rel="stylesheet" href="../../styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#content">Skip to main content</a>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="../../"
+          ><img src="../../assets/icon.png" width="30" height="30" alt="" /><span
+            >Learn AI</span
+          ></a
+        >
+        <nav aria-label="Primary">
+          <a href="../../#catalog">Catalog</a>
+          <a href="../../#problems">Problems</a>
+          <a href="../../#progress">Progress</a>
+          <a href="../../#install">Install</a>
+          <a class="keep" href="https://github.com/BlueBlazin/learnai">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="content" class="wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumbs">
+        <ol>
+          <li><a href="../../">Learn AI</a></li>
+          <li><a href="../../#area-inference-and-serving">Inference and serving</a></li>
+          <li><a href="./" aria-current="page">Quantization and Compression</a></li>
+        </ol>
+      </nav>
+
+      <img
+        class="module-banner"
+        src="../../assets/scenes/canyon.webp"
+        width="1584"
+        height="672"
+        alt=""
+      />
+
+      <div class="module-head">
+        <div class="module-title">
+          <i style="background:#834ccd" aria-hidden="true"></i>
+          <h1>Quantization and Compression</h1>
+        </div>
+        <p class="module-desc">A 70-billion-parameter model in 16-bit floats barely fits on a single server, yet many of its weights do not need that much precision. Quantization shrinks models into 8-bit and 4-bit integers so they run faster and fit on far smaller hardware. Here you implement affine, per-channel, and groupwise quantization, quantized matrix multiplication, LoRA merging, and GPTQ error compensation.</p>
+      </div>
+
+      <section class="module-problems">
+        <h2>Problems<span>18</span></h2>
+        <ol class="problem-list" role="list">
+          <li>
+            <span class="problem-num" aria-hidden="true">01</span>
+            <span class="problem-name">Affine int8 Quantization</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">02</span>
+            <span class="problem-name">Symmetric Per-Channel Weights</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Easy</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">03</span>
+            <span class="problem-name">Measuring Quantization Error</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Easy</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">04</span>
+            <span class="problem-name">Packing 4-bit Codes</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">05</span>
+            <span class="problem-name">Group-Wise 4-bit Quantization</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">06</span>
+            <span class="problem-name">Multiplying Without Dequantizing</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">07</span>
+            <span class="problem-name">Calibrating a Clipping Range</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">08</span>
+            <span class="problem-name">Merging a LoRA Adapter</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Easy</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">09</span>
+            <span class="problem-name">Ternary Weights</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">10</span>
+            <span class="problem-name">An Integer-Only Linear Layer</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">11</span>
+            <span class="problem-name">NormalFloat 4-bit</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">12</span>
+            <span class="problem-name">Microscaling FP4 Blocks</span>
+            <span class="difficulty" data-difficulty="hard" title="Hard, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Hard</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">13</span>
+            <span class="problem-name">Mixed-Precision Bit Allocation</span>
+            <span class="difficulty" data-difficulty="hard" title="Hard, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Hard</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">14</span>
+            <span class="problem-name">Activation-Aware Scaling</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">15</span>
+            <span class="problem-name">GGUF K-Quant Superblocks</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Medium</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">16</span>
+            <span class="problem-name">GPTQ Error Propagation</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">17</span>
+            <span class="problem-name">Quantizing Real Weights</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Medium</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">18</span>
+            <span class="problem-name">Reading an 8-bit Checkpoint</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+        </ol>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <span>Learn AI 0.8.0</span>
+        <nav aria-label="Footer">
+          <a href="https://github.com/BlueBlazin/learnai">GitHub</a>
+          <a
+            href="https://github.com/BlueBlazin/learnai/blob/master/docs/CURRICULUM.md"
+            >Curriculum</a
+          >
+          <a href="https://github.com/BlueBlazin/learnai/releases">Releases</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

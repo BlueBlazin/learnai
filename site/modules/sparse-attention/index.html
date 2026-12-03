@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Indexed and Compressed Attention | Learn AI</title>
+    <meta name="description" content="Even in a massive prompt, a token rarely needs to attend to every single word that came before it. Sparse attention scores the past with a lightweight indexer first, then runs full attention over only the top-k positions. Build the indexer selection, gathered sparse attention, compressed KV streams, and decoding caches that keep long-context inference fast." />
+    <link rel="icon" href="../../assets/icon.png" />
+    <link rel="stylesheet" href="../../styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#content">Skip to main content</a>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="../../"
+          ><img src="../../assets/icon.png" width="30" height="30" alt="" /><span
+            >Learn AI</span
+          ></a
+        >
+        <nav aria-label="Primary">
+          <a href="../../#catalog">Catalog</a>
+          <a href="../../#problems">Problems</a>
+          <a href="../../#progress">Progress</a>
+          <a href="../../#install">Install</a>
+          <a class="keep" href="https://github.com/BlueBlazin/learnai">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="content" class="wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumbs">
+        <ol>
+          <li><a href="../../">Learn AI</a></li>
+          <li><a href="../../#area-model-architectures">Model architectures</a></li>
+          <li><a href="./" aria-current="page">Indexed and Compressed Attention</a></li>
+        </ol>
+      </nav>
+
+      <img
+        class="module-banner"
+        src="../../assets/scenes/arch.webp"
+        width="1584"
+        height="672"
+        alt=""
+      />
+
+      <div class="module-head">
+        <div class="module-title">
+          <i style="background:#188adc" aria-hidden="true"></i>
+          <h1>Indexed and Compressed Attention</h1>
+        </div>
+        <p class="module-desc">Even in a massive prompt, a token rarely needs to attend to every single word that came before it. Sparse attention scores the past with a lightweight indexer first, then runs full attention over only the top-k positions. Build the indexer selection, gathered sparse attention, compressed KV streams, and decoding caches that keep long-context inference fast.</p>
+      </div>
+
+      <section class="module-problems">
+        <h2>Problems<span>5</span></h2>
+        <ol class="problem-list" role="list">
+          <li>
+            <span class="problem-num" aria-hidden="true">01</span>
+            <span class="problem-name">Scoring the Past with an Indexer</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">02</span>
+            <span class="problem-name">Attention over the Selected Tokens Only</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">03</span>
+            <span class="problem-name">Decoding with an Indexer Cache</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">04</span>
+            <span class="problem-name">Sharing One Selection Across Layers</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Easy</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">05</span>
+            <span class="problem-name">Compressing Keys and Values by Windows</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+        </ol>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <span>Learn AI 0.8.0</span>
+        <nav aria-label="Footer">
+          <a href="https://github.com/BlueBlazin/learnai">GitHub</a>
+          <a
+            href="https://github.com/BlueBlazin/learnai/blob/master/docs/CURRICULUM.md"
+            >Curriculum</a
+          >
+          <a href="https://github.com/BlueBlazin/learnai/releases">Releases</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

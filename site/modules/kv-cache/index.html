@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>KV Cache and Attention Memory | Learn AI</title>
+    <meta name="description" content="Without caching, generating each new token forces a transformer to recompute the entire conversation from scratch. Storing past keys and values turns generation from quadratic to linear, but it also makes memory the primary bottleneck of LLM inference. You will build decoding caches from a simple append buffer up to paged allocators and radix prefix trees." />
+    <link rel="icon" href="../../assets/icon.png" />
+    <link rel="stylesheet" href="../../styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#content">Skip to main content</a>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="../../"
+          ><img src="../../assets/icon.png" width="30" height="30" alt="" /><span
+            >Learn AI</span
+          ></a
+        >
+        <nav aria-label="Primary">
+          <a href="../../#catalog">Catalog</a>
+          <a href="../../#problems">Problems</a>
+          <a href="../../#progress">Progress</a>
+          <a href="../../#install">Install</a>
+          <a class="keep" href="https://github.com/BlueBlazin/learnai">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="content" class="wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumbs">
+        <ol>
+          <li><a href="../../">Learn AI</a></li>
+          <li><a href="../../#area-inference-and-serving">Inference and serving</a></li>
+          <li><a href="./" aria-current="page">KV Cache and Attention Memory</a></li>
+        </ol>
+      </nav>
+
+      <img
+        class="module-banner"
+        src="../../assets/scenes/lake.webp"
+        width="1584"
+        height="672"
+        alt=""
+      />
+
+      <div class="module-head">
+        <div class="module-title">
+          <i style="background:#18978e" aria-hidden="true"></i>
+          <h1>KV Cache and Attention Memory</h1>
+        </div>
+        <p class="module-desc">Without caching, generating each new token forces a transformer to recompute the entire conversation from scratch. Storing past keys and values turns generation from quadratic to linear, but it also makes memory the primary bottleneck of LLM inference. You will build decoding caches from a simple append buffer up to paged allocators and radix prefix trees.</p>
+      </div>
+
+      <section class="module-problems">
+        <h2>Problems<span>16</span></h2>
+        <ol class="problem-list" role="list">
+          <li>
+            <span class="problem-num" aria-hidden="true">01</span>
+            <span class="problem-name">Greedy Decoding with a KV Cache</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">02</span>
+            <span class="problem-name">Attention with an Appended Cache</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">03</span>
+            <span class="problem-name">Prefill in Chunks</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Easy</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">04</span>
+            <span class="problem-name">RoPE Positions Under a Cache</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Easy</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">05</span>
+            <span class="problem-name">A Preallocated KV Cache</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">06</span>
+            <span class="problem-name">Batched Decoding with Early Finish</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">07</span>
+            <span class="problem-name">Reusing a Cached Prefix</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">08</span>
+            <span class="problem-name">A Rotating Cache That Keeps Its Sinks</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">09</span>
+            <span class="problem-name">A Paged KV Block Allocator</span>
+            <span class="difficulty" data-difficulty="easy" title="Easy, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Easy</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">10</span>
+            <span class="problem-name">Forking Sequences with Copy-on-Write</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Medium</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">11</span>
+            <span class="problem-name">Automatic Prefix Caching by Block Hash</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Medium</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">12</span>
+            <span class="problem-name">A Radix-Tree Prefix Cache</span>
+            <span class="difficulty" data-difficulty="hard" title="Hard, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Hard</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">13</span>
+            <span class="problem-name">An 8-bit KV Cache</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">14</span>
+            <span class="problem-name">Heavy-Hitter KV Eviction</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">15</span>
+            <span class="problem-name">Compressing a Prompt Cache by Attention Votes</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">16</span>
+            <span class="problem-name">Cached Generation on a Real Model</span>
+            <span class="difficulty" data-difficulty="hard" title="Hard, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Hard</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+        </ol>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <span>Learn AI 0.8.0</span>
+        <nav aria-label="Footer">
+          <a href="https://github.com/BlueBlazin/learnai">GitHub</a>
+          <a
+            href="https://github.com/BlueBlazin/learnai/blob/master/docs/CURRICULUM.md"
+            >Curriculum</a
+          >
+          <a href="https://github.com/BlueBlazin/learnai/releases">Releases</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

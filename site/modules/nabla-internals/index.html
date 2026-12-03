@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Nabla: Inside a Real Engine | Learn AI</title>
+    <meta name="description" content="Upgrade nabla from a working autodiff engine to PyTorch&#x27;s real internals: dependency-count scheduling with a newest-first ready queue, graph lifetime and retain_graph, no_grad and detach, storage version counters for in-place writes, subgraph-pruned nabla.grad, higher-order create_graph and Hessian-vector products, tensor hooks, forward-mode dual numbers, modules, optimizers, truncated BPTT, and gated GRU/LSTM cells with zero backward code." />
+    <link rel="icon" href="../../assets/icon.png" />
+    <link rel="stylesheet" href="../../styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#content">Skip to main content</a>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="../../"
+          ><img src="../../assets/icon.png" width="30" height="30" alt="" /><span
+            >Learn AI</span
+          ></a
+        >
+        <nav aria-label="Primary">
+          <a href="../../#catalog">Catalog</a>
+          <a href="../../#problems">Problems</a>
+          <a href="../../#progress">Progress</a>
+          <a href="../../#install">Install</a>
+          <a class="keep" href="https://github.com/BlueBlazin/learnai">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="content" class="wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumbs">
+        <ol>
+          <li><a href="../../">Learn AI</a></li>
+          <li><a href="../../#area-from-scratch">From Scratch</a></li>
+          <li><a href="./" aria-current="page">Nabla: Inside a Real Engine</a></li>
+        </ol>
+      </nav>
+
+      <img
+        class="module-banner"
+        src="../../assets/scenes/gate.webp"
+        width="1584"
+        height="672"
+        alt=""
+      />
+
+      <div class="module-head">
+        <div class="module-title">
+          <i style="background:#6d35bc" aria-hidden="true"></i>
+          <h1>Nabla: Inside a Real Engine</h1>
+        </div>
+        <p class="module-desc">Upgrade nabla from a working autodiff engine to PyTorch&#x27;s real internals: dependency-count scheduling with a newest-first ready queue, graph lifetime and retain_graph, no_grad and detach, storage version counters for in-place writes, subgraph-pruned nabla.grad, higher-order create_graph and Hessian-vector products, tensor hooks, forward-mode dual numbers, modules, optimizers, truncated BPTT, and gated GRU/LSTM cells with zero backward code.</p>
+      </div>
+
+      <section class="module-problems">
+        <h2>Problems<span>12</span></h2>
+        <ol class="problem-list" role="list">
+          <li>
+            <span class="problem-num" aria-hidden="true">01</span>
+            <span class="problem-name">Dependency Counts and the Ready Queue</span>
+            <span class="difficulty" data-difficulty="hard" title="Hard, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Hard</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">02</span>
+            <span class="problem-name">The Graph&#x27;s Lifetime</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">03</span>
+            <span class="problem-name"><code>no_grad</code> and <code>detach</code></span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">04</span>
+            <span class="problem-name">In-Place Writes and Version Counters</span>
+            <span class="difficulty" data-difficulty="hard" title="Hard, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Hard</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">05</span>
+            <span class="problem-name"><code>nabla.grad</code></span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Medium</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">06</span>
+            <span class="problem-name">Gradients of Gradients</span>
+            <span class="difficulty" data-difficulty="hard" title="Hard, level 1 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span><span>Hard</span><span class="visually-hidden">, level 1 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">07</span>
+            <span class="problem-name">Hooks and <code>retain_grad</code></span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">08</span>
+            <span class="problem-name">Forward Mode</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Medium</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">09</span>
+            <span class="problem-name">Parameters and Modules</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">10</span>
+            <span class="problem-name">Optimizers: SGD and Adam</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">11</span>
+            <span class="problem-name">Truncated Backpropagation and Clipping</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 2 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span><span>Medium</span><span class="visually-hidden">, level 2 of 3</span></span>
+          </li>
+          <li>
+            <span class="problem-num" aria-hidden="true">12</span>
+            <span class="problem-name">A GRU and an LSTM for Free</span>
+            <span class="difficulty" data-difficulty="medium" title="Medium, level 3 of 3"><span class="difficulty-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span><span>Medium</span><span class="visually-hidden">, level 3 of 3</span></span>
+          </li>
+        </ol>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <span>Learn AI 0.8.0</span>
+        <nav aria-label="Footer">
+          <a href="https://github.com/BlueBlazin/learnai">GitHub</a>
+          <a
+            href="https://github.com/BlueBlazin/learnai/blob/master/docs/CURRICULUM.md"
+            >Curriculum</a
+          >
+          <a href="https://github.com/BlueBlazin/learnai/releases">Releases</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>
