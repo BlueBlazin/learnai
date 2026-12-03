@@ -54,7 +54,7 @@ On-chip shared memory (`var<workgroup>` in WGSL) is split into 32 parallel banks
 
 Reading down a column of a 32x32 `f32` tile hits stride 32, sending all 32 lanes to the same bank (32-way conflict). Two standard fixes restore 1-way access on both rows and columns:
 
-- **`+1` padding:** declare `tile[32][33]` (or `tile[16][17]` for 16x16 tiles). Column stride becomes 33, so lane `t` hits bank `(33 * t + c) % 32 = (t + c) % 32`, covering all 32 banks at a 3% memory overhead.
+- **`+1` padding:** declare `tile[32][33]` (or `tile[16][17]` for WebGPU-portable 16x16 tiles). In `tile[32][33]`, column stride becomes 33, so lane `t` hits bank `(33 * t + c) % 32 = (t + c) % 32`, giving strictly 1-way access across a full 32-thread warp at a 3% memory overhead. In `tile[16][17]`, column stride 17 gives 1-way access per 16-thread half-warp and 2-way across a 32-thread warp spanning two rows (down from 8-way without padding).
 - **CUTLASS/CuTe XOR swizzling:** map logical `(row, col)` to physical column `col ^ row` (generalized by `Swizzle<B, M, S>`). Because XOR is a bijection on rows and columns, both accesses are conflict-free with zero wasted padding bytes.
 
 ## 5. Parallel primitives: tree reductions, Blelloch scan, and privatization

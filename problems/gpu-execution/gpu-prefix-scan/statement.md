@@ -41,10 +41,10 @@ Raise `ValueError` if `x` is not 1-D. When `N == 0`, return an empty float32 arr
 
 Use a Blelloch work-efficient scan with `@workgroup_size(256, 1, 1)` where each workgroup processes `512` elements (`2` elements per thread) in a conflict-free `var<workgroup> temp: array<f32, 528>` buffer indexed through `cfo(idx) = idx + (idx >> 5u)`:
 
-1. **Load:** Each thread `lid` loads elements `block_start + lid` and `block_start + lid + 256` (zero-padding out-of-bounds slots) into `temp[cfo(lid)]` and `temp[cfo(lid + 256)]`.
+1. **Load:** Each thread `lid` sets local indices `ai = lid` and `bi = lid + 256u`, loads `val_a` from `src[block_start + ai]` and `val_b` from `src[block_start + bi]` (zero-padding out-of-bounds slots), and stores them into `temp[cfo(ai)]` and `temp[cfo(bi)]`.
 2. **Up-sweep (reduce):** Starting at `offset = 1u` and `d = 256u`, double `offset` and halve `d` while `d > 0u`. Active threads (`lid < d`) add `temp[cfo(idx_a)]` into `temp[cfo(idx_b)]` where `idx_a = offset * (2u * lid + 1u) - 1u` and `idx_b = offset * (2u * lid + 2u) - 1u`.
 3. **Save block sum and clear root:** After a uniform `workgroupBarrier()`, thread `0` saves `temp[cfo(511u)]` to `block_sums[wid.x]` (when scanning multiple blocks) and sets `temp[cfo(511u)] = 0.0`.
-4. **Down-sweep:** Starting at `d = 1u` while `d < 512u`, halve `offset`, execute `workgroupBarrier()`, and have active threads (`lid < d`) replace `(temp[ca], temp[cb])` with `(temp[cb], temp[cb] + temp[ca])`, then double `d`.
+4. **Down-sweep:** Starting at `d = 1u` while `d < 512u`, halve `offset`, execute `workgroupBarrier()`, and for active threads (`lid < d`) compute `ca = cfo(idx_a)` and `cb = cfo(idx_b)` (using the same `idx_a` and `idx_b` formulas) and replace `(temp[ca], temp[cb])` with `(temp[cb], temp[cb] + temp[ca])`, then double `d`.
 5. **Store:** After a final `workgroupBarrier()`, write `temp[cfo(ai)]` and `temp[cfo(bi)]` for exclusive scan, or add the original loaded values `val_a` and `val_b` for inclusive scan.
 
 For multi-block arrays (`N > 512`, up to `512 * 512 = 262,144` elements):
@@ -99,7 +99,7 @@ inclusive_scan_wgsl(x)
 
 - `conflict_free_index` is verified on CPU with `BankConflictAnalyzer` for `1`-way (zero) bank conflicts across every Blelloch up-sweep and down-sweep step on a `512`-element block.
 - Single-block inputs (`1 <= N <= 512`) must finish in **exactly 1 dispatch** and **1 readback**, matching the oracle within `rtol = 1e-4`, `atol = 1e-4`.
-- Multi-block inputs (`512 < N <= 4096`) must finish in **at most 3 dispatches** (and at least 1) and **exactly 1 readback**, matching the oracle within `rtol = 1e-3`, `atol = 1e-3`.
+- Multi-block inputs (`512 < N <= 4096`) must finish in **at least 2 and at most 3 dispatches** and **exactly 1 readback**, matching the oracle within `rtol = 1e-3`, `atol = 1e-3`.
 - Do not bypass the GPU by running `np.cumsum` on CPU or reading block sums back to CPU for scanning.
 
 ## Why this matters

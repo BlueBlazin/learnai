@@ -40,12 +40,14 @@ Raise `ValueError` if `x` is not 2-D. If `M == 0` or `N == 0`, return an empty f
 
 A naive transpose reads rows coalesced (`src[row * N + col]`) but writes down columns (`dst[col * M + row]`), striding across global memory. Staging a square tile in `var<workgroup>` fixes global coalescing on both sides, because `lid.x` is the innermost index for both `src` reads and `dst` writes.
 
-Inside shared memory, 32 banks hold consecutive 4-byte words (`bank = word_index % 32`):
+Inside shared memory, 32 banks hold consecutive 4-byte words (`bank = word_index % 32`). For warp lane `t` in `0..31`:
 
 | `32x32` tile layout | row access `(r, 0..31)` | column access `(0..31, c)` | bank conflict degree |
 |---|---|---|---|
 | unpadded `tile[32][32]` | `(32 * r + t) % 32 = t` (32 banks) | `(32 * t + c) % 32 = c` (1 bank) | 32-way conflict |
 | `+1` padded `tile[32][33]` | `(33 * r + t) % 32` (32 banks) | `(33 * t + c) % 32 = (t + c) % 32` (32 banks) | 1-way (conflict-free) |
+
+`tile[32][33]` is strictly 1-way across a full 32-thread warp. In the WebGPU-portable `16x16` shader (`@workgroup_size(16, 16, 1)` stays within the 256-invocation limit), `tile[16][17]` is 1-way per 16-thread half-warp and 2-way across a 32-thread warp spanning two rows (down from 8-way without padding).
 
 > [!WARNING]
 > Never return early or place `workgroupBarrier()` inside a thread-dependent bounds check like `if (y_in >= dims.rows || x_in >= dims.cols) { return; }`. On edge tiles of rectangular matrices, a thread whose input coordinate is out of bounds can still own a valid output coordinate `(x_out, y_out)`, and non-uniform barriers violate WGSL uniformity rules. Guard the load and store independently so every thread reaches `workgroupBarrier()`.

@@ -3,4 +3,13 @@ title = "GPU Architecture and Execution Model"
 description = "Master workgroups, occupancy, roofline limits, 128-byte cache-line coalescing, 32-bank shared memory, tree reductions, Blelloch prefix scans, vectorized register tiling, and CUTLASS XOR swizzling."
 order = 430
 color = "#d4731a"
-core = []
+core = [
+    "gpu-thread-indexing",
+    "gpu-memory-coalescing",
+    "gpu-shared-transpose",
+    "gpu-tree-reduction",
+    "gpu-prefix-scan",
+    "gpu-hierarchical-reduction",
+    "gpu-register-tiling",
+    "gpu-bank-swizzle",
+]

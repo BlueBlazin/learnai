@@ -119,6 +119,10 @@ def verify_partial_conflicts_and_shapes(ctx):
     check.equal(ctx.solution.verify_tile_swizzle(16, 16, 4, 0, 4), (1, 1), label="16x16 Swizzle<4,0,4>")
     # 64x32 with Swizzle<5, 0, 5>: two 32-row warps per column, each 32-row warp is 1-way!
     check.equal(ctx.solution.verify_tile_swizzle(64, 32, 5, 0, 5), (1, 1), label="64x32 Swizzle<5,0,5>")
+    # cols > 32: rows must also be sliced into 32-thread warps (catches missing row warp chunking).
+    check.equal(ctx.solution.verify_tile_swizzle(32, 64, 5, 0, 5), (1, 2), label="32x64 Swizzle<5,0,5>")
+    check.equal(ctx.solution.verify_tile_swizzle(32, 64, 5, 0, 6), (1, 1), label="32x64 Swizzle<5,0,6>")
+    check.equal(ctx.solution.verify_tile_swizzle(8, 64, 3, 2, 3), (1, 2), label="8x64 Swizzle<3,2,3>")
 
 
 @case("parameter validation for swizzle, unswizzle, swizzle_2d_word, and verify_tile_swizzle")

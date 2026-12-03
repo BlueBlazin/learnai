@@ -108,7 +108,7 @@ def scale_channels_soa_wgsl(
 - **Reshaping instead of transposing in `aos_to_soa`.** Calling `arr.reshape(C, N)` preserves the memory order and scrambles items across channels whenever `N > 1` and `C > 1`.
 - **Using AoS strides for `"soa"` addresses.** Computing `item * n_channels + channel` for SoA yields strided accesses that drop 32-byte sector efficiency from 100% to 12.5%.
 - **Returning element indices instead of byte addresses.** Omitting `* elem_bytes` undercounts byte strides by 4x for float32 and breaks cache-line sector accounting.
-- **Wrong channel index in the WGSL shader.** Swapping `n_channels` and `n_items` in `ch * params.n_items + item` reads the wrong row whenever `C != N`.
+- **Wrong channel index in the WGSL shader.** Indexing `scales[item % params.n_channels]` instead of `scales[ch]` applies the wrong scale factor across items whenever channels have distinct scales.
 - **Dispatching one kernel per channel.** Launching a loop of `C` separate 1-D kernels produces the right numbers but multiplies GPU launch overhead and fails the single-dispatch cost check.
 - **Computing on CPU with NumPy.** Returning `x_soa * scales[:, None]` records 0 GPU dispatches and fails the dispatch cost check.
 

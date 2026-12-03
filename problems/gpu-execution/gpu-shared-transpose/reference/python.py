@@ -18,7 +18,7 @@ struct Dims {
 @group(0) @binding(1) var<storage, read_write> dst: array<f32>;
 @group(0) @binding(2) var<uniform> dims: Dims;
 
-// +1 column padding (stride 17) eliminates shared-memory bank conflicts on column reads.
+// +1 column padding (stride 17): 1-way per 16-thread half-warp (2-way across a 32-thread warp spanning two rows, down from 8-way).
 var<workgroup> tile: array<array<f32, 17>, 16>;
 
 @compute @workgroup_size(16, 16, 1)

@@ -126,4 +126,4 @@ roofline_attainable(5e12, 1e11, 67e12, 3.35e12)
 
 Every GPU kernel launch chooses block dimensions, register pressure, and shared-memory tile sizes. Choosing a block size of 32 threads wastes half the SM's warp slots because of the 32-block limit, while requesting 65 registers per thread instead of 64 can drop occupancy by a step cliff and expose global memory latency.
 
-The roofline model tells kernel engineers which optimization can actually move wall-clock time. Spending a week tuning fused arithmetic inside a memory-bound LayerNorm or elementwise activation cannot beat `AI * peak_bw`, whereas fusing two adjacent memory-bound passes halves `bytes_moved` and doubles attainable throughput.
+The roofline model tells kernel engineers which optimization can actually move wall-clock time. Spending a week tuning fused arithmetic inside a memory-bound LayerNorm or elementwise activation cannot beat `I * peak_bw`, whereas fusing two adjacent memory-bound passes halves `bytes_moved` and doubles attainable throughput.

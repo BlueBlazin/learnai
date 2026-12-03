@@ -132,6 +132,17 @@ def occupancy_extremes_and_errors(ctx):
     exp_rs = asdict(OccupancyModel.compute(GPUSpec.A100, 256, 64, 40 * 1024))
     _check_occupancy_dict(tie_rs, exp_rs, label="tie regs vs smem")
 
+    # Ties against max_blocks_per_sm (32) must prefer warps, registers, and shared_memory over "blocks".
+    for spec, tpb, rpt, smem, expected_limiter in [
+        (GPUSpec.A100, 64, 16, 0, "warps"),
+        (GPUSpec.A100, 32, 64, 0, "registers"),
+        (GPUSpec.A100, 32, 16, 5120, "shared_memory"),
+    ]:
+        got_tie = ctx.solution.compute_occupancy(spec, tpb, rpt, smem)
+        exp_tie = asdict(OccupancyModel.compute(spec, tpb, rpt, smem))
+        check.equal(exp_tie["limiter"], expected_limiter, label=f"oracle tie ({tpb}, {rpt}, {smem})")
+        _check_occupancy_dict(got_tie, exp_tie, label=f"tie vs max_blocks ({tpb}, {rpt}, {smem})")
+
     check.raises(ValueError, ctx.solution.compute_occupancy, GPUSpec.A100, 0, 32, 0, label="tpb=0")
     check.raises(
         ValueError, ctx.solution.compute_occupancy, GPUSpec.A100, 2048, 32, 0, label="tpb>max"

@@ -96,7 +96,7 @@ def fused_axpy_bias_relu_vec4(
 
 ## Complexity
 
-`coarsened_grid` runs in $O(1)$ time. `fused_axpy_bias_relu_vec4` performs $2N$ floating-point operations (`fma` + `max`) and moves $16N$ bytes ($4N$ floats) across global memory in $O(1)$ parallel depth and 1 GPU dispatch.
+`coarsened_grid` runs in $O(1)$ time. `fused_axpy_bias_relu_vec4` performs $2N$ arithmetic FLOPs from `fma` plus $N$ `max` comparisons and moves $16N$ bytes ($4N$ floats) across global memory in $O(1)$ parallel depth and 1 GPU dispatch.
 
 ## In the wild
 
