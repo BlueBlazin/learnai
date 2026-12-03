@@ -1,0 +1,14 @@
+id = "forge-mincut-partition"
+title = "Joint Forward-Backward Min-Cut Partitioning"
+track = "compiler-ir"
+order = 80
+difficulty = "hard"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "cost", "property"]
+tags = ["compiler", "aotautograd", "min-cut", "max-flow", "rematerialization", "partitioning"]
+prerequisites = ["forge-symbolic-shapes"]
+requires = "cpu"
+entry = ["edmonds_karp", "mincut_partition"]
+time_limit_s = 10
+chain = "forge"

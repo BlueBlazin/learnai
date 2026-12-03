@@ -1,0 +1,14 @@
+id = "forge-symbolic-shapes"
+title = "Symbolic Dimensions and Specialization Guards"
+track = "compiler-ir"
+order = 70
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["property", "numeric"]
+tags = ["compiler", "symbolic-shapes", "guards", "specialization", "dynamic-shapes"]
+prerequisites = ["forge-view-folding"]
+requires = "cpu"
+entry = ["SymDim", "ShapeEnv", "infer_symbolic_shapes", "check_guards"]
+time_limit_s = 10
+chain = "forge"

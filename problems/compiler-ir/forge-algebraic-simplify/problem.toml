@@ -1,0 +1,14 @@
+id = "forge-algebraic-simplify"
+title = "Constant Folding and Algebraic Rewrites"
+track = "compiler-ir"
+order = 50
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["compiler", "constant-folding", "algebraic-rewrites", "fixed-point", "optimization"]
+prerequisites = ["forge-dce-cse"]
+requires = "cpu"
+entry = ["fold_constants", "simplify_algebra"]
+time_limit_s = 10
+chain = "forge"

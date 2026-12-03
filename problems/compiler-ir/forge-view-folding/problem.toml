@@ -1,0 +1,14 @@
+id = "forge-view-folding"
+title = "View Chains, Stride Folding, and Contiguity"
+track = "compiler-ir"
+order = 60
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["compiler", "views", "strides", "contiguity", "reshape", "optimization"]
+prerequisites = ["forge-algebraic-simplify"]
+requires = "cpu"
+entry = ["ViewDescriptor", "fold_views"]
+time_limit_s = 10
+chain = "forge"
