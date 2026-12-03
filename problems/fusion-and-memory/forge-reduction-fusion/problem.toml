@@ -1,0 +1,14 @@
+id = "forge-reduction-fusion"
+title = "Prologue and Epilogue Reduction Fusion"
+track = "fusion-and-memory"
+order = 30
+difficulty = "medium"
+level = 3
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["compiler", "fusion", "reduction", "rmsnorm", "softmax", "kernel-plan"]
+prerequisites = ["forge-elementwise-fusion"]
+requires = "cpu"
+entry = ["fuse_reductions"]
+time_limit_s = 10
+chain = "forge"

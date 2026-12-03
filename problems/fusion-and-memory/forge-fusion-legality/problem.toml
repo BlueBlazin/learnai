@@ -1,0 +1,14 @@
+id = "forge-fusion-legality"
+title = "Cycle-Free Fusion Legality"
+track = "fusion-and-memory"
+order = 10
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["property", "numeric"]
+tags = ["compiler", "fusion", "dag", "reachability", "topological-sort", "openxla"]
+prerequisites = ["forge-mincut-partition"]
+requires = "cpu"
+entry = ["ReachabilityMap", "can_fuse_clusters", "check_partition_acyclic"]
+time_limit_s = 10
+chain = "forge"

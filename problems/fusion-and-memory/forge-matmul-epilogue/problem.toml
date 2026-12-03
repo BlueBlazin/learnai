@@ -1,0 +1,14 @@
+id = "forge-matmul-epilogue"
+title = "Matmul Epilogue Fusion and Cluster Scheduling"
+track = "fusion-and-memory"
+order = 40
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["compiler", "fusion", "matmul", "epilogue", "scheduling", "memory"]
+prerequisites = ["forge-reduction-fusion"]
+requires = "cpu"
+entry = ["fuse_matmul_epilogues", "build_fused_plan", "schedule_kernels"]
+time_limit_s = 10
+chain = "forge"

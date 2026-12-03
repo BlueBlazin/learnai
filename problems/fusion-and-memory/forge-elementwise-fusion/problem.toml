@@ -1,0 +1,14 @@
+id = "forge-elementwise-fusion"
+title = "Elementwise Chain and Multi-Output Fusion"
+track = "fusion-and-memory"
+order = 20
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["compiler", "fusion", "elementwise", "multi-output-fusion", "kernel-plan"]
+prerequisites = ["forge-fusion-legality"]
+requires = "cpu"
+entry = ["eval_plan", "fuse_elementwise"]
+time_limit_s = 10
+chain = "forge"
