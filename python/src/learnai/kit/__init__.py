@@ -39,15 +39,20 @@ Kit objects are small and meant to be read. Anything with instrumentation expose
                  ``from learnai.kit import dyadcheck``)
     CUDA on CPU  SyncSpy, DeviceSpy, FakeDevice, RealDevice, OOMModel, FakeCudaGraph,
                  CompileCounter, TransferSpy, tritonshim
+    GPU & WGSL   gpumodel (CacheLineAnalyzer, BankConflictAnalyzer, GPUSpec,
+                 OccupancyModel, RooflineModel), wgpukit (WGPUContext, WGPUBuffer,
+                 webgpu_available, get_context, dispatch_wgsl, time_wgsl,
+                 compare_kernels, pack_uniforms, pack_u32, pack_struct)
 
 The MLX names need the ``mlx`` extra and are imported on first use, so the kit itself
 imports on any machine. The CUDA tools work on CPU tensors and import torch on first
-use. Real-model objects need only numpy plus the downloaded asset.
+use. ``wgpukit`` imports ``wgpu`` lazily on first GPU use. Real-model objects need only
+numpy plus the downloaded asset.
 """
 
 from typing import Any
 
-from learnai.kit import ops, tritonshim, vectors, workloads
+from learnai.kit import gpumodel, ops, tritonshim, vectors, wgpukit, workloads
 from learnai.kit.bpe import ByteLevelBPE
 from learnai.kit.chatmodel import (
     ChatProtocolError,
@@ -84,6 +89,18 @@ from learnai.kit.diffusion import BlockDenoiser, DenoiserCache
 from learnai.kit.draft import draft_target_pair
 from learnai.kit.encoder import CountingScorer, TinyEncoder
 from learnai.kit.gdn import GDNConfig, gdn_gates_ref, gdn_layer_ref, gdn_params, gdn_step_ref
+from learnai.kit.gpumodel import (
+    BankConflictAnalyzer,
+    BankReport,
+    CacheLineAnalyzer,
+    CoalescingReport,
+    CoalescingSummary,
+    GPUSpec,
+    OccupancyModel,
+    OccupancyReport,
+    RooflineModel,
+    RooflineReport,
+)
 from learnai.kit.grammar import Chars, Grammar, Ref
 from learnai.kit.guarded import Guarded, check_guard, guard
 from learnai.kit.hybrid import (
@@ -135,6 +152,19 @@ from learnai.kit.simmodel import SimModel
 from learnai.kit.sparse import CountingKV, TinyDSA, index_types
 from learnai.kit.tinylm import KVCache, TinyLM
 from learnai.kit.vocab import ToyVocab
+from learnai.kit.wgpukit import (
+    WGPUBuffer,
+    WGPUContext,
+    compare_kernels,
+    dispatch_wgsl,
+    get_context,
+    pack_struct,
+    pack_u32,
+    pack_uniforms,
+    pack_uniforms_fmt,
+    time_wgsl,
+    webgpu_available,
+)
 from learnai.kit.workloads import SimRequest
 
 
@@ -153,13 +183,18 @@ __all__ = [
     "QWEN35",
     "SMALL",
     "STEP_DONE_PRIORITY",
+    "BankConflictAnalyzer",
+    "BankReport",
     "BlockDenoiser",
     "ByteLevelBPE",
+    "CacheLineAnalyzer",
     "CharDFA",
     "Chars",
     "ChatProtocolError",
     "ClusterError",
     "ClusterMetrics",
+    "CoalescingReport",
+    "CoalescingSummary",
     "CompileCounter",
     "CostModel",
     "Counters",
@@ -176,6 +211,7 @@ __all__ = [
     "FakeCudaGraph",
     "FakeDevice",
     "GDNConfig",
+    "GPUSpec",
     "Grammar",
     "Guarded",
     "HybridConfig",
@@ -185,6 +221,8 @@ __all__ = [
     "LazyClock",
     "MLXTinyLM",
     "OOMModel",
+    "OccupancyModel",
+    "OccupancyReport",
     "OutOfBlocks",
     "OutOfDeviceMemory",
     "Outcome",
@@ -199,6 +237,8 @@ __all__ = [
     "RecurrentState",
     "Ref",
     "Replica",
+    "RooflineModel",
+    "RooflineReport",
     "SafetensorsFile",
     "ScriptExhausted",
     "ScriptedChatModel",
@@ -221,22 +261,28 @@ __all__ = [
     "ToyVocab",
     "TraceCounter",
     "TransferSpy",
+    "WGPUBuffer",
+    "WGPUContext",
     "Weights",
     "assemble",
     "bf16_to_f32",
     "check_guard",
     "checkpoint_layout",
+    "compare_kernels",
     "decoder_block_ref",
     "decoder_forward_ref",
     "decoder_hidden_ref",
     "decoder_params",
     "dequantize",
+    "dispatch_wgsl",
     "draft_target_pair",
     "gated_attention_ref",
     "gdn_gates_ref",
     "gdn_layer_ref",
     "gdn_params",
     "gdn_step_ref",
+    "get_context",
+    "gpumodel",
     "guard",
     "hybrid_block_ref",
     "hybrid_forward_ref",
@@ -251,12 +297,19 @@ __all__ = [
     "mtp_layer_params",
     "mtp_params",
     "ops",
+    "pack_struct",
+    "pack_u32",
+    "pack_uniforms",
+    "pack_uniforms_fmt",
     "pending_ops",
     "reply",
+    "time_wgsl",
     "tool_call",
     "tritonshim",
     "unpack_codes",
     "vectors",
     "watch_load",
+    "webgpu_available",
+    "wgpukit",
     "workloads",
 ]

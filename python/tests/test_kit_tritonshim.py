@@ -492,3 +492,262 @@ def test_shifts_the_documentation_does_not_define_are_refused(monkeypatch):
     for body in (lambda x: x >> 32, lambda x: x << 40, lambda x: x >> -1, lambda x: 1 << x):
         with pytest.raises(tl.TritonShimError, match="shift count outside"):
             run(body, [1, 2, 3, 33], np.uint32)
+
+
+# -- compilers-and-kernels extensions: tl.dot, math/shape ops, TileLoadTracker -----------------
+
+
+@tl.jit
+def _batched_dot_kernel(a_ptr, b_ptr, c_ptr, B: tl.constexpr, M: tl.constexpr, K: tl.constexpr, N: tl.constexpr):
+    rb = tl.arange(0, B)[:, None, None]
+    rm = tl.arange(0, M)[None, :, None]
+    rk = tl.arange(0, K)[None, None, :]
+    a = tl.load(a_ptr + rb * (M * K) + rm * K + rk)
+    rk2 = tl.arange(0, K)[None, :, None]
+    rn = tl.arange(0, N)[None, None, :]
+    b = tl.load(b_ptr + rb * (K * N) + rk2 * N + rn)
+    acc = tl.full((B, M, N), 1.0, dtype=tl.float32)
+    out = tl.dot(a, b, acc=acc, input_precision="ieee")
+    rm_out = tl.arange(0, M)[None, :, None]
+    rn_out = tl.arange(0, N)[None, None, :]
+    tl.store(c_ptr + rb * (M * N) + rm_out * N + rn_out, out)
+
+
+def test_dot_valid_2d_3d_and_constraints(monkeypatch):
+    rng = np.random.default_rng(11)
+    # 3-D batched dot with acc inside a real @tl.jit kernel
+    a3 = rng.standard_normal((2, 16, 32)).astype(np.float32)
+    b3 = rng.standard_normal((2, 32, 16)).astype(np.float32)
+    c3 = np.zeros((2, 16, 16), dtype=np.float32)
+    tl.launch(_batched_dot_kernel, (1,), a3, b3, c3, B=2, M=16, K=32, N=16)
+    np.testing.assert_allclose(c3, np.matmul(a3, b3) + 1.0, rtol=1e-5, atol=1e-5)
+
+    # Direct 2-D dot with fp16 inputs accumulating into float32
+    a16 = tl.tensor(rng.standard_normal((16, 16)).astype(np.float16), tl.float16)
+    b16 = tl.tensor(rng.standard_normal((16, 32)).astype(np.float16), tl.float16)
+    acc = tl.zeros((16, 32), tl.float32)
+    res = tl.dot(a16, b16, acc=acc)
+    assert res.dtype is tl.float32 and res.shape == (16, 32)
+    np.testing.assert_allclose(
+        res.value,
+        a16.value.astype(np.float32) @ b16.value.astype(np.float32),
+        rtol=1e-5,
+        atol=1e-5,
+    )
+
+    # Reject dimensions < 16
+    small_a = tl.tensor(np.ones((8, 16), np.float32), tl.float32)
+    small_b = tl.tensor(np.ones((16, 16), np.float32), tl.float32)
+    with pytest.raises(tl.TritonShimError, match=">= 16"):
+        tl.dot(small_a, small_b)
+
+    # Reject non-power-of-two dimensions
+    bad_a = tl.tensor(np.ones((24, 16), np.float32), tl.float32)
+    with pytest.raises(tl.TritonShimError, match="powers of two"):
+        tl.dot(bad_a, small_b)
+
+    # Reject specifying both allow_tf32 and input_precision
+    ok_a = tl.tensor(np.ones((16, 16), np.float32), tl.float32)
+    with pytest.raises(tl.TritonShimError, match="allow_tf32"):
+        tl.dot(ok_a, ok_a, allow_tf32=True, input_precision="tf32")
+
+    # Reject mismatched inner dimensions and wrong acc shape
+    ok_b = tl.tensor(np.ones((32, 16), np.float32), tl.float32)
+    with pytest.raises(tl.TritonShimError, match="inner dimensions"):
+        tl.dot(ok_a, ok_b)
+    with pytest.raises(tl.TritonShimError, match="acc shape"):
+        tl.dot(ok_a, ok_a, acc=tl.zeros((16, 32), tl.float32))
+
+
+@tl.jit
+def _math_and_shape_kernel(x_ptr, out_ptr):
+    offs = tl.arange(0, 16)
+    x = tl.load(x_ptr + offs)
+    m = tl.reshape(x, (4, 4))
+    mt = tl.trans(m)
+    row = tl.reshape(mt, (16,))
+    y = tl.exp2(tl.log2(tl.math.abs(row) + 1.0)) + tl.math.tanh(row) * 0.0
+    z = tl.broadcast_to(tl.sum(y, axis=0), (16,))
+    tl.store(out_ptr + offs, y + z * 0.0)
+
+
+def test_math_namespace_trans_reshape_broadcast():
+    x = np.arange(1, 17, dtype=np.float32)
+    out = np.zeros(16, dtype=np.float32)
+    tl.launch(_math_and_shape_kernel, (1,), x, out)
+    expected = (x.reshape(4, 4).T.reshape(16) + 1.0)
+    np.testing.assert_allclose(out, expected, rtol=1e-5, atol=1e-5)
+
+    def bad_math_fn(x_ptr):
+        return tl.math.not_a_real_op(tl.load(x_ptr + tl.arange(0, 4)))
+
+    with pytest.raises(tl.TritonShimError, match="tl.math.not_a_real_op"):
+        tl.jit(bad_math_fn)
+
+
+@tl.jit
+def _gemm_kernel(
+    a_ptr,
+    b_ptr,
+    c_ptr,
+    M,
+    N,
+    K,
+    GROUP_SIZE_M: tl.constexpr,
+    BM: tl.constexpr,
+    BN: tl.constexpr,
+    BK: tl.constexpr,
+):
+    pid = tl.program_id(0)
+    num_pid_m = (M + BM - 1) // BM
+    num_pid_n = (N + BN - 1) // BN
+    if GROUP_SIZE_M > 1:
+        num_pid_in_group = GROUP_SIZE_M * num_pid_n
+        group_id = pid // num_pid_in_group
+        first_pid_m = group_id * GROUP_SIZE_M
+        group_size_m = min(num_pid_m - first_pid_m, GROUP_SIZE_M)
+        pid_m = first_pid_m + ((pid % num_pid_in_group) % group_size_m)
+        pid_n = (pid % num_pid_in_group) // group_size_m
+    else:
+        pid_m = pid // num_pid_n
+        pid_n = pid % num_pid_n
+
+    rm = pid_m * BM + tl.arange(0, BM)
+    rn = pid_n * BN + tl.arange(0, BN)
+    acc = tl.zeros((BM, BN), dtype=tl.float32)
+    for k in range(0, K, BK):
+        rk = k + tl.arange(0, BK)
+        a = tl.load(
+            a_ptr + rm[:, None] * K + rk[None, :],
+            mask=(rm[:, None] < M) & (rk[None, :] < K),
+            other=0.0,
+        )
+        b = tl.load(
+            b_ptr + rk[:, None] * N + rn[None, :],
+            mask=(rk[:, None] < K) & (rn[None, :] < N),
+            other=0.0,
+        )
+        acc = tl.dot(a, b, acc=acc)
+    tl.store(
+        c_ptr + rm[:, None] * N + rn[None, :],
+        acc,
+        mask=(rm[:, None] < M) & (rn[None, :] < N),
+    )
+
+
+def test_tile_load_tracker_l2_swizzling_beats_row_major():
+    rng = np.random.default_rng(0)
+    M, N, K = 128, 128, 64
+    BM, BN, BK = 16, 16, 16
+    A = torch.tensor(rng.standard_normal((M, K)).astype(np.float32))
+    B = torch.tensor(rng.standard_normal((K, N)).astype(np.float32))
+    C_naive = torch.zeros((M, N), dtype=torch.float32)
+    C_swiz = torch.zeros((M, N), dtype=torch.float32)
+    grid = (tl.cdiv(M, BM) * tl.cdiv(N, BN),)
+
+    with tl.TileLoadTracker(l2_lines=24) as naive_tracker:
+        tl.launch(_gemm_kernel, grid, A, B, C_naive, M, N, K, GROUP_SIZE_M=1, BM=BM, BN=BN, BK=BK)
+
+    with tl.TileLoadTracker(l2_lines=24) as swiz_tracker:
+        tl.launch(_gemm_kernel, grid, A, B, C_swiz, M, N, K, GROUP_SIZE_M=4, BM=BM, BN=BN, BK=BK)
+
+    ref = A @ B
+    torch.testing.assert_close(C_naive, ref, rtol=1e-4, atol=1e-4)
+    torch.testing.assert_close(C_swiz, ref, rtol=1e-4, atol=1e-4)
+
+    assert naive_tracker.total_loads == swiz_tracker.total_loads == 512
+    assert naive_tracker.loads_for(A) == 256
+    assert naive_tracker.loads_for(B) == 256
+    naive_rate = naive_tracker.l2_hit_rate()
+    swiz_rate = swiz_tracker.l2_hit_rate()
+    assert swiz_rate > naive_rate + 0.30
+
+
+@tl.jit
+def _flash_attn_kernel(
+    q_ptr,
+    k_ptr,
+    v_ptr,
+    o_ptr,
+    seq_len,
+    scale,
+    CAUSAL: tl.constexpr,
+    BR: tl.constexpr,
+    BC: tl.constexpr,
+    D: tl.constexpr,
+):
+    pid_m = tl.program_id(0)
+    offs_m = pid_m * BR + tl.arange(0, BR)
+    offs_d = tl.arange(0, D)
+    q = tl.load(q_ptr + offs_m[:, None] * D + offs_d[None, :], mask=offs_m[:, None] < seq_len, other=0.0)
+
+    m_i = tl.full((BR,), -1e9, dtype=tl.float32)
+    l_i = tl.zeros((BR,), dtype=tl.float32)
+    acc = tl.zeros((BR, D), dtype=tl.float32)
+
+    end_n = (pid_m + 1) * BR if CAUSAL else seq_len
+    for start_n in range(0, end_n, BC):
+        offs_n = start_n + tl.arange(0, BC)
+        k = tl.load(
+            k_ptr + offs_n[:, None] * D + offs_d[None, :],
+            mask=offs_n[:, None] < seq_len,
+            other=0.0,
+        )
+        v = tl.load(
+            v_ptr + offs_n[:, None] * D + offs_d[None, :],
+            mask=offs_n[:, None] < seq_len,
+            other=0.0,
+        )
+        scores = tl.dot(q, tl.trans(k)) * scale
+        valid = offs_n[None, :] < seq_len
+        if CAUSAL:
+            valid = valid & (offs_n[None, :] <= offs_m[:, None])
+        scores = tl.where(valid, scores, -1e9)
+        m_ij = tl.max(scores, axis=1)
+        m_new = tl.maximum(m_i, m_ij)
+        alpha = tl.exp(m_i - m_new)
+        p = tl.exp(scores - m_new[:, None])
+        l_i = alpha * l_i + tl.sum(p, axis=1)
+        acc = acc * alpha[:, None] + tl.dot(p, v)
+        m_i = m_new
+
+    out = acc / l_i[:, None]
+    tl.store(o_ptr + offs_m[:, None] * D + offs_d[None, :], out, mask=offs_m[:, None] < seq_len)
+
+
+def test_tile_load_tracker_causal_flash_attention_skips_upper_tiles():
+    rng = np.random.default_rng(3)
+    S, D = 128, 32
+    BR, BC = 16, 16
+    scale = 1.0 / (D**0.5)
+    Q = torch.tensor(rng.standard_normal((S, D)).astype(np.float32))
+    K = torch.tensor(rng.standard_normal((S, D)).astype(np.float32))
+    V = torch.tensor(rng.standard_normal((S, D)).astype(np.float32))
+    O_full = torch.zeros((S, D), dtype=torch.float32)
+    O_causal = torch.zeros((S, D), dtype=torch.float32)
+    grid = (tl.cdiv(S, BR),)
+
+    with tl.TileLoadTracker() as full_tracker:
+        tl.launch(_flash_attn_kernel, grid, Q, K, V, O_full, S, scale, CAUSAL=False, BR=BR, BC=BC, D=D)
+
+    with tl.TileLoadTracker() as causal_tracker:
+        tl.launch(_flash_attn_kernel, grid, Q, K, V, O_causal, S, scale, CAUSAL=True, BR=BR, BC=BC, D=D)
+
+    # Exact numeric match against PyTorch SDPA
+    ref_full = torch.nn.functional.scaled_dot_product_attention(
+        Q[None, None], K[None, None], V[None, None], is_causal=False
+    )[0, 0]
+    ref_causal = torch.nn.functional.scaled_dot_product_attention(
+        Q[None, None], K[None, None], V[None, None], is_causal=True
+    )[0, 0]
+    torch.testing.assert_close(O_full, ref_full, rtol=1e-4, atol=1e-4)
+    torch.testing.assert_close(O_causal, ref_causal, rtol=1e-4, atol=1e-4)
+
+    # 8 query blocks x 8 KV blocks = 64 loads for full; 1+2+...+8 = 36 loads for causal!
+    assert full_tracker.loads_for(K) == 64
+    assert full_tracker.loads_for(V) == 64
+    assert causal_tracker.loads_for(K) == 36
+    assert causal_tracker.loads_for(V) == 36
+    assert causal_tracker.loads_for("k_ptr") == 36
+    assert causal_tracker.total_loads == 8 + 36 + 36  # Q + K + V
+

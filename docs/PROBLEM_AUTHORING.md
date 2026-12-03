@@ -5698,3 +5698,78 @@ Besides everything in section 1:
 `learnai validate --all` also checks every chain under `libraries/` by itself (the
 manifest against the library, and that every lesson's two files can be cut), whether
 or not its lessons exist yet.
+
+## 22. Compilers and GPU kernels kit (`gpumodel`, `wgpukit`, `tritonshim`)
+
+Three kit additions support the `compilers-and-kernels` area (`docs/CURRICULUM.md`
+section 12). All three import cleanly on CPU-only machines; `wgpukit` imports `wgpu`
+lazily on first GPU use.
+
+### `learnai.kit.gpumodel`
+
+Deterministic hardware-model analyzers matching NVIDIA Ampere/Hopper architectural rules
+(no GPU needed):
+
+| export | method / presets | returns |
+|---|---|---|
+| `CacheLineAnalyzer(line_bytes=128, sector_bytes=32, warp_size=32)` | `analyze_warp(byte_addrs, elem_bytes=4, active_mask=None)`, `analyze_accesses(byte_addrs, elem_bytes=4, active_mask=None)` | `CoalescingReport` (`active_threads`, `useful_bytes`, `cache_lines`, `sectors`, `line_efficiency`, `sector_efficiency`) and `CoalescingSummary` (`warps`, `total_lines`, `total_sectors`, `total_useful_bytes`, `mean_sector_efficiency`, `mean_line_efficiency`) |
+| `BankConflictAnalyzer(num_banks=32, bank_width_bytes=4, warp_size=32)` | `analyze_warp(byte_addrs, active_mask=None)`, `analyze_word_indices(word_indices, active_mask=None)` | `BankReport` (`ways`, `bank_counts`, `broadcasts`, `conflict_free`); same-word hits broadcast with 0 conflict (`ways == 1` is conflict-free) |
+| `GPUSpec` | `GPUSpec.A100`, `GPUSpec.H100` | SM limits (`warp_size`, `max_warps_per_sm`, `max_threads_per_block`, `max_blocks_per_sm`, `regs_per_sm`, `max_regs_per_thread`, `smem_per_sm_bytes`, `peak_fp32_tflops`, `peak_bw_tb_s`) |
+| `OccupancyModel` | `compute(spec, threads_per_block, regs_per_thread, smem_bytes=0)` | `OccupancyReport` (`warps_per_block`, `blocks_by_warps`, `blocks_by_regs`, `blocks_by_smem`, `active_blocks`, `active_warps`, `occupancy`, `limiter`) |
+| `RooflineModel` | `evaluate(flops, bytes_moved, peak_flops_per_s, peak_bw_bytes_per_s)` | `RooflineReport` (`arithmetic_intensity`, `ridge_point`, `attainable_flops_per_s`, `bound`: `"memory"` or `"compute"`) |
+
+### `learnai.kit.wgpukit`
+
+Zero-boilerplate WebGPU compute runner over `wgpu` 0.33.0 for standalone WGSL problems
+(`requires = "webgpu"`).
+
+```python
+from learnai.kit.wgpukit import WGPUContext, pack_uniforms, webgpu_available
+
+with WGPUContext() as ctx:
+    a = ctx.upload(arr_a)                         # float32 / int32 / uint32 storage buffer
+    out = ctx.alloc(arr_a.shape, dtype=np.float32)
+    ctx.dispatch(wgsl, [a, out, pack_uniforms(n, alpha)], workgroups=(wg, 1, 1))
+    got = out.read()
+```
+
+- **Lazy device & counters:** `get_context()` caches one process-wide context (and every
+  `WGPUContext()` reuses the cached GPU device). `ctx.counters` tracks `dispatches`,
+  `pipelines_compiled`, `buffers_allocated`, `bytes_allocated`, `peak_bytes`, and
+  `readbacks` through `Counters` (compatible with `Guarded` and `check.cost`). Use
+  `ctx.reset_counters()` or `with ctx.fresh_counters():` to bound a measurement, and
+  `buf.free()` (or `with WGPUContext() as ctx:`) so `peak_bytes` reflects live memory.
+- **Uniform packing:** `pack_uniforms(*values)`, `pack_u32(*values)`, and
+  `pack_struct(fmt, *values)` (alias `pack_uniforms_fmt`) pack little-endian scalars and
+  pad the buffer to a 16-byte multiple to satisfy `naga` uniform alignment rules.
+- **Auto bind groups:** `dispatch(wgsl, bindings, workgroups, entry_point="main")`
+  binds `WGPUBuffer` items as storage buffers and `bytes` items as uniform buffers by
+  positional index using `pipeline.get_bind_group_layout(0)`. `run_kernel(wgsl, inputs,
+  output_specs, workgroups, uniforms=None)` uploads, allocates, dispatches, reads back,
+  and frees temporaries in one call. Convenience helpers `dispatch_wgsl` and `time_wgsl`
+  delegate to `get_context()`.
+- **GPU timing:** `ctx.time_kernel(wgsl, bindings, workgroups, warmup=3, iters=10,
+  repeats=5)` returns median milliseconds per dispatch synced with a 4-byte readback
+  fence. For relative speed tests (section 5.5), use `ctx.compare_kernels(cand_fn,
+  base_fn, warmup=3, repeats=7)` (or module-level `compare_kernels`), which alternates
+  execution order across rounds and returns `(cand_ms, base_ms, ratio)`.
+
+### `learnai.kit.tritonshim` additions
+
+Extended without changing existing CUDA Triton problem behavior:
+
+- **`tl.dot(a, b, acc=None, input_precision=None, allow_tf32=None, out_dtype=None)`:**
+  Supports 2-D `(M, K) @ (K, N)` and 3-D `(B, M, K) @ (B, K, N)` blocks. Enforces
+  Triton's Tensor Core rule that `M`, `K`, and `N` are powers of two and `>= 16`, and
+  rejects passing both `allow_tf32` and `input_precision`. Accumulates in `float32` by
+  default (or `acc.dtype` / `out_dtype`).
+- **Additional ops:** `tl.trans(x, *dims)` (and `x.trans()`), `tl.exp2`, `tl.log2`,
+  `tl.sin`, `tl.cos`, `tl.tanh`, `tl.reshape`, `tl.broadcast_to`, and the `tl.math`
+  namespace (`exp`, `exp2`, `log`, `log2`, `sqrt`, `rsqrt`, `abs`, `sin`, `cos`, `tanh`).
+- **`TileLoadTracker(l2_lines=None, ordered=True)`:** Context manager (or
+  `tl.launch(..., track_loads=True)`) recording a `LoadEvent` per `tl.load`. While active
+  with `ordered=True`, programs execute in canonical linear `pid = 0, 1, ..., N - 1`
+  order (default untracked `tl.launch` keeps shuffled order for data-race detection).
+  Use `tracker.l2_hit_rate(capacity_tiles)` (LRU tile cache simulation) to verify
+  `GROUP_SIZE_M` L2 PID swizzling, and `tracker.loads_for(tensor_or_name)` /
+  `tracker.total_loads` to verify causal tile skipping in FlashAttention.

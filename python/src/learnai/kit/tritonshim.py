@@ -31,8 +31,10 @@ What it models, following the Triton documentation:
   options accepted and ignored.
 - ``arange``, ``zeros``, ``zeros_like``, ``full``, ``where``, ``cast`` (and
   ``x.to(dtype)``), ``sum``, ``max``, ``min``, ``maximum``, ``minimum``, ``clamp``,
-  ``abs``, ``sqrt``, ``rsqrt``, ``exp``, ``log``, ``sigmoid``; ``+ - * / // % & | ^
-  << >> ~`` and comparisons; ``x[:, None]`` and ``x[None, :]`` to add an axis.
+  ``abs``, ``sqrt``, ``rsqrt``, ``exp``, ``exp2``, ``log``, ``log2``, ``sigmoid``,
+  ``sin``, ``cos``, ``tanh``, ``math.*``, ``dot``, ``trans``, ``reshape``,
+  ``broadcast_to``; ``+ - * / // % & | ^ << >> ~`` and comparisons; ``x[:, None]``
+  and ``x[None, :]`` to add an axis.
 - Triton's type rules: promotion by kind, then width, then unsigned; a Python number
   next to a tensor takes the tensor's dtype unless its kind is higher; ``/`` and
   ``%`` with a float operand compute in at least float32 (float16 is promoted);
@@ -64,7 +66,7 @@ Where it is deliberately strict, because a GPU would not tell you:
   compile from the subset used here (calling numpy, lists, comprehensions, ``with``,
   ``try``, imports).
 
-What it does not model: speed, ``tl.dot``, atomics, tensor descriptors, autotuning,
+What it does not model: speed, atomics, tensor descriptors, autotuning,
 float semantics on the GPU beyond IEEE float16/32/64, and bfloat16 (numpy has none).
 
 **This shim has not been run against real Triton**: the machine it was written on
@@ -80,14 +82,16 @@ from __future__ import annotations
 
 import ast
 import builtins
+import collections
 import inspect
 import itertools
-import math
+import math as _pymath
 import sys
 import textwrap
 import types
 from collections.abc import Callable, Sequence
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Self
 
 import numpy as np
 
@@ -202,7 +206,7 @@ def _scalar_dtype(value: Any) -> dtype:
                 return candidate
         raise TritonShimError(f"integer constant {v} does not fit in 64 bits")
     v = float(value)
-    fits = not math.isfinite(v) or math.fabs(v) <= float(np.finfo(np.float32).max)
+    fits = not _pymath.isfinite(v) or _pymath.fabs(v) <= float(np.finfo(np.float32).max)
     return float32 if fits else float64
 
 
@@ -240,6 +244,9 @@ class tensor:
         if self.value.ndim != 2:
             raise TritonShimError(".T transposes a 2-D tensor")
         return tensor(self.value.T, self.dtype)
+
+    def trans(self, *dims: Any) -> tensor:
+        return trans(self, *dims)
 
     # -- conversions -------------------------------------------------------------------
 
@@ -468,14 +475,26 @@ class pointer:
     result has the shape of ``offsets``.
     """
 
-    __slots__ = ("buffer", "element_ty", "name", "offsets")
+    __slots__ = ("buffer", "data_ptr", "element_ty", "name", "offsets", "source_id")
     __array_ufunc__ = None
 
-    def __init__(self, buffer: np.ndarray, offsets: np.ndarray, name: str) -> None:
+    def __init__(
+        self,
+        buffer: np.ndarray,
+        offsets: np.ndarray,
+        name: str,
+        *,
+        source_id: int | None = None,
+        data_ptr: int | None = None,
+    ) -> None:
         self.buffer = buffer  # 1-D view of the tensor's memory
         self.offsets = offsets  # int64, a scalar or a block
         self.element_ty = _dtype_of(buffer.dtype)
         self.name = name
+        self.source_id = id(buffer) if source_id is None else source_id
+        self.data_ptr = (
+            int(buffer.__array_interface__["data"][0]) if data_ptr is None else data_ptr
+        )
 
     @property
     def shape(self) -> tuple[int, ...]:
@@ -490,7 +509,13 @@ class pointer:
             step = np.int64(other)
         else:
             raise TritonShimError("a pointer can be offset only by integers")
-        return pointer(self.buffer, self.offsets + step, self.name)
+        return pointer(
+            self.buffer,
+            self.offsets + step,
+            self.name,
+            source_id=self.source_id,
+            data_ptr=self.data_ptr,
+        )
 
     __radd__ = __add__
 
@@ -501,10 +526,131 @@ class pointer:
         return f"pointer({self.name}, {self.element_ty}, shape={self.shape})"
 
 
+@dataclass(frozen=True)
+class LoadEvent:
+    """One ``tl.load`` call recorded by ``TileLoadTracker``."""
+
+    program_index: int
+    grid_coord: tuple[int, ...]
+    tensor_id: int
+    min_offset: int
+    max_offset: int
+    n_elements: int
+    tile_signature: tuple[int, int, int, int]
+    tensor_name: str = ""
+    data_ptr: int = 0
+
+
+def _target_data_ptr(target: Any) -> int | None:
+    if type(target).__module__.split(".")[0] == "torch" and hasattr(target, "data_ptr"):
+        return int(target.data_ptr())
+    if isinstance(target, np.ndarray):
+        return int(target.__array_interface__["data"][0])
+    return None
+
+
+class TileLoadTracker:
+    """Records ``tl.load`` tile accesses and simulates a deterministic LRU L2 tile cache.
+
+        with tl.TileLoadTracker(l2_lines=24) as tracker:
+            tl.launch(matmul_kernel, grid, A, B, C, ...)
+        hit_rate = tracker.l2_hit_rate()
+        k_loads = tracker.loads_for(K)
+
+    When ``ordered=True`` (the default), launches run in canonical linear program order
+    (``pid = 0, 1, ..., num_programs - 1``, axis 0 varying fastest) so L2 PID swizzling
+    (``GROUP_SIZE_M``) deterministically yields higher L2 hit rates than row-major PIDs.
+    Normal ``tl.launch`` calls outside a tracker keep shuffled program order for data-race
+    detection.
+    """
+
+    def __init__(self, l2_lines: int | None = None, *, ordered: _pybool = True) -> None:
+        if l2_lines is not None and l2_lines <= 0:
+            raise ValueError(f"l2_lines must be positive, got {l2_lines}")
+        self.l2_lines = l2_lines
+        self.ordered = _pybool(ordered)
+        self.events: list[LoadEvent] = []
+        self._prev_tracker: TileLoadTracker | None = None
+
+    def __enter__(self) -> Self:
+        global _active_tracker
+        self._prev_tracker = _active_tracker
+        _active_tracker = self
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        global _active_tracker
+        _active_tracker = self._prev_tracker
+        self._prev_tracker = None
+
+    def reset(self) -> None:
+        """Clear all recorded load events."""
+        self.events.clear()
+
+    def record(self, event: LoadEvent) -> None:
+        self.events.append(event)
+
+    @property
+    def total_loads(self) -> int:
+        return len(self.events)
+
+    @property
+    def total_elements_loaded(self) -> int:
+        return builtins.sum(event.n_elements for event in self.events)
+
+    def events_for(self, target: Any) -> list[LoadEvent]:
+        """Return all load events targeting ``target`` (a tensor/array or parameter name)."""
+        if isinstance(target, str):
+            return [e for e in self.events if e.tensor_name == target]
+        tid = id(target)
+        dptr = _target_data_ptr(target)
+        return [
+            e
+            for e in self.events
+            if e.tensor_id == tid or (dptr is not None and e.data_ptr == dptr)
+        ]
+
+    def loads_for(self, target: Any) -> int:
+        """Count ``tl.load`` calls made against ``target`` (a tensor/array or parameter name)."""
+        return len(self.events_for(target))
+
+    def elements_loaded_for(self, target: Any) -> int:
+        """Sum active elements loaded from ``target``."""
+        return builtins.sum(event.n_elements for event in self.events_for(target))
+
+    def l2_stats(self, capacity_tiles: int | None = None) -> tuple[int, int, float]:
+        """Simulate an LRU L2 tile cache and return ``(hits, misses, hit_rate)``."""
+        cap = self.l2_lines if capacity_tiles is None else capacity_tiles
+        if cap is None or cap <= 0:
+            raise ValueError("capacity_tiles (or l2_lines) must be a positive integer")
+        cache: collections.OrderedDict[tuple[int, int, int, int], None] = collections.OrderedDict()
+        hits = 0
+        misses = 0
+        for event in self.events:
+            if event.n_elements == 0:
+                continue
+            sig = event.tile_signature
+            if sig in cache:
+                hits += 1
+                cache.move_to_end(sig)
+            else:
+                misses += 1
+                cache[sig] = None
+                if len(cache) > cap:
+                    cache.popitem(last=False)
+        total = hits + misses
+        rate = hits / total if total > 0 else 0.0
+        return hits, misses, rate
+
+    def l2_hit_rate(self, capacity_tiles: int | None = None) -> float:
+        """Return the LRU L2 tile cache hit rate in ``[0.0, 1.0]``."""
+        return self.l2_stats(capacity_tiles)[2]
+
+
 class _Launch:
     """State of the launch that is running: which program, and what it touched."""
 
-    def __init__(self, grid: tuple[int, ...]) -> None:
+    def __init__(self, grid: tuple[int, ...], tracker: TileLoadTracker | None = None) -> None:
         self.grid = grid
         self.program: tuple[int, ...] = (0,) * len(grid)
         self.counters = Counters(
@@ -513,9 +659,11 @@ class _Launch:
         #: id(buffer) -> for every element, the index of the program that stored to it.
         self.writers: dict[int, np.ndarray] = {}
         self.index = 0
+        self.tracker = tracker
 
 
 _launch: _Launch | None = None
+_active_tracker: TileLoadTracker | None = None
 
 
 def _current() -> _Launch:
@@ -580,10 +728,32 @@ def load(
             raise TritonShimError("tl.load: other must be a number or a block")
         out = np.array(np.broadcast_to(_as_array(other, ty), ptr.shape))
     offsets = np.broadcast_to(ptr.offsets, ptr.shape)
-    out[active] = ptr.buffer[offsets[active]]
+    active_offsets = offsets[active]
+    out[active] = ptr.buffer[active_offsets]
     launch = _current()
+    n_loaded = int(active_offsets.size)
     launch.counters.add("loads")
-    launch.counters.add("elements_loaded", int(active.sum()))
+    launch.counters.add("elements_loaded", n_loaded)
+    if launch.tracker is not None:
+        if n_loaded > 0:
+            min_off = int(active_offsets.min())
+            max_off = int(active_offsets.max())
+        else:
+            min_off = -1
+            max_off = -1
+        launch.tracker.record(
+            LoadEvent(
+                program_index=launch.index,
+                grid_coord=launch.program,
+                tensor_id=ptr.source_id,
+                min_offset=min_off,
+                max_offset=max_off,
+                n_elements=n_loaded,
+                tile_signature=(ptr.source_id, min_off, max_off, n_loaded),
+                tensor_name=ptr.name,
+                data_ptr=ptr.data_ptr,
+            )
+        )
     return tensor(out, ty)
 
 
@@ -664,7 +834,7 @@ def _shape(shape: Any, what: str) -> tuple[int, ...]:
     dims = tuple(_const_int(d, f"{what}: a shape") for d in dims)
     if not all(_is_power_of_two(d) for d in dims):
         raise TritonShimError(f"{what}: every dimension must be a power of two, got {dims}")
-    if math.prod(dims) > MAX_TENSOR_NUMEL:
+    if _pymath.prod(dims) > MAX_TENSOR_NUMEL:
         raise TritonShimError(f"{what}: more than {MAX_TENSOR_NUMEL} elements")
     return dims
 
@@ -845,8 +1015,152 @@ def _float_fn(fn: Any, name: str) -> Callable[[Any], tensor]:
 sqrt = _float_fn(np.sqrt, "sqrt")
 rsqrt = _float_fn(lambda v: (1 / np.sqrt(v)).astype(v.dtype), "rsqrt")
 exp = _float_fn(np.exp, "exp")
+exp2 = _float_fn(np.exp2, "exp2")
 log = _float_fn(np.log, "log")
+log2 = _float_fn(np.log2, "log2")
 sigmoid = _float_fn(lambda v: (1 / (1 + np.exp(-v))).astype(v.dtype), "sigmoid")
+sin = _float_fn(np.sin, "sin")
+cos = _float_fn(np.cos, "cos")
+tanh = _float_fn(np.tanh, "tanh")
+
+
+def trans(input: Any, *dims: Any) -> tensor:
+    """Transpose a 2-D block (or permute axes according to ``dims``)."""
+    x = _as_tensor(input)
+    if not dims:
+        if x.value.ndim != 2:
+            raise TritonShimError("tl.trans without axes transposes a 2-D block")
+        return tensor(x.value.T, x.dtype)
+    raw = dims[0] if len(dims) == 1 and isinstance(dims[0], (tuple, list)) else dims
+    perm = tuple(_const_int(d, "tl.trans: dim") for d in raw)
+    if len(perm) != x.value.ndim or sorted(perm) != list(range(x.value.ndim)):
+        raise TritonShimError(
+            f"tl.trans: permutation {perm} is invalid for {x.value.ndim}-D block"
+        )
+    return tensor(np.transpose(x.value, perm), x.dtype)
+
+
+def reshape(input: Any, *shape: Any, can_reorder: Any = False) -> tensor:
+    """Reshape a block to a compile-time power-of-two shape with the same element count."""
+    x = _as_tensor(input)
+    raw = shape[0] if len(shape) == 1 and isinstance(shape[0], (tuple, list)) else shape
+    dims = _shape(raw, "tl.reshape")
+    if _pymath.prod(dims) != x.value.size:
+        raise TritonShimError(
+            f"tl.reshape: cannot reshape {x.shape} ({x.value.size} elements) to {dims}"
+        )
+    return tensor(x.value.reshape(dims), x.dtype)
+
+
+def broadcast_to(input: Any, *shape: Any) -> tensor:
+    """Broadcast a block to a compile-time power-of-two target shape."""
+    x = _as_tensor(input)
+    raw = shape[0] if len(shape) == 1 and isinstance(shape[0], (tuple, list)) else shape
+    dims = _shape(raw, "tl.broadcast_to")
+    try:
+        out = np.broadcast_to(x.value, dims)
+    except ValueError:
+        raise TritonShimError(f"tl.broadcast_to: cannot broadcast {x.shape} to {dims}") from None
+    return tensor(out.copy(), x.dtype)
+
+
+def dot(
+    input: Any,
+    other: Any,
+    acc: Any = None,
+    input_precision: str | None = None,
+    allow_tf32: Any = None,
+    max_num_imprecise_acc: Any = None,
+    out_dtype: dtype | None = None,
+) -> tensor:
+    """Matrix multiplication of 2-D ``(M, K) @ (K, N)`` or 3-D ``(B, M, K) @ (B, K, N)`` blocks.
+
+    Enforces Triton's Tensor Core block constraints: ``M``, ``K``, and ``N`` must all be
+    powers of two and ``>= 16`` (and ``B`` must be a power of two for 3-D batched dot).
+    Accumulates in ``out_dtype`` (default ``tl.float32``, or ``acc.dtype`` when ``acc`` is
+    provided; ``tl.int32`` for integer inputs when neither is given).
+    """
+    if allow_tf32 is not None and input_precision is not None:
+        raise TritonShimError("tl.dot: cannot specify both `allow_tf32` and `input_precision`")
+    if input_precision is not None and input_precision not in ("tf32", "tf32x3", "ieee"):
+        raise TritonShimError(
+            f"tl.dot: input_precision must be 'tf32', 'tf32x3', or 'ieee', got {input_precision!r}"
+        )
+    if not isinstance(input, tensor) or not isinstance(other, tensor):
+        raise TritonShimError("tl.dot: both operands must be Triton blocks")
+    if input.value.ndim not in (2, 3) or other.value.ndim != input.value.ndim:
+        raise TritonShimError(
+            f"tl.dot: operands must both be 2-D or both be 3-D blocks, "
+            f"got {input.shape} and {other.shape}"
+        )
+    if input.value.ndim == 3:
+        b1, b2 = input.shape[0], other.shape[0]
+        if b1 != b2:
+            raise TritonShimError(
+                f"tl.dot: batch dimensions do not match ({input.shape} @ {other.shape})"
+            )
+        if not _is_power_of_two(b1):
+            raise TritonShimError(f"tl.dot: batch dimension must be a power of two, got {b1}")
+    m, k1 = input.shape[-2], input.shape[-1]
+    k2, n = other.shape[-2], other.shape[-1]
+    if k1 != k2:
+        raise TritonShimError(
+            f"tl.dot: inner dimensions do not match ({input.shape} @ {other.shape})"
+        )
+    if not (_is_power_of_two(m) and _is_power_of_two(k1) and _is_power_of_two(n)):
+        raise TritonShimError(
+            f"tl.dot: matrix dimensions M={m}, K={k1}, N={n} must all be powers of two"
+        )
+    if m < 16 or k1 < 16 or n < 16:
+        raise TritonShimError(
+            f"tl.dot: matrix dimensions M={m}, K={k1}, N={n} must all be >= 16 "
+            "(matching Triton's Tensor Core minimum block size)"
+        )
+
+    expected_shape = (input.shape[0], m, n) if input.value.ndim == 3 else (m, n)
+    if acc is not None:
+        if not isinstance(acc, tensor):
+            raise TritonShimError("tl.dot: acc must be a Triton block")
+        if acc.shape != expected_shape:
+            raise TritonShimError(
+                f"tl.dot: acc shape {acc.shape} does not match output shape {expected_shape}"
+            )
+
+    if out_dtype is not None:
+        out_ty = _need_dtype(out_dtype, "tl.dot")
+        if acc is not None and acc.dtype is not out_ty:
+            raise TritonShimError(
+                f"tl.dot: acc dtype {acc.dtype} does not match out_dtype {out_ty}"
+            )
+    elif acc is not None:
+        out_ty = acc.dtype
+    elif input.dtype.is_int() and other.dtype.is_int():
+        out_ty = int32
+    else:
+        out_ty = float32
+
+    with np.errstate(all="ignore"):
+        res = np.matmul(input.value.astype(out_ty.np), other.value.astype(out_ty.np))
+        if acc is not None:
+            res = res + acc.value.astype(out_ty.np)
+    return tensor(res, out_ty)
+
+
+_MATH_FUNCTIONS = frozenset({
+    "exp", "exp2", "log", "log2", "sqrt", "rsqrt", "abs", "sin", "cos", "tanh",
+})  # fmt: skip
+math = types.SimpleNamespace(
+    exp=exp,
+    exp2=exp2,
+    log=log,
+    log2=log2,
+    sqrt=sqrt,
+    rsqrt=rsqrt,
+    abs=abs,
+    sin=sin,
+    cos=cos,
+    tanh=tanh,
+)
 
 
 def cdiv(x: int, y: int) -> int:
@@ -866,11 +1180,14 @@ def next_power_of_2(n: int) -> int:
 #: The functions of the language, as a kernel may call them: ``tl.<name>(...)``.
 LANGUAGE = frozenset({
     "program_id", "num_programs", "arange", "full", "zeros", "zeros_like", "cast", "where",
-    "sum", "max", "min", "maximum", "minimum", "clamp", "abs", "sqrt", "rsqrt", "exp", "log",
-    "sigmoid", "load", "store", "static_range",
+    "sum", "max", "min", "maximum", "minimum", "clamp", "abs", "sqrt", "rsqrt", "exp", "exp2",
+    "log", "log2", "sigmoid", "sin", "cos", "tanh", "dot", "trans", "reshape", "broadcast_to",
+    "math", "load", "store", "static_range",
 })  # fmt: skip
 #: Attributes and methods a kernel may use on a block.
-_TENSOR_ATTRIBUTES = frozenset({"to", "cast", "sum", "max", "min", "shape", "dtype", "type", "T"})
+_TENSOR_ATTRIBUTES = frozenset({
+    "to", "cast", "sum", "max", "min", "shape", "dtype", "type", "T", "trans",
+})  # fmt: skip
 #: Builtins a kernel may call (Triton compiles these for scalars and constants).
 _ALLOWED_BUILTINS = frozenset({"range", "min", "max", "int", "float", "bool", "abs", "print"})
 #: Syntax Triton's compiler does not accept in the subset this shim covers.
@@ -914,19 +1231,22 @@ def _check_source(fn: Callable[..., Any]) -> None:
         if argument.annotation is not None
         for n in ast.walk(argument.annotation)
     }
-    # A list is allowed in one place: as the shape of `tl.zeros` or `tl.full`, the way
-    # Triton's layer-norm tutorial writes it (`tl.zeros([BLOCK_SIZE], dtype=...)`).
+    # A list is allowed as the shape of `tl.zeros`, `tl.full`, `tl.reshape`, or
+    # `tl.broadcast_to`, the way Triton's tutorials write `tl.zeros([BLOCK_SIZE], dtype=...)`.
     shapes = set()
     for node in ast.walk(function):
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
-            and node.func.attr in ("zeros", "full")
             and isinstance(node.func.value, ast.Name)
             and scope.get(node.func.value.id) is this
         ):
-            given = node.args[:1] + [k.value for k in node.keywords if k.arg == "shape"]
-            shapes.update(id(n) for n in given if isinstance(n, ast.List))
+            if node.func.attr in ("zeros", "full"):
+                given = node.args[:1] + [k.value for k in node.keywords if k.arg == "shape"]
+                shapes.update(id(n) for n in given if isinstance(n, ast.List))
+            elif node.func.attr in ("reshape", "broadcast_to"):
+                given = node.args[1:2] + [k.value for k in node.keywords if k.arg == "shape"]
+                shapes.update(id(n) for n in given if isinstance(n, ast.List))
     for node in ast.walk(function):
         if id(node) in decorators or id(node) in annotations or id(node) in shapes:
             continue
@@ -935,6 +1255,19 @@ def _check_source(fn: Callable[..., Any]) -> None:
         if isinstance(node, _FORBIDDEN_SYNTAX):
             fail(node, f"`{type(node).__name__}` syntax")
         if isinstance(node, ast.Attribute):
+            # Handle `tl.math.<fn>` before generic attribute checks.
+            if (
+                isinstance(node.value, ast.Attribute)
+                and node.value.attr == "math"
+                and isinstance(node.value.value, ast.Name)
+                and scope.get(node.value.value.id) is this
+            ):
+                if node.attr not in _MATH_FUNCTIONS:
+                    fail(
+                        node,
+                        f"`{node.value.value.id}.math.{node.attr}` (not in the shim's subset)",
+                    )
+                continue
             owner = scope.get(node.value.id) if isinstance(node.value, ast.Name) else None
             if owner is this:
                 is_dtype = isinstance(getattr(this, node.attr, None), dtype)
@@ -968,6 +1301,8 @@ class JITFunction:
         )
         #: Counters of the most recent launch (None before the first).
         self.last: Counters | None = None
+        #: TileLoadTracker of the most recent tracked launch (None if untracked).
+        self.last_tracker: TileLoadTracker | None = None
 
     def __getitem__(self, grid: Any) -> Callable[..., Counters]:
         return lambda *args, **kwargs: launch(self, grid, *args, **kwargs)
@@ -1018,7 +1353,9 @@ def _bind(kernel: JITFunction, args: tuple, kwargs: dict) -> dict[str, Any]:
         elif isinstance(value, (float, np.floating)):
             out[name] = tensor(value, float32)  # a Python float arrives as float32
         else:
-            out[name] = pointer(_memory_of(value, name, kernel), np.int64(0), name)
+            mem = _memory_of(value, name, kernel)
+            dptr = _target_data_ptr(value)
+            out[name] = pointer(mem, np.int64(0), name, source_id=id(value), data_ptr=dptr)
     return out
 
 
@@ -1067,6 +1404,20 @@ def launch(kernel: JITFunction, grid: Any, *args: Any, **kwargs: Any) -> Counter
     global _launch
     if not isinstance(kernel, JITFunction):
         raise TritonShimError("tl.launch needs a kernel decorated with @tl.jit")
+
+    # Pop shim-only tracking/ordering options unless the kernel itself declares them.
+    tracker = _active_tracker
+    if "track_loads" not in kernel.signature.parameters and "track_loads" in kwargs:
+        track_opt = kwargs.pop("track_loads")
+        if isinstance(track_opt, TileLoadTracker):
+            tracker = track_opt
+        elif track_opt:
+            tracker = TileLoadTracker(ordered=True)
+    if "ordered" not in kernel.signature.parameters and "ordered" in kwargs:
+        ordered = _pybool(kwargs.pop("ordered"))
+    else:
+        ordered = tracker.ordered if tracker is not None else False
+
     if any(_is_cuda(value) for value in (*args, *kwargs.values())):
         compile_with_triton(kernel)[grid](*args, **kwargs)
         return None
@@ -1080,10 +1431,11 @@ def launch(kernel: JITFunction, grid: Any, *args: Any, **kwargs: Any) -> Counter
         raise TritonShimError(f"the grid must be one to three non-negative ints, got {grid!r}")
     dims = tuple(int(d) for d in dims)
     arguments = _bind(kernel, args, kwargs)
-    state = _Launch(dims)
+    state = _Launch(dims, tracker=tracker)
     programs = list(itertools.product(*(range(d) for d in reversed(dims))))
-    # A fixed shuffle: nothing may depend on the order in which programs run.
-    np.random.default_rng(0).shuffle(programs)
+    if not ordered:
+        # A fixed shuffle: nothing may depend on the order in which programs run.
+        np.random.default_rng(0).shuffle(programs)
     _launch = state
     try:
         for index, reversed_id in enumerate(programs):
@@ -1093,6 +1445,7 @@ def launch(kernel: JITFunction, grid: Any, *args: Any, **kwargs: Any) -> Counter
     finally:
         _launch = None
     kernel.last = state.counters
+    kernel.last_tracker = tracker
     return state.counters
 
 
