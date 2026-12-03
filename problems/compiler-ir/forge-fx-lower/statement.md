@@ -87,4 +87,4 @@ Trace a two-line module `TinyGate` with `self.proj = nn.Linear(3, 2, bias=True)`
 
 ## Why this matters
 
-Every PyTorch compiler backend, including TorchInductor (`torch._inductor`) and ExecuTorch, begins by walking a `torch.fx.GraphModule` and lowering Python-level operators, methods, and leaf modules into a small canonical IR (`torch._decomp.core_aten_decompositions()` decomposes 955 high-level ATen ops in PyTorch 2.15). Catching the real FX quirks here (such as `operator.matmul` vs `torch.matmul` and `operator.getitem` overloading) makes every downstream optimization pass independent of how the PyTorch model was written.
+Every PyTorch compiler backend, including TorchInductor (`torch._inductor`) and ExecuTorch, begins by walking a `torch.fx.GraphModule` and lowering Python-level operators, methods, and leaf modules into a small canonical IR (`torch._decomp.core_aten_decompositions()` decomposes 943 high-level ATen ops in PyTorch 2.15). Catching the real FX quirks here (such as `operator.matmul` vs `torch.matmul` and `operator.getitem` overloading) makes every downstream optimization pass independent of how the PyTorch model was written.

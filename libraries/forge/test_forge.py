@@ -421,6 +421,13 @@ class Test07SymbolicShapes:
         assert not forge.check_guards(env.guards, {"x": (1, 64, 16)})
         assert not forge.check_guards(env.guards, {"x": (4, 64, 12)})
 
+    def test_guard_missing_rhs_symbol(self) -> None:
+        g = forge.Guard("a_0 == b_0", "a_0", "==", 0, rhs_symbol="b_0")
+        assert g.check({"a_0": 4}) is False
+        assert g.check({"a_0": 4, "b_0": 4}) is True
+        assert g.check({"a_0": 4, "b_0": 8}) is False
+        assert forge.check_guards([g], {"a": (4,)}) is False
+
 
 # ---- Lesson 80: forge-mincut-partition --------------------------------------
 

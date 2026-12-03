@@ -56,7 +56,7 @@ def fold_views(graph: Graph) -> Graph: ...
   - If `numel == 0`, returns `ViewDescriptor(offset, new_shape, contiguous_strides(new_shape), dtype)`.
   - If `new_shape == ()`, returns `ViewDescriptor(offset, (), (), dtype)`.
   - If `numel == 1`, returns `ViewDescriptor(offset, new_shape, (1,) * len(new_shape), dtype)`.
-  - Otherwise partitions the chunks of `self.coalesce_axes()` across the non-1 axes of `new_shape`. Each non-1 target axis must divide the remaining size `c_rem` of the current chunk (otherwise return `None`); when `c_rem` reaches `1`, assign strides inside the current axis group right-to-left starting from `c_stride` (`st *= new_shape[idx]`) and move to the next chunk. If any chunk or group remains unmatched, return `None`. Assign each size-1 target axis the trailing stride product right-to-left (starting from `1`, updating `last_stride = new_strides[i] * new_shape[i]` on non-1 axes).
+  - Otherwise partitions the chunks of `self.coalesce_axes()` across the non-1 axes of `new_shape`. Each non-1 target axis must divide the remaining size `c_rem` of the current chunk, or the method returns `None`. When `c_rem` reaches `1`, assign strides inside the current axis group right-to-left starting from `c_stride` with `st *= new_shape[idx]`, then move to the next chunk. If any chunk or group remains unmatched, return `None`. Finally, assign each size-1 target axis the trailing stride product in a right-to-left pass: start `last_stride = 1`, set `new_strides[i] = last_stride` on size-1 axes, and update `last_stride = new_strides[i] * new_shape[i]` on non-1 axes.
 
 ### `fold_views(graph)`
 

@@ -171,6 +171,8 @@ def infer_types_all_ops(ctx):
     g = fg.Graph()
     g.add_input("xi", (2, 3), "int64")
     g.add_input("xb", (2, 3), "bool")
+    g.add_input("wa", (1, 3), "float32")
+    g.add_input("wb", (1, 1), "int64")
     c = g.add_const("c", 2.0, "float32")
     c.type = None  # force infer_types to populate const type
 
@@ -180,11 +182,12 @@ def infer_types_all_ops(ctx):
     g.add_node("div_i", "div", ("xi", "xi"))
     g.add_node("gt_i", "gt", ("xi", "c"))
     g.add_node("sel", "where", ("gt_i", "xi", "c"))
+    g.add_node("sel_cond", "where", ("xb", "wa", "wb"))
     g.add_node("sum_b", "sum", ("xb",), {"dim": 1, "keepdim": False})
     g.add_node("amax_i", "amax", ("xi",), {"dim": 0, "keepdim": True})
     g.add_node("p", "permute", ("sel",), {"dims": (1, 0)})
     g.add_node("ct", "contiguous", ("p",))
-    g.set_outputs(["neg_i", "relu_i", "exp_i", "div_i", "sel", "sum_b", "amax_i", "ct"])
+    g.set_outputs(["neg_i", "relu_i", "exp_i", "div_i", "sel", "sel_cond", "sum_b", "amax_i", "ct"])
 
     fg.infer_types(g)
     check.equal(g.node("c").type, fg.TensorType((1,), (1,), "float32"), label="inferred const type")
@@ -194,6 +197,11 @@ def infer_types_all_ops(ctx):
     check.equal(g.node("div_i").type, fg.TensorType.contiguous((2, 3), "float32"), label="div(int64)")
     check.equal(g.node("gt_i").type, fg.TensorType.contiguous((2, 3), "bool"), label="gt -> bool")
     check.equal(g.node("sel").type, fg.TensorType.contiguous((2, 3), "float32"), label="where promotion")
+    check.equal(
+        g.node("sel_cond").type,
+        fg.TensorType.contiguous((2, 3), "float32"),
+        label="where broadcasts cond=(2,3), a=(1,3), b=(1,1) -> (2,3)",
+    )
     check.equal(
         g.node("sum_b").type,
         fg.TensorType.contiguous((2,), "int64"),
@@ -220,6 +228,14 @@ def infer_types_errors(ctx):
     g_where.add_node("w", "where", ("cond", "a", "b"))
     g_where.set_outputs(["w"])
     check.raises(fg.ShapeError, fg.infer_types, g_where, label="where with non-bool condition")
+
+    g_where_shape = fg.Graph()
+    g_where_shape.add_input("cond", (2, 4), "bool")
+    g_where_shape.add_input("a", (2, 3), "float32")
+    g_where_shape.add_input("b", (2, 3), "float32")
+    g_where_shape.add_node("w", "where", ("cond", "a", "b"))
+    g_where_shape.set_outputs(["w"])
+    check.raises(fg.ShapeError, fg.infer_types, g_where_shape, label="where with unbroadcastable cond shape")
 
     g_bad_add = fg.Graph()
     g_bad_add.add_input("a", (2, 3), "float32")

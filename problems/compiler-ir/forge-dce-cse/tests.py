@@ -157,6 +157,9 @@ def cse_commutativity_and_constants(ctx):
     opt = fg.eliminate_common_subexpressions(g)
     # 24 original nodes minus 3 merged duplicates (c2, m2, e2) = 21
     check.at_most("nodes_after_cse", len(opt), 21, unit="nodes")
+    check.equal(len(opt), 21, label="distinct constants and non-commutative ops must not be falsely merged")
+    check.that("c_2d" in opt, "const c_2d with shape (1, 1) must not merge with shape (1,) const")
+    check.that("c_int" in opt, "int64 const must not merge with float32 const")
     check.that("dv1" in opt and "dv2" in opt, "div(a, b) and div(b, a) must stay distinct")
     check.that("mm1" in opt and "mm2" in opt, "matmul(a, b) and matmul(b, a) must stay distinct")
     check.that("a" in opt and "b" in opt, "input nodes must never be merged")
@@ -193,6 +196,7 @@ def cse_attrs_distinction(ctx):
     fg = ctx.solution
     g = fg.Graph()
     g.add_input("x", (2, 3, 4), "float32")
+    g.add_input("v", (1, 3, 1), "float32")
     g.add_node("sum0", "sum", ("x",), {"dim": 0, "keepdim": False})
     g.add_node("sum1", "sum", ("x",), {"dim": 1, "keepdim": False})
     g.add_node("sum0_k", "sum", ("x",), {"dim": 0, "keepdim": True})
@@ -203,13 +207,42 @@ def cse_attrs_distinction(ctx):
     g.add_node("r2", "reshape", ("x",), {"shape": [2, 12]})  # list vs tuple -> merges with r1
     g.add_node("sl1", "slice", ("x",), {"starts": (0, 0, 0), "stops": (2, 2, 4), "steps": (1, 1, 1)})
     g.add_node("sl2", "slice", ("x",), {"starts": (0, 1, 0), "stops": (2, 3, 4), "steps": (1, 1, 1)})
-    g.set_outputs(["sum0", "sum1", "sum0_k", "sum0_dup", "p1", "p2", "r1", "r2", "sl1", "sl2"])
+    g.add_node("sl3", "slice", ("x",), {"starts": (0, 0, 0), "stops": (2, 2, 4), "steps": (1, 1, 2)})
+    g.add_node("ex1", "expand", ("v",), {"shape": (2, 3, 4)})
+    g.add_node("ex2", "expand", ("v",), {"shape": (4, 3, 2)})
+    g.add_node("ex1_dup", "expand", ("v",), {"shape": (2, 3, 4)})  # merges with ex1
+    g.set_outputs(
+        [
+            "sum0",
+            "sum1",
+            "sum0_k",
+            "sum0_dup",
+            "p1",
+            "p2",
+            "r1",
+            "r2",
+            "sl1",
+            "sl2",
+            "sl3",
+            "ex1",
+            "ex2",
+            "ex1_dup",
+        ]
+    )
 
     opt = fg.eliminate_common_subexpressions(g)
-    # 11 original nodes minus 2 true duplicates (sum0_dup, r2) = 9
-    check.at_most("nodes_after_cse", len(opt), 9, unit="nodes")
-    check.equal(len(opt), 9, label="distinct attrs must not be falsely merged")
-    _assert_same_outputs(fg, g, opt, {"x": ctx.randn(2, 3, 4)}, "CSE semantic attrs")
+    # 16 original nodes minus 3 true duplicates (sum0_dup, r2, ex1_dup) = 13
+    check.at_most("nodes_after_cse", len(opt), 13, unit="nodes")
+    check.equal(len(opt), 13, label="distinct attrs must not be falsely merged")
+    check.that("sl1" in opt and "sl3" in opt, "slices differing only in steps must stay distinct")
+    check.that("ex1" in opt and "ex2" in opt, "expands differing in shape must stay distinct")
+    _assert_same_outputs(
+        fg,
+        g,
+        opt,
+        {"x": ctx.randn(2, 3, 4), "v": ctx.randn(1, 3, 1)},
+        "CSE semantic attrs",
+    )
 
 
 @case("CSE remaps duplicate graph outputs and deep-copies constant arrays")

@@ -29,8 +29,17 @@ def _run_partitioned(fg, joint, fwd, bwd, saved, fwd_feed, tan_feed, label):
         check.allclose(got, exp, rtol=1e-4, atol=1e-6, label=f"{label}: bwd_out[{i}]")
 
 
-def _saved_activation_bytes(joint, saved):
-    typed = joint.clone()
+def _cut_capacity(caps, src_side):
+    total = 0.0
+    for u in src_side:
+        for v, cap in caps.get(u, {}).items():
+            if v not in src_side:
+                total += float(cap)
+    return total
+
+
+def _saved_activation_bytes(fg, joint, saved):
+    typed = fg.infer_types(joint.clone())
     total = 0
     for name in saved:
         node = typed.node(name)
@@ -53,6 +62,13 @@ def worked_example(ctx):
     flow, src_side = fg.edmonds_karp(caps, "s", "t")
     check.allclose(flow, 15.0, rtol=1e-6, atol=1e-6, label="worked example max flow")
     check.that("s" in src_side and "t" not in src_side, "source in source_side, sink not in source_side")
+    check.allclose(
+        _cut_capacity(caps, src_side),
+        flow,
+        rtol=1e-6,
+        atol=1e-6,
+        label="worked example cut capacity must equal max flow",
+    )
     check.equal(caps["s"]["a"], 10.0, label="edmonds_karp must not mutate capacities")
 
     g = fg.Graph()
@@ -68,7 +84,7 @@ def worked_example(ctx):
 
     fwd, bwd, saved = fg.mincut_partition(g, ["x"], ["dy"])
     check.equal(saved, ["x"], label="must save x (16 B) instead of z (64 B)")
-    check.at_most("saved_bytes", _saved_activation_bytes(g, saved), 16, unit="bytes")
+    check.at_most("saved_bytes", _saved_activation_bytes(fg, g, saved), 16, unit="bytes")
     check.that("h" in bwd and "z" in bwd, "h and z must be recomputed in bwd_graph")
 
     x = np.array([[1.0, -2.0, 3.0, -0.5]], dtype=np.float32)
@@ -98,6 +114,13 @@ def edmonds_karp_reverse_and_inf(ctx):
     flow, src_side = fg.edmonds_karp(caps, "s", "t")
     check.allclose(flow, 2.0, rtol=1e-6, atol=1e-6, label="max flow requiring reverse edge pushback")
     check.that("s" in src_side and "t" not in src_side, "valid s-t cut on reverse-edge graph")
+    check.allclose(
+        _cut_capacity(caps, src_side),
+        flow,
+        rtol=1e-6,
+        atol=1e-6,
+        label="reverse-edge cut capacity must equal max flow",
+    )
 
     # Infinite-capacity path must return math.inf without NaN
     inf_caps = {"s": {"a": math.inf}, "a": {"t": math.inf}, "t": {}}
@@ -126,7 +149,7 @@ def banned_matmul_never_recomputed(ctx):
         "banned op 'matmul' must never appear in bwd_graph",
     )
     check.that("mm" in saved or "act" in saved, "cut must occur at or after banned matmul")
-    check.at_most("saved_bytes", _saved_activation_bytes(g, saved), 64, unit="bytes")
+    check.at_most("saved_bytes", _saved_activation_bytes(fg, g, saved), 64, unit="bytes")
 
     x = ctx.randn(2, 4)
     w = ctx.randn(4, 8)
@@ -159,26 +182,41 @@ def views_never_saved(ctx):
     _run_partitioned(fg, g, fwd, bwd, saved, {"x": ctx.randn(8, 4)}, {"dy": ctx.randn(2, 4)}, "views recomputed")
 
 
-@case("immutable weights have 0 save cost so min-cut saves weights over smaller derived activations")
+@case("immutable weights and constants have 0 save cost; untyped joint_graph is not mutated")
 def weights_are_free_to_save(ctx):
     # Catches charges_weights_full_bytes
     fg = ctx.solution
     g = fg.Graph()
-    g.add_input("w", (16, 4), "float32", is_weight=True)  # 256 B, but is_weight=True -> save cost 0!
+    g.add_input("w", (16, 4), "float32", is_weight=True)  # 256 B, is_weight=True -> save cost 0
+    g.add_const("c_big", np.ones((16, 4), dtype=np.float32), "float32")  # 256 B const -> save cost 0
     g.add_input("dy", (4,), "float32")
     g.add_node("h", "sum", ("w",), {"dim": 0, "keepdim": False})  # 16 B
     g.add_node("z", "relu", ("h",))  # 16 B
-    g.add_node("loss", "sum", ("z",), {"dim": None, "keepdim": False})
-    g.add_node("dz", "mul", ("z", "dy"))
+    g.add_node("ch", "sum", ("c_big",), {"dim": 0, "keepdim": False})  # 16 B
+    g.add_node("cz", "relu", ("ch",))  # 16 B
+    g.add_node("comb", "add", ("z", "cz"))  # 16 B
+    g.add_node("loss", "sum", ("comb",), {"dim": None, "keepdim": False})
+    g.add_node("dz", "mul", ("comb", "dy"))
     g.set_outputs(["loss", "dz"])
-    fg.infer_types(g)
+    # Intentionally do NOT call fg.infer_types(g): mincut_partition must infer on a clone
 
     fwd, bwd, saved = fg.mincut_partition(g, ["w"], ["dy"])
-    check.equal(saved, ["w"], label="weight w has 0 save cost and must be saved over 16 B activation")
-    check.at_most("saved_activation_bytes", _saved_activation_bytes(g, saved), 0, unit="bytes")
-    check.that("z" in bwd and "h" in bwd, "cheap intermediates from free weight must recompute in backward")
+    check.that(
+        g.node("h").type is None and g.node("z").type is None and g.node("comb").type is None,
+        "mincut_partition must not mutate joint_graph",
+    )
+    check.that("w" in saved, "weight w has 0 save cost and must be saved over 16 B activation")
+    check.that(
+        bwd.node("w").attrs.get("is_weight") is True,
+        "saved weight input w in bwd_graph must preserve is_weight=True",
+    )
+    check.at_most("saved_activation_bytes", _saved_activation_bytes(fg, g, saved), 0, unit="bytes")
+    check.that(
+        "z" in bwd and "h" in bwd and "cz" in bwd and "ch" in bwd,
+        "cheap intermediates from free weight and const must recompute in backward",
+    )
 
-    _run_partitioned(fg, g, fwd, bwd, saved, {"w": ctx.randn(16, 4)}, {"dy": ctx.randn(4)}, "free weights")
+    _run_partitioned(fg, g, fwd, bwd, saved, {"w": ctx.randn(16, 4)}, {"dy": ctx.randn(4)}, "free weights and const")
 
 
 @case("multi-step tangent closure keeps all backward-dependent nodes out of fwd_graph")
@@ -232,7 +270,7 @@ def bottleneck_cut_between_matmuls(ctx):
     fwd, bwd, saved = fg.mincut_partition(g, ["x", "w1", "w2"], ["dy"], banned_ops=("matmul",))
     # Minimum cut after banned mm2 is s (4, 1) = 16 B!
     check.equal(saved, ["s"], label="min-cut must pick the 16 B bottleneck s")
-    check.at_most("saved_bytes", _saved_activation_bytes(g, saved), 16, unit="bytes")
+    check.at_most("saved_bytes", _saved_activation_bytes(fg, g, saved), 16, unit="bytes")
     check.that(not any(n.op == "matmul" for n in bwd.nodes.values()), "no matmul in bwd")
 
     feed_f = {"x": ctx.randn(4, 8), "w1": ctx.randn(8, 16), "w2": ctx.randn(16, 2)}
@@ -274,7 +312,7 @@ def property_random_joint_partitions(ctx):
 
         # Optimal cut cannot exceed saving m1 + m2 (each banned matmul output)
         opt_bound = g.node("m1").type.nbytes + g.node("m2").type.nbytes
-        check.at_most("saved_bytes", _saved_activation_bytes(g, saved), opt_bound, unit="bytes")
+        check.at_most("saved_bytes", _saved_activation_bytes(fg, g, saved), opt_bound, unit="bytes")
 
         feed_f = {
             "x": rng.standard_normal((b, d_in)).astype(np.float32),

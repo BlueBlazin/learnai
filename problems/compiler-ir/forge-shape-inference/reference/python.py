@@ -1669,6 +1669,8 @@ def infer_view_type(in_type: TensorType, op: str, attrs: dict[str, Any]) -> Tens
             else:
                 src_d = shape[i - pad]
                 src_st = strides[i - pad]
+                if target_d < -1:
+                    raise ShapeError(f"invalid expand dim {target_d} in {raw}")
                 if target_d == -1 or target_d == src_d:
                     out_shape.append(src_d)
                     out_strides.append(src_st)

@@ -139,9 +139,13 @@ def propagation_across_all_ops(ctx):
     g = fg.Graph()
     g.add_input("x", (2, 6, 8), "float32", is_weight=False)
     g.add_input("cond", (2, 1, 8), "bool", is_weight=False)
+    g.add_const("c_bias", [[1.0, 2.0]], "float32")
+    g.add_node("u_relu", "relu", ("x",))
+    g.add_node("u_exp", "exp", ("u_relu",))
     g.add_node("r_keep", "sum", ("x",), {"dim": -1, "keepdim": True})
     g.add_node("r_drop", "amax", ("x",), {"dim": 1, "keepdim": False})
     g.add_node("p", "permute", ("x",), {"dims": (0, 2, 1)})
+    g.add_node("ct", "contiguous", ("p",))
     g.add_node("w", "where", ("cond", "x", "r_keep"))
     # Explicit sym_shape (like FX shape unpacking)
     g.add_node(
@@ -150,6 +154,16 @@ def propagation_across_all_ops(ctx):
         ("x",),
         {"shape": (2, 6, 2, 4), "sym_shape": (("x", 0), ("x", 1), 2, -1)},
     )
+    # Fallback reshape without sym_shape
+    g.add_node("rs_fb", "reshape", ("x",), {"shape": (2, 48)})
+    # Expand with and without sym_shape
+    g.add_node(
+        "ex_sym",
+        "expand",
+        ("r_keep",),
+        {"shape": (2, 6, 8), "sym_shape": (("x", 0), ("x", 1), ("x", 2))},
+    )
+    g.add_node("ex_fb", "expand", ("r_keep",), {"shape": (2, 6, 8)})
     # Explicit sym_stops on slice
     g.add_node(
         "sl",
@@ -162,16 +176,29 @@ def propagation_across_all_ops(ctx):
             "sym_stops": (("x", 0), 5, ("x", 2)),
         },
     )
-    g.set_outputs(["r_keep", "r_drop", "p", "w", "rs", "sl"])
+    # Fallback slice without sym_stops
+    g.add_node(
+        "sl_fb",
+        "slice",
+        ("x",),
+        {"starts": (0, 1, 0), "stops": (2, 4, 8), "steps": (1, 1, 2)},
+    )
+    g.set_outputs(
+        ["c_bias", "u_exp", "r_keep", "r_drop", "p", "ct", "w", "rs", "rs_fb", "ex_sym", "ex_fb", "sl", "sl_fb"]
+    )
     fg.infer_types(g)
 
     env = fg.ShapeEnv()
     sym = fg.infer_symbolic_shapes(g, env)
 
     x0, x1, x2 = sym["x"]
+    check.equal(sym["c_bias"], (1, 2), label="const keeps concrete shape")
+    check.equal(sym["u_relu"], (x0, x1, x2), label="unary relu preserves symbolic shape")
+    check.equal(sym["u_exp"], (x0, x1, x2), label="unary exp preserves symbolic shape")
     check.equal(sym["r_keep"], (x0, x1, 1), label="sum keepdim=True")
     check.equal(sym["r_drop"], (x0, x2), label="amax keepdim=False")
     check.equal(sym["p"], (x0, x2, x1), label="permute")
+    check.equal(sym["ct"], (x0, x2, x1), label="contiguous preserves symbolic shape")
     check.equal(sym["w"][1], x1, label="where broadcast middle dim")
     w_eval = tuple(
         d if isinstance(d, int) else d.eval({"x_0": 5, "x_1": 9, "x_2": 10, "cond_0": 5, "cond_2": 10})
@@ -187,7 +214,11 @@ def propagation_across_all_ops(ctx):
         "mismatched cond_0 != x_0 must fail guards",
     )
     check.equal(sym["rs"], (x0, x1, 2, 4), label="reshape with sym_shape and -1")
+    check.equal(sym["rs_fb"], (x0, 48), label="fallback reshape without sym_shape")
+    check.equal(sym["ex_sym"], (x0, x1, x2), label="expand with sym_shape")
+    check.equal(sym["ex_fb"], (x0, x1, 8), label="fallback expand without sym_shape")
     check.equal(sym["sl"], (x0, 5, x2), label="slice with sym_stops")
+    check.equal(sym["sl_fb"], (2, 3, 4), label="fallback slice without sym_stops")
 
 
 @case("require_equal rejects incompatible hints and handles flat vs tuple runtime_shapes")
@@ -205,6 +236,29 @@ def require_equal_errors_and_check_guards(ctx):
     check.that(fg.check_guards(env.guards, {"a_0": 4, "b_0": 6}), "flat bindings dict passes")
     check.that(fg.check_guards(env.guards, {"a": (4,), "b": (6,)}), "tuple shape dict passes")
     check.that(not fg.check_guards(env.guards, {"a": (1,), "b": (6,)}), "tuple shape dict rejects a_0=1")
+
+    # Missing rhs_symbol in Guard.check / check_guards must return False, not KeyError
+    eq_guard = fg.Guard("a_0 == b_0", "a_0", "==", 0, rhs_symbol="b_0")
+    check.that(
+        not fg.check_guards([eq_guard], {"a": (4,)}),
+        "check_guards must return False when rhs_symbol is missing from bindings",
+    )
+    check.that(
+        fg.check_guards([eq_guard], {"a": (4,), "b": (4,)}),
+        "check_guards must pass when symbol and rhs_symbol match",
+    )
+
+    # Untyped input must raise ShapeError
+    g_untyped = fg.Graph()
+    g_untyped.add_input("u", None, "float32")
+    g_untyped.set_outputs(["u"])
+    check.raises(
+        fg.ShapeError,
+        fg.infer_symbolic_shapes,
+        g_untyped,
+        fg.ShapeEnv(),
+        label="untyped input raises ShapeError",
+    )
 
 
 @case("property: every runtime shape passing guards produces exact concrete shapes matching symbolic eval")

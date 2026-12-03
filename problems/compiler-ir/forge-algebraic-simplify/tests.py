@@ -150,13 +150,16 @@ def shape_and_dtype_promotion_guard(ctx):
     g.add_input("xs", (), "float32")
     g.add_const("z_f32", 0.0, "float32")
     g.add_const("o_f32", 1.0, "float32")
+    g.add_const("o_i64", 1, "int64")
     g.add_const("z_2d", [[0.0]], "float32")
     # Dtype promotion: int64 + float32(0.0) -> float32 (cannot replace with int64 xi)
     g.add_node("prom_add", "add", ("xi", "z_f32"))
     g.add_node("prom_mul", "mul", ("xi", "o_f32"))
+    # div(int64, int64(1)) promotes to float32 (cannot replace with int64 xi)
+    g.add_node("prom_div", "div", ("xi", "o_i64"))
     # Shape broadcast: () + (1, 1) -> (1, 1) (cannot replace with 0-D xs)
     g.add_node("bcast_add", "add", ("xs", "z_2d"))
-    g.set_outputs(["prom_add", "prom_mul", "bcast_add"])
+    g.set_outputs(["prom_add", "prom_mul", "prom_div", "bcast_add"])
 
     opt = fg.simplify_algebra(g)
     feed = {
@@ -164,6 +167,8 @@ def shape_and_dtype_promotion_guard(ctx):
         "xs": np.array(5.0, dtype=np.float32),
     }
     _assert_same_outputs(fg, g, opt, feed, "shape/dtype promotion guard")
+    opt_div = fg.eval_graph(opt, feed)[2]
+    check.that(opt_div.dtype == np.float32, "div(int64, int64(1)) must keep float32 output dtype")
 
 
 @case("view rewrites: nested permute composition order, reshape, expand, and contiguous")
@@ -190,7 +195,15 @@ def view_algebraic_rewrites(ctx):
     check.that("r1" not in opt, "nested reshape r1 must be absorbed into r2")
     check.that("r_noop" not in opt, "same-shape reshape must be eliminated")
     check.that("e_noop" not in opt, "same-shape expand must be eliminated")
-    check.that("c2" not in opt, "double contiguous must collapse to one contiguous")
+    check.that(
+        ("c1" in opt) ^ ("c2" in opt),
+        "double contiguous must collapse c1 and c2 into a single contiguous node",
+    )
+    check.equal(
+        sum(1 for n in opt.nodes.values() if n.op == "contiguous"),
+        1,
+        label="contiguous op count after collapsing double contiguous",
+    )
     check.at_most("compute_ops", _compute_count(opt), 3, unit="ops")
 
     x = np.arange(24, dtype=np.float32).reshape(2, 3, 4)

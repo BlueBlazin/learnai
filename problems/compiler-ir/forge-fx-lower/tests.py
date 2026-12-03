@@ -216,7 +216,7 @@ def softmax_large_logits(ctx):
         check.finite(arr, label=f"SoftmaxPair[{idx}] must not overflow to NaN")
 
 
-@case("getitem integer index, ellipsis, size/unsqueeze/T, and shared weights")
+@case("getitem integer index, ellipsis, size/unsqueeze/T/permute/reshape, and shared weights")
 def getitem_and_shared_weights(ctx):
     fg = ctx.solution
 
@@ -227,18 +227,30 @@ def getitem_and_shared_weights(ctx):
             self.scale = nn.Parameter(torch.tensor([1.5, 0.5, -1.0, 2.0]))
 
         def forward(self, x: torch.Tensor) -> torch.Tensor:
-            t_len = x.size(1)
+            b_sz, t_len, _ = x.size()
+            t_len2 = x.size(1)
             a = self.shared(x) * self.scale
             b = self.shared(a) * self.scale
             sl = b[:, 1, :]  # (2, 4)
+            sl_t = sl.T  # (4, 2) via getattr(.T)
             ep = b[..., 0:4:2]  # (2, 3, 2)
-            nar = torch.narrow(b, 1, 0, t_len).mean(dim=1)  # (2, 4)
-            return sl.unsqueeze(-1) + ep.sum(dim=1).sum(dim=-1, keepdim=True).unsqueeze(-1) + nar.unsqueeze(-1)
+            p = torch.permute(ep, (0, 2, 1))  # (2, 2, 3)
+            r = torch.reshape(p, (b_sz, t_len, 2))  # (2, 3, 2)
+            nar = torch.narrow(b, 1, 0, t_len2).mean(dim=1)  # (2, 4)
+            return (
+                sl.unsqueeze(-1)
+                + sl_t.T.unsqueeze(-1)
+                + r.sum(dim=1).sum(dim=-1, keepdim=True).unsqueeze(-1)
+                + nar.unsqueeze(-1)
+            )
 
     torch.manual_seed(4)
     mod = IndexAndShared().eval()
     x = torch.randn(2, 3, 4)
-    _assert_matches_pytorch(fg, mod, x, "IndexAndShared")
+    g, weights, _ = _assert_matches_pytorch(fg, mod, x, "IndexAndShared")
+    weight_inputs = [nm for nm in g.inputs if g.node(nm).attrs.get("is_weight", False)]
+    check.equal(len(weights), 3, label="shared weights registered once (3 unique weights)")
+    check.equal(len(weight_inputs), 3, label="graph has exactly 3 weight inputs")
 
 
 @case("unsupported FX modules, functions, methods, and attributes raise GraphError")

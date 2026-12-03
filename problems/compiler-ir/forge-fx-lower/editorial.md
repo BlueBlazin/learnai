@@ -44,7 +44,7 @@ In `from_fx`, each `placeholder` binds to the corresponding example tensor (`is_
 
 ## In the wild
 
-PyTorch 2.15 implements symbolic tracing in `torch/fx/_symbolic_trace.py` (`symbolic_trace`) and reduces over 2,000 ATen operators into a canonical core set via `torch/_decomp/__init__.py` (`core_aten_decompositions()`, 955 decompositions in PyTorch 2.15) and `torch/_prims/__init__.py`.
+PyTorch 2.15 implements symbolic tracing in `torch/fx/_symbolic_trace.py` (`symbolic_trace`) and reduces over 2,000 ATen operators into a canonical core set via `torch/_decomp/__init__.py` (`core_aten_decompositions()`, 943 decompositions in PyTorch 2.15) and `torch/_prims/__init__.py`.
 
 **The same.** Both `forge.from_fx` and PyTorch's Dynamo/AOTAutograd frontend capture Python tensor programs into an FX graph, decompose high-level operators (`nn.Linear`, `F.softmax`, `mean`) into a compact primitive opset, and separate runtime inputs from immutable parameters/buffers.
 

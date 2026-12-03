@@ -37,6 +37,9 @@ def worked_example(ctx):
     vr = vp.try_compose_reshape((2, 4, 3, 1))
     check.that(vr is not None, "reshape((2, 4, 3, 1)) only inserts size-1 axis -> zero-copy")
     check.equal(vr.strides, (12, 1, 4, 1), label="reshape((2, 4, 3, 1)) strides")
+    vr_s1 = vp.try_compose_reshape((1, 2, 1, 4, 3))
+    check.that(vr_s1 is not None, "reshape((1, 2, 1, 4, 3)) inserts leading/middle size-1 axes -> zero-copy")
+    check.equal(vr_s1.strides, (24, 12, 4, 1, 4), label="reshape((1, 2, 1, 4, 3)) exact strides")
 
     vs = v0.compose_slice((0, 1, 0), (2, 3, 4), (1, 1, 2))
     check.equal(vs.offset, 4, label="sliced offset")
@@ -166,27 +169,35 @@ def complex_view_chain_folding(ctx):
     g.add_node("s1", "slice", ("x",), {"starts": (1, 1, 0), "stops": (3, 3, 6), "steps": (1, 1, 2)})
     # Permute -> shape = (2, 3, 2), strides = (6, 2, 24)
     g.add_node("p1", "permute", ("s1",), {"dims": (1, 2, 0)})
+    # Unsqueeze + expand -> shape = (2, 4, 3, 2), strides = (6, 0, 2, 24), stays zero-copy on root x
+    g.add_node("r_unsq", "reshape", ("p1",), {"shape": (2, 1, 3, 2)})
+    g.add_node("e1", "expand", ("r_unsq",), {"shape": (2, 4, 3, 2)})
     # Reshape to (6, 2): chunks of p1 are (2, 6) and (3, 2) which coalesce (6 == 3*2) into (6, 2) plus (2, 24)!
     # So (6, 2) IS zero-copy with strides (2, 24)!
     g.add_node("r_ok", "reshape", ("p1",), {"shape": (6, 2)})
     # Now reshape (6, 2) (strides (2, 24)) to (3, 4): chunk (6, 2) cannot supply factor 4 -> needs copy!
     g.add_node("r_copy", "reshape", ("r_ok",), {"shape": (3, 4)})
-    g.set_outputs(["r_ok", "r_copy"])
+    g.set_outputs(["r_ok", "r_copy", "e1"])
 
     folded = fg.fold_views(g)
     folded.validate()
     check.equal(folded.node("r_ok").attrs["view_root"], "x", label="r_ok must stay zero-copy on root x")
     check.equal(folded.node("r_ok").attrs["view"].offset, 30, label="r_ok preserves slice offset 30")
     check.equal(folded.node("r_ok").attrs["view"].strides, (2, 24), label="r_ok coalesced strides")
+    check.equal(folded.node("e1").attrs["view_root"], "x", label="expand e1 must stay zero-copy on root x")
+    check.equal(folded.node("e1").attrs["view"].offset, 30, label="expand e1 preserves slice offset 30")
+    check.equal(folded.node("e1").attrs["view"].strides, (6, 0, 2, 24), label="expand e1 stride 0 on expanded axis")
     check.at_most("contiguous_copies", _contig_count(folded), 1, unit="copies")
     check.equal(_contig_count(folded), 1, label="r_copy must trigger exactly one contiguous copy")
 
     x = np.arange(72, dtype=np.float32).reshape(3, 4, 6)
-    got_ok, got_cp = fg.eval_graph(folded, {"x": x})
-    exp_ok, exp_cp = fg.eval_graph(g, {"x": x})
+    got_ok, got_cp, got_e1 = fg.eval_graph(folded, {"x": x})
+    exp_ok, exp_cp, exp_e1 = fg.eval_graph(g, {"x": x})
     check.equal(_materialize_view(x.reshape(-1), folded.node("r_ok").attrs["view"]), exp_ok, label="r_ok view")
+    check.equal(_materialize_view(x.reshape(-1), folded.node("e1").attrs["view"]), exp_e1, label="e1 view")
     check.equal(got_ok, exp_ok, label="r_ok eval")
     check.equal(got_cp, exp_cp, label="r_copy eval")
+    check.equal(got_e1, exp_e1, label="e1 eval")
 
 
 @case("coalesce_axes, -1 reshape, 0-D and all-ones edge cases, and ShapeError checks")

@@ -1669,6 +1669,8 @@ def infer_view_type(in_type: TensorType, op: str, attrs: dict[str, Any]) -> Tens
             else:
                 src_d = shape[i - pad]
                 src_st = strides[i - pad]
+                if target_d < -1:
+                    raise ShapeError(f"invalid expand dim {target_d} in {raw}")
                 if target_d == -1 or target_d == src_d:
                     out_shape.append(src_d)
                     out_strides.append(src_st)
@@ -2258,6 +2260,8 @@ class ViewDescriptor:
             else:
                 sd = self.shape[i - pad]
                 st = self.strides[i - pad]
+                if td < -1:
+                    raise ShapeError(f"invalid expand dim {td} in {target_shape}")
                 if td == -1 or td == sd:
                     new_shape.append(sd)
                     new_strides.append(st)
@@ -2513,10 +2517,10 @@ class Guard:
         """Evaluate this guard against concrete symbol-to-integer ``bindings``."""
         if self.symbol not in bindings:
             return False
-        lhs = bindings[self.symbol]
-        rhs = bindings[self.rhs_symbol] if self.rhs_symbol is not None else self.value
         if self.rhs_symbol is not None and self.rhs_symbol not in bindings:
             return False
+        lhs = bindings[self.symbol]
+        rhs = bindings[self.rhs_symbol] if self.rhs_symbol is not None else self.value
         if self.op == "==":
             return lhs == rhs
         if self.op == ">=":

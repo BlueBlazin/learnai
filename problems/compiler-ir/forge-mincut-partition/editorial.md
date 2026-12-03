@@ -68,7 +68,7 @@ def edmonds_karp(
     return total_flow, reachable
 ```
 
-`_find_tangent_closure` propagates backward reachability from `tangent_inputs` in topological order. `_build_partition_flow_graph` creates the split-node network with `_node_save_cost` capacities, `mincut_partition` extracts cut nodes (`X__in in source_side` and `X__out not in source_side`), walks backward from `bwd_outs` to collect only the saved nodes actually needed by backward plus all recomputed intermediates, and builds DCE-pruned `fwd_graph` and `bwd_graph`.
+`_find_tangent_closure` propagates forward reachability from `tangent_inputs` in topological order. `_build_partition_flow_graph` creates the split-node network with `_node_save_cost` capacities, `mincut_partition` extracts cut nodes (`X__in in source_side` and `X__out not in source_side`), walks backward from `bwd_outs` to collect only the saved nodes actually needed by backward plus all recomputed intermediates, and builds DCE-pruned `fwd_graph` and `bwd_graph`.
 
 ## Common mistakes
 
@@ -89,4 +89,4 @@ PyTorch 2.15 implements this exact partitioner in `torch/_functorch/partitioners
 
 **The same.** Both `forge` and PyTorch split every FX/SSA node `X` into `X_in -> X_out` with capacity equal to activation byte size, set weight `0` for static parameters (`treat_parameters_as_free_to_save=True`), set weight `math.inf` for view ops (`recompute_views=True`), pin compute-heavy ops (`mm`, `bmm`, `conv`, RNG, collectives) to `source` with `math.inf`, and pin `tangents_closure` to `sink` with `math.inf`.
 
-**Different.** PyTorch solves the min-cut with `networkx.minimum_cut` (Preflow-Push) and scales activation weights by a proximity heuristic `mem_sz * (1.1 ** dist_from_bw)` (and `2 * mem_sz` for unfused intermediates) so ties prefer recomputing fusible ops close to the backward pass, whereas `forge` uses pure exact byte weights and an explicit Edmonds-Karp implementation.
+**Different.** PyTorch solves the min-cut with a custom flat-array Dinic's algorithm in `torch/_functorch/_activation_checkpointing/min_cut.py` over the NetworkX flow graph constructed in `torch/_functorch/partitioners.py`, and scales activation weights by a proximity heuristic `mem_sz * (1.1 ** dist_from_bw)` (and `2 * mem_sz` for unfused intermediates) so ties prefer recomputing fusible ops close to the backward pass, whereas `forge` uses pure exact byte weights and an explicit Edmonds-Karp implementation.

@@ -183,22 +183,29 @@ def duplicate_inputs_and_out_of_order(ctx):
     g = fg.Graph()
     # Add consumer before producer to test out-of-order construction
     g.add_node("sq", "mul", ("x", "x"))
+    g.add_node("neg_x", "neg", ("x",))
     g.add_node("dbl", "add", ("sq", "sq"))
+    g.add_node("final", "add", ("dbl", "neg_x"))
     g.add_input("x", (3,), "float32")
-    g.set_outputs(["dbl"])
+    g.set_outputs(["final"])
     g.validate()
 
     check.equal(
         g.users("x"),
-        ["sq"],
-        label="users(x) must not duplicate 'sq' when mul(x, x) uses x twice",
+        ["sq", "neg_x"],
+        label="users(x) must preserve insertion order without duplicating 'sq'",
     )
     check.equal(g.users("sq"), ["dbl"], label="users(sq)")
     order = g.topo_sort()
-    check.equal(order, ["x", "sq", "dbl"], label="topo_sort for x -> mul(x,x) -> add(sq,sq)")
+    check.equal(order[0], "x", label="producer x must come first in topo_sort")
+    check.that(
+        order.index("x") < order.index("sq") < order.index("dbl") < order.index("final")
+        and order.index("x") < order.index("neg_x") < order.index("final"),
+        f"topo_sort violated dependencies: {order}",
+    )
     x = np.array([2.0, -3.0, 0.5], dtype=np.float32)
     outs = fg.eval_graph(g, {"x": x})
-    _assert_allclose(outs[0], 2.0 * (x * x), "2 * x^2")
+    _assert_allclose(outs[0], 2.0 * (x * x) - x, "2 * x^2 - x")
 
 
 @case("structural errors: duplicates, unknown ops/dtypes/outputs, missing runtime input")
@@ -268,6 +275,7 @@ def dtypes_and_weights(ctx):
     w = g.add_input("w", (3,), "int64", is_weight=True)
     m = g.add_input("m", (3,), "bool")
     u = g.add_input("u", None, "float32")
+    g.add_input("f", (3,), "float32")
     check.equal(w.attrs["is_weight"], True, label="is_weight=True")
     check.equal(m.attrs["is_weight"], False, label="is_weight=False")
     check.that(u.type is None, "add_input with shape=None must leave type=None")
@@ -276,24 +284,36 @@ def dtypes_and_weights(ctx):
     g.add_node("relu_w", "relu", ("w",))
     g.add_node("div_w", "div", ("w", "c2"))
     g.add_const("c2", 2)
+    g.add_node("add_ww", "add", ("w", "c2"))
+    g.add_node("mul_wm", "mul", ("w", "m"))
+    g.add_node("pow_wc", "pow", ("w", "c2"))
     g.add_node("sum_m", "sum", ("m",))
     g.add_node("sum_w", "sum", ("w",))
     g.add_node("sel", "where", ("m", "w", "u"))
-    g.set_outputs(["neg_w", "relu_w", "div_w", "sum_m", "sum_w", "sel"])
+    g.set_outputs(["neg_w", "relu_w", "div_w", "add_ww", "mul_wm", "pow_wc", "sum_m", "sum_w", "sel", "f"])
 
     w_arr = np.array([-3, 0, 5], dtype=np.int64)
     m_arr = np.array([True, False, True], dtype=np.bool_)
     u_arr = np.array([1.5, 2.5, 3.5], dtype=np.float32)
-    outs = fg.eval_graph(g, {"w": w_arr, "m": m_arr, "u": u_arr})
+    f64_arr = np.array([1.25, -2.5, 3.75], dtype=np.float64)
+    outs = fg.eval_graph(g, {"w": w_arr, "m": m_arr, "u": u_arr, "f": f64_arr})
     _assert_allclose(outs[0], -w_arr, "neg preserves int64")
     _assert_allclose(outs[1], np.maximum(w_arr, 0), "relu preserves int64")
     _assert_allclose(outs[2], (w_arr.astype(np.float32) / np.float32(2.0)), "div returns float32")
-    _assert_allclose(outs[3], np.asarray(2, dtype=np.int64), "sum(bool) -> int64")
-    _assert_allclose(outs[4], np.asarray(2, dtype=np.int64), "sum(int64) -> int64")
+    _assert_allclose(outs[3], (w_arr + np.int64(2)).astype(np.int64), "int64 + int64 -> int64")
+    _assert_allclose(outs[4], (w_arr * m_arr.astype(np.int64)).astype(np.int64), "int64 * bool -> int64")
+    _assert_allclose(outs[5], np.power(w_arr, np.int64(2)).astype(np.int64), "int64 ** int64 -> int64")
+    _assert_allclose(outs[6], np.asarray(2, dtype=np.int64), "sum(bool) -> int64")
+    _assert_allclose(outs[7], np.asarray(2, dtype=np.int64), "sum(int64) -> int64")
     _assert_allclose(
-        outs[5],
+        outs[8],
         np.where(m_arr, w_arr.astype(np.float32), u_arr),
         "where promotes int64 + float32 -> float32",
+    )
+    _assert_allclose(
+        outs[9],
+        f64_arr.astype(np.float32),
+        "float64 runtime array cast to input node float32 dtype",
     )
 
 

@@ -41,7 +41,7 @@ class ShapeEnv:
 
 ## In the wild
 
-PyTorch 2.15 implements `ShapeEnv` in `torch/fx/experimental/symbolic_shapes.py` (`create_symbol` / `create_symintnode` around lines 5913 to 6014).
+PyTorch 2.15 implements `ShapeEnv` in `torch/fx/experimental/symbolic_shapes.py` (`create_symintnode` at line 5474, `create_symbol` starting at line 5802, and `specialize_zero_one` around lines 5913 to 6014).
 
 **The same.** When `specialize_zero_one=True` (the default in `torch.compile`), PyTorch returns concrete `0` or `1` with equality guards for sizes `0` and `1`, creates a symbolic `SymInt` with value range `VR[2, int_oo]` (`s >= 2`) for sizes `>= 2`, keeps static parameter shapes concrete, and emits equality guards whenever operations constrain two dimensions to match.
 

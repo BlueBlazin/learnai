@@ -54,7 +54,7 @@ class Graph:
 ```
 
 - `add_input(name, shape=None, dtype="float32", *, is_weight=False)`: raises `GraphError` if `name` already exists in `self.nodes` or `dtype` is not in `DTYPE_SIZES`. Creates a `Node` with `op="input"`, `inputs=()`, `attrs={"is_weight": is_weight}`, and `type=TensorType.contiguous(shape, dtype)` when `shape is not None` (else `None`). Stores it in `self.nodes[name]`, appends `name` to `self.inputs`, and returns the node.
-- `add_const(name, value, dtype=None)`: raises `GraphError` if `name` already exists or an explicit `dtype` is not in `DTYPE_TO_NP`. When `dtype is None`, infers `"bool"` for Python `bool` / `np.bool_`, `"int64"` for Python `int` / `np.integer`, or from `value.dtype` when `value` is an `np.ndarray` (`np.bool_` -> `"bool"`, integer subdtype -> `"int64"`, otherwise `"float32"`), defaulting to `"float32"` for floats and sequences. Stores `arr = np.ascontiguousarray(np.asarray(value, dtype=DTYPE_TO_NP[dtype]))` in `attrs["value"]` (note that `np.ascontiguousarray` gives 0-D scalars shape `(1,)`), sets `type = TensorType.contiguous(arr.shape, dtype)`, registers in `self.nodes[name]` (not in `self.inputs`), and returns the node.
+- `add_const(name, value, dtype=None)`: raises `GraphError` if `name` already exists or an explicit `dtype` is not in `DTYPE_TO_NP`. When `dtype is None`, infers `"bool"` for Python `bool` or `np.bool_`, and `"int64"` for Python `int` or `np.integer`. For an `np.ndarray`, maps `np.bool_` to `"bool"`, integer subdtypes to `"int64"`, and all other array dtypes to `"float32"`. Floats and Python sequences default to `"float32"`. Converts the value via `arr = np.ascontiguousarray(np.asarray(value, dtype=DTYPE_TO_NP[dtype]))` (note that `np.ascontiguousarray` gives 0-D scalars shape `(1,)`) and stores `arr` in `attrs["value"]`. Sets `type = TensorType.contiguous(arr.shape, dtype)`, registers the node in `self.nodes[name]` without adding it to `self.inputs`, and returns the node.
 - `add_node(name, op, inputs=(), attrs=None, type=None)`: raises `GraphError` if `name` already exists or `op` is not in `ALL_OPS`. Stores `inputs=tuple(inputs)` and `attrs=dict(attrs) if attrs is not None else {}` in `self.nodes[name]` and returns the node. Does not require producers in `inputs` to exist yet, so graphs built out of order (or containing cycles for validation tests) can be constructed before `topo_sort` or `validate`.
 - `set_outputs(names)`: validates that every name in `names` exists in `self.nodes` (raising `GraphError` without modifying `self.outputs` if any is missing), then sets `self.outputs = list(names)`.
 - `users(name)`: raises `GraphError` if `name` is not in `self.nodes`. Returns the names of all nodes whose `inputs` contain `name`, in `self.nodes` insertion order, with no duplicates.
@@ -80,7 +80,7 @@ Validates `graph`, evaluates every node in `topo_sort()` order, and returns `[np
 - **Views and `contiguous`:**
   - `reshape`: reshapes to `node.attrs["shape"]` (supporting `-1`).
   - `permute`: transposes by `node.attrs["dims"]`.
-  - `slice`: indexes by `tuple(slice(s, e, st) for s, e, st in zip(starts, stops, steps))`.
+  - `slice`: reads `node.attrs["starts"]`, `node.attrs["stops"]`, and `node.attrs["steps"]`, and indexes by `tuple(slice(s, e, st) for s, e, st in zip(starts, stops, steps))`.
   - `expand`: broadcasts to `node.attrs["shape"]`. Any `-1` entry preserves the corresponding right-aligned source dimension size.
   - `contiguous`: returns `np.ascontiguousarray(x)`.
 
