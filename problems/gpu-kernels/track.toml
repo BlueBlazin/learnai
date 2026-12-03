@@ -1,0 +1,6 @@
+id = "gpu-kernels"
+title = "High-Performance ML Kernels"
+description = "Write tiled and register-blocked GEMM, fused online softmax, fused RMSNorm, FlashAttention-2, 4-bit quantized GEMV, and fused chunked cross-entropy in WGSL and Triton."
+order = 440
+color = "#c83e4d"
+core = []

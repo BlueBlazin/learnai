@@ -361,8 +361,14 @@ fn track_field_issues_survive_the_parse_cache() {
     assert_eq!(loader.load().issues().len(), first);
 }
 
-/// Modules of the From Scratch area that are listed before their scenes exist.
-const AWAITING_SCENE: &[&str] = &[];
+/// Modules that are listed in an area before their scenes exist.
+const AWAITING_SCENE: &[&str] = &[
+    "compiler-ir",
+    "fusion-and-memory",
+    "gpu-execution",
+    "gpu-kernels",
+    "compiler-codegen",
+];
 
 #[test]
 fn the_shipped_content_loads_without_issues_and_every_area_module_is_dressed() {

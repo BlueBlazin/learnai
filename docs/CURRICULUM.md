@@ -2120,6 +2120,212 @@ Skill art for the nine From Scratch skills is intentionally omitted per owner in
   guided study of a reference, and whether to derive before coding. The course derives
   first and checks numerically at once.
 
+## 12. ML Compilers and GPU Kernels (2026-12-04)
+
+A fourth curriculum area covering how tensor programs are captured, simplified, fused,
+memory-planned, and lowered to fast GPU kernels. It has zero dependency or coupling with
+`dyad` or `nabla`. The compiler frontend ingests PyTorch 2.15 (`torch.fx`) graphs and
+standalone SSA IR directly; the GPU execution and kernel tracks run real WGSL compute
+shaders on the learner's GPU (`wgpu` 0.33.0, cross-platform on macOS Metal, Linux Vulkan,
+and Windows DX12) alongside Triton kernels (`tritonshim` on CPU locally and real Triton on
+CUDA SSH targets). Verified technical facts live in
+[`docs/research/compilers-and-kernels-technical.md`](research/compilers-and-kernels-technical.md).
+
+### 12.1 Area and modules
+
+Area file: `areas/compilers-and-kernels.toml` (`order = 20`, 5 modules, 39 problems:
+22 chain lessons across one compiler chain `forge`, plus 17 standalone GPU problems).
+
+| order | track | title | format | count |
+|---|---|---|---|---|
+| 410 | `compiler-ir` | Graph IR and Optimization Passes | chain `forge` (lessons 1 to 8) | 8 |
+| 420 | `fusion-and-memory` | Operator Fusion and Memory Planning | chain `forge` (lessons 9 to 15) | 7 |
+| 430 | `gpu-execution` | GPU Architecture and Execution Model | standalone (`python`, `webgpu`) | 8 |
+| 440 | `gpu-kernels` | High-Performance ML Kernels | standalone (`webgpu`, `torch`/Triton) | 9 |
+| 450 | `compiler-codegen` | Lowering and GPU Codegen | chain `forge` (lessons 16 to 22) | 7 |
+
+### 12.2 Rules for this area
+
+- **Zero coupling to `dyad`/`nabla`.** Every problem uses standard Python, NumPy, PyTorch
+  2.15 (`torch.fx`, `torch`), `wgpu` 0.33.0, or `learnai.kit`.
+- **Size and prose budget.** One mechanism per lesson. Statements stay concise (at most
+  about 1,500 words for chain lessons), with plain American English, no em-dashes, no
+  marketing language, and every tested rule stated once.
+- **Chain `forge` (`libraries/forge/forge.py`, `chain.toml`).** Lessons 1 to 16 run on CPU
+  (`requires = "cpu"`); lessons 17 to 22 run real compiled WGSL shaders (`requires = "webgpu"`).
+  `wgpu` imports are automatically pruned from CPU lessons by `learnai chain build`.
+- **Single-arena GPU binding contract.** Verified live on `wgpu` 0.33.0: binding disjoint
+  256-byte slices of one `GPUBuffer` as mixed `read` and `read_write` fails WebGPU
+  validation. `forge-arena-runtime` binds one `var<storage, read_write> arena: array<f32>`
+  for all intermediate activations, passes element offsets via a 16-byte-aligned uniform
+  struct (flat scalar fields or `array<vec4<u32>, N>`), and keeps immutable weights in a
+  separate `var<storage, read>` buffer.
+- **Honest GPU metrics.** Never fake GPU wall-clock speedups on CPU. Use deterministic
+  hardware-model analyzers (`learnai.kit.gpumodel`) for cache-line coalescing, 32-bank
+  shared-memory conflicts, and occupancy; use real `wgpu` GPU execution for WGSL speed
+  benchmarks and correctness; use `tritonshim` (with `tl.dot` and tile-load counters) for
+  Triton correctness, masking, L2 swizzle order, and causal tile-skipping counts.
+
+### 12.3 Kit additions needed
+
+| module | exports | purpose |
+|---|---|---|
+| `learnai.kit.gpumodel` | `CacheLineAnalyzer`, `BankConflictAnalyzer`, `OccupancyModel`, `RooflineModel` | Exact 128 B cache-line / 32 B sector coalescing counts, 32-bank 4 B shared-memory conflict counts (with broadcast exception), SM occupancy, and roofline bounds. |
+| `learnai.kit.wgpukit` | `WGPUContext`, `dispatch_wgsl`, `time_wgsl`, `pack_uniforms`, `WGPUBuffer` | Zero-boilerplate WGSL shader compilation, pipeline caching, buffer upload/download, GPU-synced timing for relative speed checks, and exact `Counters` (`dispatches`, `pipelines_compiled`, `bytes_allocated`, `peak_bytes`). |
+| `learnai.kit.tritonshim` | `tl.dot`, `tl.trans`, `tl.exp2`, `tl.log2`, `tl.math`, `TileLoadTracker` | Adds 2D/3D power-of-two (`>= 16`) `tl.dot` matching Triton semantics, plus an optional L2/tile load tracker for verifying L2 PID swizzling and causal tile skipping. |
+
+### 12.4 Track `compiler-ir` Graph IR and Optimization Passes (order 410)
+
+Chain `forge`, lessons 1 to 8 (`requires = "cpu"`, `frameworks = ["python"]`).
+
+| order | id | title | diff | judges | prereq |
+|---|---|---|---|---|---|
+| 10 | `forge-ssa-ir` | Typed SSA Graph IR and Interpreter | easy 3 | numeric, property | - |
+| 20 | `forge-fx-lower` | Lowering `torch.fx` Graphs to SSA IR | medium 1 | numeric, property | `forge-ssa-ir` |
+| 30 | `forge-shape-inference` | Shape, Stride, and Dtype Inference | medium 1 | numeric, property | `forge-fx-lower` |
+| 40 | `forge-dce-cse` | Dead-Code and Common Subexpression Elimination | easy 3 | numeric, cost | `forge-shape-inference` |
+| 50 | `forge-algebraic-simplify` | Constant Folding and Algebraic Rewrites | medium 1 | numeric, cost | `forge-dce-cse` |
+| 60 | `forge-view-folding` | View Chains, Stride Folding, and Contiguity | medium 2 | numeric, cost | `forge-algebraic-simplify` |
+| 70 | `forge-symbolic-shapes` | Symbolic Dimensions and Specialization Guards | medium 2 | property, numeric | `forge-view-folding` |
+| 80 | `forge-mincut-partition` | Joint Forward-Backward Min-Cut Partitioning | hard 1 | numeric, cost, property | `forge-symbolic-shapes` |
+
+**`forge-ssa-ir`** — Implement `TensorType`, `Node`, `Graph` (`add_input`, `add_const`, `add_node`, `set_outputs`, `users`, `topo_sort`, `validate`), and the NumPy reference interpreter `eval_graph` over the core opset (`add`, `sub`, `mul`, `div`, `neg`, `exp`, `log`, `sqrt`, `rsqrt`, `silu`, `relu`, `tanh`, `where`, `sum`, `amax`, `matmul`, `reshape`, `permute`, `slice`, `expand`, `contiguous`). Rejects cycles, unknown inputs, and duplicate names.
+
+**`forge-fx-lower`** — Implement `from_fx(module, example_inputs)` using `torch.fx.symbolic_trace` to lower real PyTorch `nn.Module`s (RMSNorm, SwiGLU MLP, attention blocks, `nn.Linear`, `operator.matmul` vs `torch.matmul`, `call_method` vs `call_function`, shape `getattr`/`getitem` unpacking, and `F.silu`/`F.softmax` with private kwargs) into a `forge.Graph` whose `eval_graph` matches PyTorch 2.15.
+
+**`forge-shape-inference`** — Implement `infer_types(graph)` propagating `TensorType(shape, strides, dtype)` across broadcasting, reductions (`dim`, `keepdim`), 2D/batched `matmul`, views (`reshape`, `permute`, `slice`, `expand`), and float32/int64/bool promotion rules matching PyTorch 2.15, raising `ShapeError` on invalid shapes.
+
+**`forge-dce-cse`** — Implement `eliminate_dead_code(graph)` (backward reachability from graph outputs) and `eliminate_common_subexpressions(graph)` (hash-consing value numbering with canonical operand ordering for commutative ops `add` and `mul`). Cost: exact node count reduction while preserving `eval_graph`.
+
+**`forge-algebraic-simplify`** — Implement `fold_constants(graph)` and `simplify_algebra(graph)` to fixed point: constant subgraph folding, identity rewrites (`x + 0`, `x * 1`, `x - 0`, `x / 1`, `neg(neg(x))`, `reshape(reshape(x))`, `permute(permute(x))`), safe finite-only vs general rules (never rewriting `x * 0` or `x - x` when `x` may be NaN/Inf unless guarded, or using documented finite-algebra flag).
+
+**`forge-view-folding`** — Implement `ViewDescriptor(offset, shape, strides)` and `fold_views(graph)` composing consecutive `permute`, `slice`, `expand`, and compatible `reshape` ops into a single view descriptor, coalescing contiguous axes, and inserting `contiguous` copy nodes only where a `reshape` crosses a non-contiguous stride boundary. Cost: minimal `contiguous` copy count.
+
+**`forge-symbolic-shapes`** — Implement `SymDim` (linear symbolic expression `coeff * sym + const`), `ShapeEnv` (`bind_dim` with PyTorch's `0`/`1` specialization rule: concrete `0`/`1` specialized, `>= 2` symbolic with guard `s >= 2`), symbolic broadcast/matmul/view propagation, and `Guard` evaluation (`check_guards(env, runtime_shapes)`), emitting `s == 1` broadcast guards and `s >= 2` non-empty guards.
+
+**`forge-mincut-partition`** — Implement `mincut_partition(joint_graph, fwd_inputs, tangent_inputs, banned_ops)` using the AOTAutograd split-node flow graph (`X_in -> X_out` weighted by activation byte size, `source -> X_in = inf` for banned heavy ops like `matmul`, `X_out -> Y_in = inf` for data edges, `X_in -> sink = inf` for tangent closure, view ops cost `inf` to always recompute) and Edmonds-Karp max-flow to split into `(fwd_graph, bwd_graph, saved_names)`. Cost: saved bytes equal exact min-cut optimum.
+
+### 12.5 Track `fusion-and-memory` Operator Fusion and Memory Planning (order 420)
+
+Chain `forge`, lessons 9 to 15 (`requires = "cpu"`, `frameworks = ["python"]`).
+
+| order | id | title | diff | judges | prereq |
+|---|---|---|---|---|---|
+| 10 | `forge-fusion-legality` | Cycle-Free Fusion Legality | medium 2 | property, numeric | `forge-mincut-partition` |
+| 20 | `forge-elementwise-fusion` | Elementwise Chain and Multi-Output Fusion | medium 2 | numeric, cost | `forge-fusion-legality` |
+| 30 | `forge-reduction-fusion` | Prologue and Epilogue Reduction Fusion | medium 3 | numeric, cost | `forge-elementwise-fusion` |
+| 40 | `forge-matmul-epilogue` | Matmul Epilogue Fusion and Cluster Scheduling | medium 2 | numeric, cost | `forge-reduction-fusion` |
+| 50 | `forge-liveness` | Buffer Liveness and Aliasing Analysis | medium 1 | numeric, property | `forge-matmul-epilogue` |
+| 60 | `forge-memory-planner` | Static Arena Memory Planning | medium 3 | numeric, cost, property | `forge-liveness` |
+| 70 | `forge-rematerialization` | Budgeted Rematerialization Scheduling | hard 1 | numeric, cost, property | `forge-memory-planner` |
+
+**`forge-fusion-legality`** — Implement `ReachabilityMap` (transitive closure over DAG nodes) and `can_fuse_clusters(graph, cluster_a, cluster_b)` enforcing the OpenXLA/TorchInductor acyclicity rule: merging two clusters is legal iff no directed path of length >= 2 connects one cluster to the other through any node outside their union.
+
+**`forge-elementwise-fusion`** — Implement `FusedKernel` and `fuse_elementwise(graph)` performing vertical producer-consumer fusion and horizontal sibling multi-output fusion of elementwise ops sharing iteration shapes, respecting cycle legality and verifying exact numerical equivalence via `eval_fused`. Cost: exact kernel count reduction.
+
+**`forge-reduction-fusion`** — Implement `fuse_reductions(graph)` fusing elementwise prologues into reductions (`sum(x * x)`, `exp(x - amax(x))`) and elementwise epilogues after reductions, without illegally fusing two dependent reductions across different axes into one pass. Cost: RMSNorm and Softmax fuse to minimal kernel counts.
+
+**`forge-matmul-epilogue`** — Implement `fuse_matmul_epilogues(graph)` (fusing bias add, scalar scale, activation, and residual add onto `matmul` outputs while keeping `matmul -> matmul` unfused) and `schedule_kernels(kernels)` ordering fused clusters to minimize peak live tensor bytes.
+
+**`forge-liveness`** — Implement `compute_liveness(plan)` computing exact `[birth, death]` step intervals for every buffer in a scheduled kernel plan, properly extending base buffer lifetimes across zero-copy view aliases (`reshape`/`permute`/`slice`/`expand`) and keeping graph outputs live until program exit.
+
+**`forge-memory-planner`** — Implement `plan_arena(liveness, align=256)` using decreasing-size best-fit interval offset allocation (`GlobalDecreasingSizeBestFitHeap` from OpenXLA): aligns every buffer size to 256 bytes, places largest tensors first into non-overlapping arena byte ranges, and returns `ArenaPlan(total_bytes, offsets)`. Property: zero byte overlap for any two concurrently live buffers; cost: strict peak-bytes reduction vs naive bump allocation.
+
+**`forge-rematerialization`** — Implement `schedule_with_budget(graph, memory_budget_bytes)` choosing which tensors to evict and recompute (selecting cheap recomputable subgraphs when live memory would exceed `memory_budget_bytes`), producing a valid execution schedule with explicit `Compute` and `Free` actions that never exceeds the budget while minimizing recomputed FLOPs.
+
+### 12.6 Track `gpu-execution` GPU Architecture and Execution Model (order 430)
+
+Standalone problems (`python`, with real WGSL execution via `wgpu` where applicable).
+
+| order | id | title | diff | judges | requires | prereq |
+|---|---|---|---|---|---|---|
+| 10 | `gpu-thread-indexing` | Workgroups, Occupancy, and Roofline Bounds | easy 2 | numeric, property | `cpu` | - |
+| 20 | `gpu-memory-coalescing` | Global Memory Coalescing and Layout | medium 1 | numeric, cost | `webgpu` | `gpu-thread-indexing` |
+| 30 | `gpu-shared-transpose` | Shared-Memory Tiled Transpose and Bank Conflicts | medium 2 | numeric, cost, speed | `webgpu` | `gpu-memory-coalescing` |
+| 40 | `gpu-tree-reduction` | Parallel Tree Reduction Without Divergence | medium 2 | numeric, cost | `webgpu` | `gpu-thread-indexing` |
+| 50 | `gpu-prefix-scan` | Work-Efficient Blelloch Prefix Sum | medium 3 | numeric, cost | `webgpu` | `gpu-tree-reduction` |
+| 60 | `gpu-hierarchical-reduction` | Two-Pass Reductions and Atomic Privatization | medium 2 | numeric, cost | `webgpu` | `gpu-tree-reduction` |
+| 70 | `gpu-register-tiling` | Thread Coarsening and Vectorized `vec4` Loads | medium 2 | numeric, speed | `webgpu` | `gpu-memory-coalescing` |
+| 80 | `gpu-bank-swizzle` | CUTLASS XOR Swizzling for 2D Tensor Tiles | hard 1 | numeric, property, cost | `cpu` | `gpu-shared-transpose` |
+
+**`gpu-thread-indexing`** — Implement `grid_dims(shape, block)`, `compute_occupancy(spec, threads_per_block, regs_per_thread, smem_bytes)`, and `roofline_attainable(flops, bytes_moved, peak_flops, peak_bw)` matching NVIDIA SM occupancy and Williams-Waterman-Patterson roofline formulas.
+
+**`gpu-memory-coalescing`** — Implement an AoS-to-SoA / coalesced memory-access index mapping (verified via `CacheLineAnalyzer` for 100% 32 B sector efficiency vs strided access) and a coalesced WGSL row-scale/gather compute shader run on `wgpu`.
+
+**`gpu-shared-transpose`** — Implement a `16x16` (or `32x32` analyzed) shared-memory tiled matrix transpose in WGSL using `var<workgroup>` with `+1` column padding so both global reads and global writes are coalesced and shared-memory accesses incur 1-way (zero) bank conflicts. Judged numerically on non-multiple matrix shapes, by `BankConflictAnalyzer`, and by GPU speed vs naive transpose.
+
+**`gpu-tree-reduction`** — Implement a sequential-addressing shared-memory workgroup tree reduction in WGSL (`workgroupBarrier()` in uniform control flow, first-add-on-load) plus its divergence/bank-conflict trace. Cost: zero bank conflicts and zero intra-warp divergence until `stride < 32`.
+
+**`gpu-prefix-scan`** — Implement work-efficient Blelloch exclusive and inclusive parallel prefix sum in WGSL (up-sweep + clear root + down-sweep with bank-conflict-free padding `idx + (idx >> 5)`), matching `np.cumsum` on arbitrary workgroup-sized inputs and multi-block scan composition.
+
+**`gpu-hierarchical-reduction`** — Implement a multi-workgroup full-array reduction in WGSL via two-pass reduction (workgroup partial sums -> second pass) and privatized workgroup atomic sum (one global `atomicAdd` per workgroup instead of per thread). Cost: exact global atomic count equals workgroup count.
+
+**`gpu-register-tiling`** — Implement a thread-coarsened `vec4<f32>` elementwise FMA / AXPY + bias-activation kernel in WGSL where each thread processes 4 or 16 elements in registers via `vec4<f32>` loads/stores with clean tail handling. Judged numerically and by real GPU speed vs scalar one-element-per-thread WGSL baseline.
+
+**`gpu-bank-swizzle`** — Implement CUTLASS/CuTe `swizzle(offset, b_bits, m_base, s_shift)` and `swizzle_2d(row, col, row_stride, b_bits, m_base, s_shift)` and prove via `BankConflictAnalyzer` that 32x32 FP32 (`Swizzle<5,0,5>`) and 128-byte-row vector-aligned tiles (`Swizzle<3,4,3>`) achieve 1-way (zero) bank conflicts on both row and column reads with zero padding bytes.
+
+### 12.7 Track `gpu-kernels` High-Performance ML Kernels (order 440)
+
+Standalone problems: 6 real WGSL GPU kernels (`requires = "webgpu"`, `frameworks = ["python"]`) + 3 Triton ML kernels (`requires = "cpu"`, `frameworks = ["torch"]`, CPU-validated via extended `tritonshim` and CUDA-runnable on real Triton).
+
+| order | id | title | diff | judges | fw | requires | prereq |
+|---|---|---|---|---|---|---|---|
+| 10 | `kernel-tiled-gemm` | Shared-Memory Tiled GEMM in WGSL | medium 2 | numeric, speed | `python` | `webgpu` | `gpu-shared-transpose` |
+| 20 | `kernel-register-gemm` | 2D Register-Blocked and Vectorized GEMM | hard 1 | numeric, speed | `python` | `webgpu` | `kernel-tiled-gemm`, `gpu-register-tiling` |
+| 30 | `kernel-fused-softmax` | Fused Online Softmax Kernel in WGSL | medium 2 | numeric, cost | `python` | `webgpu` | `gpu-tree-reduction` |
+| 40 | `kernel-fused-rmsnorm-residual` | Fused RMSNorm and Residual Add (Fwd + Bwd) | medium 2 | numeric, cost | `python` | `webgpu` | `kernel-fused-softmax` |
+| 50 | `kernel-flash-attention` | Tiled FlashAttention Forward in WGSL | hard 3 | numeric, cost | `python` | `webgpu` | `kernel-tiled-gemm`, `kernel-fused-softmax` |
+| 60 | `kernel-quantized-gemv` | 4-Bit Weight-Only Quantized GEMV in WGSL | hard 1 | numeric, cost | `python` | `webgpu` | `gpu-tree-reduction` |
+| 70 | `triton-tiled-gemm` | L2-Swizzled Blocked GEMM in Triton | medium 2 | numeric, cost | `torch` | `cpu` | `kernel-tiled-gemm` |
+| 80 | `triton-fused-cross-entropy` | Fused Chunked Cross-Entropy in Triton | medium 3 | numeric, cost | `torch` | `cpu` | `kernel-fused-softmax` |
+| 90 | `triton-flash-attention` | FlashAttention-2 with Causal Tile Skipping in Triton | hard 2 | numeric, cost | `torch` | `cpu` | `kernel-flash-attention`, `triton-tiled-gemm` |
+
+**`kernel-tiled-gemm`** — Write a WGSL `16x16` shared-memory tiled GEMM (`C = A @ B`) handling arbitrary non-multiple `(M, K, N)` shapes with uniform `workgroupBarrier()` and zero-padded out-of-bounds tile loads. Numerically matches `torch.matmul` (`atol=1e-4, rtol=1e-4`) and beats naive WGSL GEMM on `1024x1024` (or `512x512`).
+
+**`kernel-register-gemm`** — Write a 2D thread-coarsened `4x4` register-blocked WGSL GEMM (`64x64x16` output tile per `16x16` workgroup) with vectorized `vec4<f32>` loads where aligned. Numerically matches `torch.matmul` and beats `16x16` tiled GEMM by a clear margin (verified live: `5.24x` on Apple M1 Max at `1024^3`).
+
+**`kernel-fused-softmax`** — Write a single-dispatch WGSL online row-softmax kernel handling arbitrary row lengths `N > WORKGROUP_SIZE` (strided thread loop + shared-memory tree max and sum reductions) and extreme logits (`+-1e4`) without overflow or intermediate global buffers. Cost: 1 dispatch, 0 scratch buffers.
+
+**`kernel-fused-rmsnorm-residual`** — Write fused WGSL forward (`y = rmsnorm(x + residual, weight)` returning both `y` and `x + residual`) and fused WGSL backward (`dx`, per-workgroup partial `dweight` reduced across rows) matching PyTorch autograd. Cost: 1 forward dispatch.
+
+**`kernel-flash-attention`** — Write a tiled causal and non-causal FlashAttention-2 forward kernel in WGSL (`Br=16, Bc=16`, `Q` tile in registers, streaming `K`/`V` tiles through `var<workgroup>`, running `m_i`/`l_i`/`O_i` with deferred epilogue divide, causal tile skipping). Matches `torch.nn.functional.scaled_dot_product_attention` within `1e-4` with zero `S x S` score allocation (`cost` on allocated bytes).
+
+**`kernel-quantized-gemv`** — Write a WGSL 4-bit groupwise quantized GEMV (`y = x @ dequant(W_q)^T`, 8 unsigned 4-bit codes packed per `u32`, per-group scale and zero/bias) unpacking nibbles in registers and reducing across `K` in shared memory. Cost: 1 dispatch, no dequantized float weight buffer allocated.
+
+**`triton-tiled-gemm`** — Write a Triton `@tl.jit` blocked GEMM using `tl.dot` and Triton's `GROUP_SIZE_M` L2 cache PID swizzling (including the trailing-group `(pid % num_pid_in_group) % group_size_m` fix). Judged via extended `tritonshim` numerically against `torch.matmul` and by `TileLoadTracker` L2 reuse cost vs row-major PIDs.
+
+**`triton-fused-cross-entropy`** — Write Liger-Kernel-style chunked linear cross-entropy with a Triton online log-sum-exp forward + in-place `dX_c` backward kernel (`(exp(x - lse) - I(v == y)) / N_valid`, handling `ignore_index`). Cost: peak intermediate elements `O(C * V)` instead of `O(N * V)`; numerically matches `F.cross_entropy` forward and `dH`, `dW` backward.
+
+**`triton-flash-attention`** — Write a Triton FlashAttention-2 forward kernel using `tl.dot`, online rescaling, and strict causal tile skipping (never loading upper-triangular `K`/`V` tiles). Cost: `TileLoadTracker` confirms ~50% fewer `K`/`V` tile loads for causal attention vs full attention; matches PyTorch SDPA.
+
+### 12.8 Track `compiler-codegen` Lowering and GPU Codegen (order 450)
+
+Chain `forge`, lessons 16 to 22 (`frameworks = ["python"]`; lesson 16 `requires = "cpu"`, lessons 17 to 22 `requires = "webgpu"`).
+
+| order | id | title | diff | judges | requires | prereq |
+|---|---|---|---|---|---|---|
+| 10 | `forge-index-lowering` | Affine Index Expression Lowering | medium 2 | numeric, property | `cpu` | `forge-rematerialization` |
+| 20 | `forge-wgsl-elementwise` | Codegen for Fused Elementwise Kernels | medium 2 | numeric, cost | `webgpu` | `forge-index-lowering`, `gpu-memory-coalescing` |
+| 30 | `forge-wgsl-reduction` | Codegen for Fused Reduction Kernels | hard 1 | numeric, cost | `webgpu` | `forge-wgsl-elementwise`, `gpu-tree-reduction` |
+| 40 | `forge-wgsl-matmul` | Codegen for Tiled Matmul with Fused Epilogue | hard 1 | numeric, cost | `webgpu` | `forge-wgsl-reduction`, `kernel-tiled-gemm` |
+| 50 | `forge-arena-runtime` | Static Arena Execution and Pipeline Caching | medium 2 | numeric, cost | `webgpu` | `forge-wgsl-matmul` |
+| 60 | `forge-torch-compile` | A `torch.compile`-Style Decorator with Guards | medium 3 | numeric, cost | `webgpu` | `forge-arena-runtime` |
+| 70 | `forge-capstone-transformer` | Capstone: Compiling a Real Transformer Block | hard 2 | numeric, cost, speed | `webgpu` | `forge-torch-compile` |
+
+**`forge-index-lowering`** — Implement `lower_index_expr(view, linear_var)` emitting simplified WGSL integer index expressions (`ModularIndexing`-style decomposition, dropping stride-0 broadcast terms and size-1 axes, collapsing contiguous views to `offset + idx`). Verified by evaluating lowered expressions against `ViewDescriptor` on strided/permuted/broadcast shapes.
+
+**`forge-wgsl-elementwise`** — Implement `emit_elementwise_wgsl(kernel, offsets)` generating a single WGSL compute shader for any fused elementwise `FusedKernel` (arbitrary DAG of unary, binary, `where`, constants, and strided view reads/multi-output writes) over the single `read_write` arena + read-only weights buffer, and execute it via `wgpu`. Cost: 1 GPU dispatch for arbitrarily deep fused chains.
+
+**`forge-wgsl-reduction`** — Implement `emit_reduction_wgsl(kernel, offsets)` generating shared-memory sequential-addressing tree-reduction WGSL shaders for fused prologue -> reduce (`sum`/`amax`) -> epilogue kernels, handling arbitrary reduction lengths via strided thread loops.
+
+**`forge-wgsl-matmul`** — Implement `emit_matmul_wgsl(kernel, offsets)` generating a `16x16` shared-memory tiled WGSL GEMM shader that applies fused epilogue ops (bias add, scalar scale, `silu`/`relu`/`tanh`, residual add) directly to each thread's register accumulator before writing to the arena.
+
+**`forge-arena-runtime`** — Implement `CompiledGraph` and `ArenaRuntime`: allocates one static `GPUBuffer` sized to `ArenaPlan.total_bytes` (256-byte aligned), uploads immutable weights once to a separate read-only `GPUBuffer`, caches compiled `wgpu.GPUComputePipeline` objects by structural kernel signature, and executes all kernels in a single `GPUComputePassEncoder` with uniform element offsets. Cost: 1 workspace allocation, 0 pipeline recompiles on second call.
+
+**`forge-torch-compile`** — Implement `forge.compile(module)` wrapping a PyTorch `nn.Module`: traces via `from_fx`, records symbolic `ShapeEnv` guards, runs the full optimization + fusion + memory-planning + WGSL codegen pipeline, caches compiled artifacts per guard signature, hits the cache when runtime shapes satisfy existing guards (including dynamic batch/seq dims), and recompiles only on guard failure (such as `s == 1` vs `s >= 2`).
+
+**`forge-capstone-transformer`** — Compile a complete PyTorch pre-norm Transformer block (RMSNorm + GQA attention + SwiGLU MLP + residual adds) end-to-end with `forge.compile`. Judged on float32 numerical accuracy vs PyTorch 2.15, GPU dispatch reduction (>= 3x fewer dispatches than eager), static arena peak memory reduction (>= 30% vs naive allocation), zero recompilations on repeated calls with dynamic sequence length, and measurable GPU execution speedup over eager WGSL.
+
 ## Sources
 
 Checked 2026-11-14. Items marked (secondary) were confirmed only through a secondary

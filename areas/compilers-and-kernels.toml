@@ -1,0 +1,11 @@
+id = "compilers-and-kernels"
+title = "ML Compilers and GPU Kernels"
+description = "How tensor programs are lowered, fused, memory-planned, and compiled into fast GPU kernels: SSA graph IRs from torch.fx, cycle-free operator fusion, static arena planning, GPU memory hierarchy, WGSL and Triton ML kernels, and end-to-end shader codegen."
+order = 20
+modules = [
+    "compiler-ir",
+    "fusion-and-memory",
+    "gpu-execution",
+    "gpu-kernels",
+    "compiler-codegen",
+]
