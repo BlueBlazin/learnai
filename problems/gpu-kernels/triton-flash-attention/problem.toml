@@ -1,0 +1,28 @@
+id = "triton-flash-attention"
+title = "FlashAttention-2 with Causal Tile Skipping in Triton"
+track = "gpu-kernels"
+order = 90
+difficulty = "hard"
+level = 2
+frameworks = ["torch"]
+judges = ["numeric", "cost"]
+tags = ["triton", "flash-attention", "attention", "online-softmax", "causal-masking"]
+prerequisites = ["kernel-flash-attention", "triton-tiled-gemm"]
+requires = "cpu"
+entry = ["flash_attn_fwd_kernel", "triton_flash_attention"]
+time_limit_s = 10
+forbidden = [
+    "torch.nn.functional.scaled_dot_product_attention",
+    "torch.nn.functional.softmax",
+    "torch.softmax",
+    "torch.Tensor.softmax",
+    "torch.matmul",
+    "torch.mm",
+    "torch.bmm",
+    "torch.einsum",
+    "torch.Tensor.matmul",
+    "torch.Tensor.bmm",
+    "torch.linalg.matmul",
+    "learnai.kit.ops.attention",
+    "learnai.kit.ops.softmax",
+]

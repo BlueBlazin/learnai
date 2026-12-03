@@ -1,0 +1,25 @@
+id = "triton-tiled-gemm"
+title = "L2-Swizzled Blocked GEMM in Triton"
+track = "gpu-kernels"
+order = 70
+difficulty = "medium"
+level = 2
+frameworks = ["torch"]
+judges = ["numeric", "cost"]
+tags = ["triton", "gemm", "matmul", "l2-cache", "swizzling", "tiling"]
+prerequisites = ["kernel-tiled-gemm"]
+requires = "cpu"
+entry = ["swizzled_matmul_kernel", "triton_matmul"]
+time_limit_s = 10
+forbidden = [
+    "torch.matmul",
+    "torch.mm",
+    "torch.bmm",
+    "torch.addmm",
+    "torch.einsum",
+    "torch.tensordot",
+    "torch.Tensor.matmul",
+    "torch.Tensor.mm",
+    "torch.Tensor.bmm",
+    "torch.linalg.matmul",
+]

@@ -1,0 +1,30 @@
+id = "triton-fused-cross-entropy"
+title = "Fused Chunked Cross-Entropy in Triton"
+track = "gpu-kernels"
+order = 80
+difficulty = "medium"
+level = 3
+frameworks = ["torch"]
+judges = ["numeric", "cost"]
+tags = ["triton", "cross-entropy", "online-softmax", "fused-kernel", "memory-efficiency"]
+prerequisites = ["kernel-fused-softmax"]
+requires = "cpu"
+entry = ["cross_entropy_fwd_bwd_kernel", "fused_linear_cross_entropy"]
+time_limit_s = 10
+forbidden = [
+    "torch.nn.functional.cross_entropy",
+    "torch.nn.functional.nll_loss",
+    "torch.nn.functional.log_softmax",
+    "torch.nn.functional.softmax",
+    "torch.nn.CrossEntropyLoss",
+    "torch.nn.NLLLoss",
+    "torch.softmax",
+    "torch.log_softmax",
+    "torch.logsumexp",
+    "torch.Tensor.softmax",
+    "torch.Tensor.log_softmax",
+    "torch.Tensor.logsumexp",
+    "torch.special.logsumexp",
+    "learnai.kit.ops.softmax",
+    "learnai.kit.ops.log_softmax",
+]
