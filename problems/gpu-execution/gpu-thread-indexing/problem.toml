@@ -1,0 +1,17 @@
+id = "gpu-thread-indexing"
+title = "Workgroups, Occupancy, and Roofline Bounds"
+track = "gpu-execution"
+order = 10
+difficulty = "easy"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["gpu", "occupancy", "roofline", "workgroups", "simt"]
+prerequisites = []
+requires = "cpu"
+entry = ["grid_dims", "compute_occupancy", "roofline_attainable"]
+time_limit_s = 10
+forbidden = [
+    "learnai.kit.gpumodel.OccupancyModel.compute",
+    "learnai.kit.gpumodel.RooflineModel.evaluate",
+]

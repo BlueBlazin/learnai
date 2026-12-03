@@ -1,0 +1,13 @@
+id = "gpu-tree-reduction"
+title = "Parallel Tree Reduction Without Divergence"
+track = "gpu-execution"
+order = 40
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["gpu", "reduction", "shared-memory", "bank-conflicts", "divergence", "wgsl", "webgpu"]
+prerequisites = ["gpu-thread-indexing"]
+requires = "webgpu"
+entry = ["reduction_step_accesses", "block_reduce_sum"]
+time_limit_s = 10

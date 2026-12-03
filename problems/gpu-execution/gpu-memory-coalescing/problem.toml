@@ -1,0 +1,13 @@
+id = "gpu-memory-coalescing"
+title = "Global Memory Coalescing and Layout"
+track = "gpu-execution"
+order = 20
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["gpu", "coalescing", "aos-soa", "wgsl", "webgpu", "cache-line"]
+prerequisites = ["gpu-thread-indexing"]
+requires = "webgpu"
+entry = ["aos_to_soa", "warp_channel_byte_addrs", "scale_channels_soa_wgsl"]
+time_limit_s = 10

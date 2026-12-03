@@ -1,0 +1,13 @@
+id = "gpu-shared-transpose"
+title = "Shared-Memory Tiled Transpose and Bank Conflicts"
+track = "gpu-execution"
+order = 30
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "cost", "speed"]
+tags = ["gpu", "shared-memory", "bank-conflicts", "transpose", "wgsl", "webgpu"]
+prerequisites = ["gpu-memory-coalescing"]
+requires = "webgpu"
+entry = ["shared_tile_word_index", "transpose_wgsl"]
+time_limit_s = 15
