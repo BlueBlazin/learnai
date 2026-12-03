@@ -1,0 +1,14 @@
+id = "forge-liveness"
+title = "Buffer Liveness and Aliasing Analysis"
+track = "fusion-and-memory"
+order = 50
+difficulty = "medium"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["compiler", "liveness", "aliasing", "views", "memory"]
+prerequisites = ["forge-matmul-epilogue"]
+requires = "cpu"
+entry = ["resolve_buffer_root", "compute_liveness", "peak_live_bytes"]
+time_limit_s = 10
+chain = "forge"

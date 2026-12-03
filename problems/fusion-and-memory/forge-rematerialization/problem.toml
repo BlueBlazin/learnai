@@ -1,0 +1,14 @@
+id = "forge-rematerialization"
+title = "Budgeted Rematerialization Scheduling"
+track = "fusion-and-memory"
+order = 70
+difficulty = "hard"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "cost", "property"]
+tags = ["compiler", "rematerialization", "checkpointing", "memory-budget", "scheduling"]
+prerequisites = ["forge-memory-planner"]
+requires = "cpu"
+entry = ["estimate_op_flops", "verify_remat_schedule", "eval_remat_schedule", "schedule_with_budget"]
+time_limit_s = 10
+chain = "forge"

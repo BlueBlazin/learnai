@@ -1,0 +1,14 @@
+id = "forge-memory-planner"
+title = "Static Arena Memory Planning"
+track = "fusion-and-memory"
+order = 60
+difficulty = "medium"
+level = 3
+frameworks = ["python"]
+judges = ["numeric", "cost", "property"]
+tags = ["compiler", "memory-planning", "arena", "allocator", "openxla"]
+prerequisites = ["forge-liveness"]
+requires = "cpu"
+entry = ["align_up", "intervals_overlap", "plan_arena", "verify_arena_plan"]
+time_limit_s = 10
+chain = "forge"
