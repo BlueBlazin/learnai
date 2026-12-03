@@ -2,7 +2,7 @@ Start with `estimate_op_flops` and `verify_remat_schedule`. In `estimate_op_flop
 
 ---
 
-For `eval_remat_schedule`, seed `env` with `np.asarray(inputs[inp])` for every graph input and `np.asarray(nd.attrs["value"])` for every `"const"` node. On `"compute"`, call `_eval_single_node_via_graph(nd, {inp: env[inp] for inp in nd.inputs})`; on `"free"`, pop `step.name` from `env`; on any other action, raise `GraphError`.
+For `eval_remat_schedule`, seed `env` with `np.asarray(inputs[inp])` for every graph input and `np.asarray(nd.attrs["value"])` for every `"const"` node. On `"compute"`, call `_eval_single_node_via_graph(nd, {inp: env[inp] for inp in nd.inputs})`. On `"free"`, pop `step.name` from `env`. On any other action, raise `GraphError`.
 
 ---
 

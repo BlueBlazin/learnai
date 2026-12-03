@@ -62,11 +62,11 @@ def can_fuse_clusters(
 
 ## Complexity
 
-Let $V = |\text{graph.nodes}|$ and $E$ be the number of data edges. `ReachabilityMap.from_graph` takes $O(V(V + E))$ time and $O(V^2)$ space in the worst case; `is_reachable` takes $O(1)$ average time; `can_fuse_clusters` takes $O(|U| \cdot V)$ given a precomputed `ReachabilityMap`; `check_partition_acyclic` takes $O(V + E)$ time and space.
+Let $V = |\text{graph.nodes}|$ and $E$ be the number of data edges. `ReachabilityMap.from_graph` takes $O(V(V + E))$ time and $O(V^2)$ space in the worst case. `is_reachable` takes $O(1)$ average time. `can_fuse_clusters` takes $O(|U| \cdot V)$ given a precomputed `ReachabilityMap`. `check_partition_acyclic` takes $O(V + E)$ time and space.
 
 ## In the wild
 
-OpenXLA tracks transitive reachability in `xla/service/hlo_reachability_map.h` (`HloReachabilityMap`, backed by compact bitsets over topological order) and uses it in `xla/service/instruction_fusion.cc` (`CanFuseOnAllPaths`) to reject any fusion that would introduce a cycle through an external HLO instruction. TorchInductor enforces the same rule in `torch/_inductor/scheduler.py` (`Scheduler.will_fusion_create_cycle`), walking fused-node ancestors before committing a merge inside `Scheduler.can_fuse`.
+OpenXLA tracks transitive reachability in `xla/hlo/analysis/hlo_reachability.h` (`HloReachabilityMap`, backed by compact bitsets over topological order) and uses it in `xla/service/instruction_fusion.cc` (`CanFuseOnAllPaths`) to reject any fusion that would introduce a cycle through an external HLO instruction. TorchInductor enforces the same rule in `torch/_inductor/scheduler.py` (`Scheduler.will_fusion_create_cycle`), walking fused-node ancestors before committing a merge inside `Scheduler.can_fuse`.
 
 **The same.** Both `forge` and OpenXLA/TorchInductor forbid contracting a cluster whenever an external node lies on a directed path from the cluster back into the cluster, and both allow merging independent siblings (multi-output fusion) when no external path connects them.
 

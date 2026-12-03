@@ -3,4 +3,12 @@ title = "Operator Fusion and Memory Planning"
 description = "Fuse elementwise chains, reductions, and matmul epilogues without introducing cycles, track view-aliased buffer liveness, pack activations into a static 256-byte-aligned arena, and schedule rematerialization under a memory budget."
 order = 420
 color = "#1e938a"
-core = []
+core = [
+    "forge-fusion-legality",
+    "forge-elementwise-fusion",
+    "forge-reduction-fusion",
+    "forge-matmul-epilogue",
+    "forge-liveness",
+    "forge-memory-planner",
+    "forge-rematerialization",
+]

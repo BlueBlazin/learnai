@@ -16,7 +16,7 @@ Search the file for `# ---- Lesson 100: forge-elementwise-fusion` to find the se
 
 Elementwise ops (`relu`, `exp`, `tanh`, `add`, `mul`, `where`, and so on) are memory-bandwidth bound: each op reads whole tensors from DRAM and writes whole tensors back for only a few FLOPs per element. Two fusion patterns eliminate those intermediate DRAM round-trips when ops share the same output iteration shape:
 
-- **Vertical (producer-consumer) fusion:** when elementwise cluster $P$ feeds elementwise cluster $C$ (directly or through a zero-copy view) with the same output shape and merging $P \cup C$ keeps the quotient graph acyclic, $P$ and $C$ merge into one kernel so the intermediate stays in registers.
+- **Vertical (producer-consumer) fusion:** when elementwise cluster $P$ directly feeds elementwise cluster $C$ with the same output shape and merging $P \cup C$ keeps the quotient graph acyclic, $P$ and $C$ merge into one kernel so the intermediate stays in registers. View chains are resolved as zero-copy input and output bindings without merging across an intervening view barrier.
 - **Horizontal (sibling multi-output) fusion:** when two elementwise clusters $A$ and $B$ have the same output shape, share at least one non-`const` external input root buffer, and merging $A \cup B$ stays acyclic, they merge into one multi-output kernel that loads the shared input once. Siblings with no shared input do not merge, because fusing unrelated kernels saves zero memory reads while increasing register pressure.
 
 Zero-copy views (`reshape`, `permute`, `slice`, `expand`) never become kernels. Instead, each kernel tracks external operands through `_resolve_operand_view` so later codegen reads strided inputs directly from the root buffer.
@@ -70,7 +70,7 @@ def fuse_elementwise(graph: Graph) -> KernelPlan: ...
 
 - Does not mutate `graph`. First prepares `g = _materialize_view_outputs(fold_views(graph))`.
 - Creates one initial singleton cluster per compute node in `g.topo_sort()`, skipping `"input"`, `"const"`, and `VIEW_OPS`. Assigns kind `"elementwise"` for `ELEMENTWISE_OPS`, `"reduction"` for `REDUCE_OPS`, `"matmul"` for `"matmul"`, and `"contiguous"` otherwise.
-- **Vertical pass (fixed point):** merges an `"elementwise"` producer cluster `pi` and an `"elementwise"` consumer cluster `ci` (where an operand of `ci` resolves through `_resolve_operand_view` to a node in `pi`) when they share identical output shape and `check_partition_acyclic(g, trial)` is `True`.
+- **Vertical pass (fixed point):** merges an `"elementwise"` producer cluster `pi` and an `"elementwise"` consumer cluster `ci` (where `pi` directly feeds `ci`) when they share identical output shape and `check_partition_acyclic(g, trial)` is `True`. View chains are resolved as zero-copy input and output bindings without merging across an intervening view barrier (because `check_partition_acyclic` treats unlisted view nodes as singletons).
 - **Horizontal pass (fixed point):** merges two `"elementwise"` clusters `i` and `j` when they share identical output shape, share at least one non-`const` external input root buffer, and `check_partition_acyclic(g, trial)` is `True`.
 - Non-elementwise ops (`matmul`, reductions, `contiguous`) remain in singleton kernels.
 - Packages the result with `_plan_from_clusters(g, clusters, kinds)`.

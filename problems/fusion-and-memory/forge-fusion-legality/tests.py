@@ -61,6 +61,11 @@ def worked_example(ctx):
     fg = ctx.solution
     g = _build_diamond_graph(fg)
     rmap = fg.ReachabilityMap.from_graph(g)
+    pos = {n: i for i, n in enumerate(rmap.nodes)}
+    check.equal(set(rmap.nodes), set(g.nodes.keys()), label="rmap.nodes covers all graph nodes")
+    for name, node in g.nodes.items():
+        for inp in node.inputs:
+            check.that(pos[inp] < pos[name], f"rmap.nodes not topologically ordered: {inp!r} must precede {name!r}")
 
     check.equal(rmap.is_reachable("p", "c"), True, label="is_reachable(p, c)")
     check.equal(rmap.is_reachable("c", "p"), False, label="is_reachable(c, p)")
@@ -282,6 +287,10 @@ def property_reachability_matches_bfs(ctx):
         g, names = _random_dag(fg, rng, n_compute=int(rng.integers(6, 14)))
         rmap = fg.ReachabilityMap.from_graph(g)
         check.equal(set(rmap.nodes), set(names), label="ReachabilityMap.nodes covers graph")
+        pos = {n: i for i, n in enumerate(rmap.nodes)}
+        for name, node in g.nodes.items():
+            for inp in node.inputs:
+                check.that(pos[inp] < pos[name], f"rmap.nodes not topologically ordered: {inp!r} before {name!r}")
         for u in names:
             expected_desc = frozenset(_bfs_reachable(g, u))
             check.equal(rmap.descendants(u), expected_desc, label=f"descendants({u!r})")

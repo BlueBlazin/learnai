@@ -81,6 +81,7 @@ Returns a non-negative integer FLOP estimate for a typed `node` inside `graph`:
 ### `schedule_with_budget(graph, memory_budget_bytes)`
 
 - Does not mutate `graph`.
+- Graph inputs and `"const"` nodes remain permanent and are never freed.
 - Builds a valid list of `RematStep` actions whose peak live activation bytes never exceed `memory_budget_bytes`, passing `verify_remat_schedule(graph, schedule, memory_budget_bytes)`.
 - Raises `MemoryBudgetError` when no valid schedule can fit within `memory_budget_bytes` (for example, when runtime inputs alone exceed the budget or a node's required pinned operands plus its output exceed the budget).
 - Avoids unnecessary recomputation when the budget is generous, and evicts cheap recomputable intermediates before expensive ops (such as `matmul`) when forced to evict.
@@ -102,7 +103,7 @@ Under `memory_budget_bytes = 256` (at most 4 tensors live at once):
 3. Compute `s1 = add(b, d)` (live: `x, b, d, s1` = 256 B), and free dead `b` and `d`.
 4. Rematerialize `a = relu(x)` (+16 FLOPs), compute `out = add(a, s1)` (live: `x, s1, a, out` = 256 B), and free `a` and `s1`.
 
-`verify_remat_schedule` returns `peak = 256`, `total_flops = 256`. On `x = np.linspace(-1.0, 2.0, 16, dtype=np.float32)`, `eval_remat_schedule` matches `eval_graph` exactly (`out[:4] = [1.0, 1.0, 1.0, 1.0]` and `out[-4:] = [4.767888, 5.317065, 5.836209, 6.328447]`).
+`verify_remat_schedule` returns `peak = 256`, `total_flops = 256`. On `x = np.linspace(-1.0, 2.0, 16, dtype=np.float32)`, `eval_remat_schedule` matches `eval_graph` exactly (`out[:4] = [1.0, 1.0, 1.0, 1.0]` and `out[-4:] = [4.767888, 5.317065, 5.836210, 6.328448]`).
 
 ## Constraints
 

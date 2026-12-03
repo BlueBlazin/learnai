@@ -94,4 +94,4 @@ Consider the graph with inputs `x`, `w` and compute nodes `p = relu(x)`, `m = ma
 
 ## Why this matters
 
-Every fusion pass in a tensor compiler risks turning an acyclic computation into a deadlocked schedule when a fused producer still feeds an unfused op whose output later rejoins the consumer. OpenXLA maintains a bitset `HloReachabilityMap` (`xla/service/hlo_reachability_map.h`) so `InstructionFusion` (`xla/service/instruction_fusion.cc`) can reject cyclic merges in microseconds, and TorchInductor runs `Scheduler.will_fusion_create_cycle` (`torch/_inductor/scheduler.py`) before committing any node merge.
+Every fusion pass in a tensor compiler risks turning an acyclic computation into a deadlocked schedule when a fused producer still feeds an unfused op whose output later rejoins the consumer. OpenXLA maintains a bitset `HloReachabilityMap` (`xla/hlo/analysis/hlo_reachability.h`) so `InstructionFusion` (`xla/service/instruction_fusion.cc`) can reject cyclic merges in microseconds, and TorchInductor runs `Scheduler.will_fusion_create_cycle` (`torch/_inductor/scheduler.py`) before committing any node merge.

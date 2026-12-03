@@ -1,4 +1,4 @@
-Start with `resolve_buffer_root(graph, name)`. Loop from `cur = name`: if `"view_root"` is in `graph.nodes[cur].attrs`, return `str(node.attrs["view_root"])` immediately; if `node.op in VIEW_OPS`, follow `cur = node.inputs[0]`; otherwise return `cur`.
+Start with `resolve_buffer_root(graph, name)`. Loop from `cur = name`. If `"view_root"` is in `graph.nodes[cur].attrs`, return `str(node.attrs["view_root"])` immediately. If `node.op in VIEW_OPS`, follow `cur = node.inputs[0]`. Otherwise return `cur`.
 
 ---
 

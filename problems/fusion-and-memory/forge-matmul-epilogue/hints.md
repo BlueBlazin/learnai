@@ -1,4 +1,4 @@
-In `_can_fuse_matmul_epilogue(graph, mm_cluster, cand_cluster)`, check four things in order: `mm_cluster` has exactly one `"matmul"` node; every node in `cand_cluster` has `op in ELEMENTWISE_OPS`; the set of shapes in `cand_cluster` equals `{mm_type.shape}`; and at least one non-`const` operand of `cand_cluster` resolves through `_resolve_operand_view` to a node inside `mm_cluster`.
+In `_can_fuse_matmul_epilogue(graph, mm_cluster, cand_cluster)`, check four conditions in order. First, `mm_cluster` must have exactly one `"matmul"` node. Second, every node in `cand_cluster` must have `op in ELEMENTWISE_OPS`. Third, the set of shapes in `cand_cluster` must equal `{mm_type.shape}`. Fourth, at least one non-`const` operand of `cand_cluster` must resolve through `_resolve_operand_view` to a node inside `mm_cluster`.
 
 ---
 

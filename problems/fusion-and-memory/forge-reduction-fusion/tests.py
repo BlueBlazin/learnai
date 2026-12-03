@@ -118,6 +118,11 @@ def helper_role_and_axis_checks(ctx):
     check.equal(fg._can_fuse_into_reduction(g, {"r_axis0"}, {"row_axis0"}, "row_epilogue"), False, label="non-last-axis dim=0 row_epilogue rejected")
     check.equal(fg._can_fuse_into_reduction(g, {"r_multi"}, {"row_last"}, "row_epilogue"), False, label="multi-axis row_epilogue rejected")
     check.equal(fg._can_fuse_into_reduction(g, {"r_last"}, {"r_max"}, "scalar_epilogue"), False, label="cannot fuse second reduction")
+    check.equal(fg._can_fuse_into_reduction(g, {"sq"}, {"sc_last"}, "scalar_epilogue"), False, label="0-reduction red_cluster rejected")
+    check.equal(fg._can_fuse_into_reduction(g, {"r_last", "r_max"}, {"sc_last"}, "scalar_epilogue"), False, label="2-reduction red_cluster rejected")
+    check.equal(fg._can_fuse_into_reduction(g, {"r_last"}, {"sq", "sc_last"}, "prologue"), False, label="mixed-shape cand_cluster prologue rejected")
+    check.equal(fg._can_fuse_into_reduction(g, {"r_last"}, {"sq", "sc_last"}, "scalar_epilogue"), False, label="mixed-shape cand_cluster scalar_epilogue rejected")
+    check.equal(fg._can_fuse_into_reduction(g, {"r_last"}, {"sq", "sc_last"}, "row_epilogue"), False, label="mixed-shape cand_cluster row_epilogue rejected")
     check.equal(fg._can_fuse_into_reduction(g, {"r_last"}, {"sq"}, "unknown_role"), False, label="unknown role rejected")
 
 
@@ -294,3 +299,38 @@ def permuted_view_rmsnorm(ctx):
     got = fg.eval_plan(plan, {"x": x.numpy(), **weights})[0]
     exp = mod(x).detach().numpy()
     check.allclose(got, exp, rtol=1e-4, atol=1e-5, label="permuted RMSNorm eval_plan")
+
+
+@case("multi-cluster cycle across two reductions blocks illegal second row-epilogue merge")
+def multi_cluster_cycle_across_two_reductions(ctx):
+    fg = ctx.solution
+    # Branch 1: p1 -> r1 and p1 -> m1 -> e2; Branch 2: p2 -> r2 and p2 -> m2 -> e1.
+    # Merging e1 into {p1, r1} and e2 into {p2, r2} are each pairwise convex,
+    # yet fusing both forms a 2-cycle through m1 and m2.
+    g = fg.Graph()
+    g.add_input("x", (4, 4))
+    g.add_input("y", (4, 4))
+    g.add_input("w1", (4, 4), is_weight=True)
+    g.add_input("w2", (4, 4), is_weight=True)
+    g.add_node("p1", "relu", ("x",))
+    g.add_node("r1", "sum", ("p1",), {"dim": -1, "keepdim": True})
+    g.add_node("m1", "matmul", ("p1", "w1"))
+    g.add_node("p2", "tanh", ("y",))
+    g.add_node("r2", "sum", ("p2",), {"dim": -1, "keepdim": True})
+    g.add_node("m2", "matmul", ("p2", "w2"))
+    g.add_node("e1", "add", ("m2", "r1"))
+    g.add_node("e2", "add", ("m1", "r2"))
+    g.set_outputs(["e1", "e2"])
+
+    plan = fg.fuse_reductions(g)
+    _verify_reduction_plan(fg, plan)
+
+    rng = np.random.default_rng(31)
+    ins = {
+        "x": rng.standard_normal((4, 4)).astype(np.float32),
+        "y": rng.standard_normal((4, 4)).astype(np.float32),
+        "w1": rng.standard_normal((4, 4)).astype(np.float32),
+        "w2": rng.standard_normal((4, 4)).astype(np.float32),
+    }
+    for got, exp in zip(fg.eval_plan(plan, ins), fg.eval_graph(g, ins)):
+        check.allclose(got, exp, rtol=1e-4, atol=1e-5, label="multi-cluster reduction cycle eval")

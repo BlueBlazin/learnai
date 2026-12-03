@@ -131,11 +131,16 @@ def estimate_op_flops_contract(ctx):
     g.add_node("a", "add", ("x", "c"))
     g.add_node("s", "silu", ("x",))
     g.add_node("e", "exp", ("x",))
+    g.add_node("lg", "log", ("x",))
+    g.add_node("sq", "sqrt", ("x",))
+    g.add_node("rsq", "rsqrt", ("x",))
     g.add_node("t", "tanh", ("x",))
+    g.add_node("pw", "pow", ("x", "c"))
     g.add_node("red", "sum", ("x",), {"dim": -1, "keepdim": True})
+    g.add_node("red_max", "amax", ("x",), {"dim": -1, "keepdim": True})
     g.add_node("mm2", "matmul", ("x", "w"))
     g.add_node("mm3", "matmul", ("bx", "bw"))
-    g.set_outputs(["mm2", "mm3", "red", "s", "e", "t", "r", "a", "v"])
+    g.set_outputs(["mm2", "mm3", "red", "red_max", "s", "e", "lg", "sq", "rsq", "t", "pw", "r", "a", "v"])
     fg.infer_types(g)
 
     check.equal(fg.estimate_op_flops(g.nodes["x"], g), 0, label="input FLOPs")
@@ -145,8 +150,13 @@ def estimate_op_flops_contract(ctx):
     check.equal(fg.estimate_op_flops(g.nodes["a"], g), 12, label="add FLOPs")
     check.equal(fg.estimate_op_flops(g.nodes["s"], g), 48, label="silu FLOPs (4x)")
     check.equal(fg.estimate_op_flops(g.nodes["e"], g), 48, label="exp FLOPs (4x)")
+    check.equal(fg.estimate_op_flops(g.nodes["lg"], g), 48, label="log FLOPs (4x)")
+    check.equal(fg.estimate_op_flops(g.nodes["sq"], g), 48, label="sqrt FLOPs (4x)")
+    check.equal(fg.estimate_op_flops(g.nodes["rsq"], g), 48, label="rsqrt FLOPs (4x)")
     check.equal(fg.estimate_op_flops(g.nodes["t"], g), 48, label="tanh FLOPs (4x)")
-    check.equal(fg.estimate_op_flops(g.nodes["red"], g), 12, label="reduction FLOPs (input numel)")
+    check.equal(fg.estimate_op_flops(g.nodes["pw"], g), 48, label="pow FLOPs (4x)")
+    check.equal(fg.estimate_op_flops(g.nodes["red"], g), 12, label="sum reduction FLOPs (input numel)")
+    check.equal(fg.estimate_op_flops(g.nodes["red_max"], g), 12, label="amax reduction FLOPs (input numel)")
     check.equal(fg.estimate_op_flops(g.nodes["mm2"], g), 2 * 3 * 5 * 4, label="2D matmul FLOPs")
     check.equal(fg.estimate_op_flops(g.nodes["mm3"], g), 2 * 2 * 3 * 5 * 4, label="3D batched matmul FLOPs")
 
@@ -243,18 +253,19 @@ def cheap_vs_expensive_eviction(ctx):
     g = fg.Graph()
     g.add_input("x", (4, 8))  # 128 B
     g.add_input("w1", (8, 8), is_weight=True)
-    g.add_node("cheap", "relu", ("x",))         # 128 B, 32 FLOPs
-    g.add_node("heavy", "matmul", ("x", "w1"))  # 128 B, 512 FLOPs
-    g.add_node("b1", "silu", ("x",))            # 128 B, 128 FLOPs
-    g.add_node("b2", "tanh", ("b1",))           # 128 B, 128 FLOPs
-    g.add_node("s1", "add", ("heavy", "b2"))    # 128 B, 32 FLOPs
-    g.add_node("out", "add", ("s1", "cheap"))   # 128 B, 32 FLOPs
+    # Place heavy matmul first (both in graph order and alphabetically) so blind eviction fails
+    g.add_node("a_heavy", "matmul", ("x", "w1"))  # 128 B, 512 FLOPs
+    g.add_node("z_cheap", "relu", ("x",))         # 128 B, 32 FLOPs
+    g.add_node("b1", "silu", ("x",))              # 128 B, 128 FLOPs
+    g.add_node("b2", "tanh", ("b1",))             # 128 B, 128 FLOPs
+    g.add_node("s1", "add", ("a_heavy", "b2"))    # 128 B, 32 FLOPs
+    g.add_node("out", "add", ("s1", "z_cheap"))   # 128 B, 32 FLOPs
     g.set_outputs(["out"])
 
     sched = fg.schedule_with_budget(g, memory_budget_bytes=512)
     peak, total_flops = _indep_sim(fg, g, sched, budget=512)
     check.at_most("peak_bytes", peak, 512, unit="bytes")
-    # Baseline = 864 FLOPs. Evicting cheap adds +32 (= 896); evicting heavy adds +512 (= 1376).
+    # Baseline = 864 FLOPs. Evicting z_cheap adds +32 (= 896); evicting a_heavy adds +512 (= 1376).
     check.at_most("total_flops", total_flops, 1024, unit="flops")
 
     rng = np.random.default_rng(42)
@@ -268,6 +279,41 @@ def cheap_vs_expensive_eviction(ctx):
         rtol=1e-4,
         atol=1e-5,
         label="cheap vs heavy eval_remat_schedule",
+    )
+
+
+@case("eviction uses recompute_flops per byte freed when tensor byte sizes differ")
+def eviction_prefers_lower_flops_per_byte(ctx):
+    fg = ctx.solution
+    g = fg.Graph()
+    g.add_input("x", (4, 16))  # 256 B (permanent)
+    # a_small: 16 B, 64 FLOPs (4.0 FLOP/B). z_big: 256 B, 256 FLOPs (1.0 FLOP/B).
+    # Raw FLOPs (64 < 256) or alphabetical order evicts a_small first (freeing only 16 B),
+    # forcing both a_small and z_big to be evicted and recomputed (1348 FLOPs vs <= 1288 FLOPs).
+    g.add_node("a_small", "sum", ("x",), {"dim": -1, "keepdim": True})
+    g.add_node("z_big", "silu", ("x",))
+    g.add_node("b1", "exp", ("x",))                                       # 256 B, 256 FLOPs
+    g.add_node("b2", "tanh", ("b1",))                                     # 256 B, 256 FLOPs
+    g.add_node("s1", "sum", ("b2",), {"dim": -1, "keepdim": True})        # 16 B, 64 FLOPs
+    g.add_node("s2", "add", ("s1", "a_small"))                            # 16 B, 4 FLOPs
+    g.add_node("z_mix", "add", ("z_big", "s2"))                           # 256 B, 64 FLOPs
+    g.add_node("out", "sum", ("z_mix",), {"dim": -1, "keepdim": True})    # 16 B, 64 FLOPs
+    g.set_outputs(["out"])
+
+    sched = fg.schedule_with_budget(g, memory_budget_bytes=832)
+    peak, total_flops = _indep_sim(fg, g, sched, budget=832)
+    check.at_most("peak_bytes", peak, 832, unit="bytes")
+    # Baseline = 1028 FLOPs. Evicting only z_big <= 1288; evicting a_small then z_big >= 1348.
+    check.at_most("total_flops", total_flops, 1312, unit="flops")
+
+    rng = np.random.default_rng(17)
+    ins = {"x": rng.standard_normal((4, 16)).astype(np.float32)}
+    check.allclose(
+        fg.eval_remat_schedule(g, sched, ins)[0],
+        fg.eval_graph(g, ins)[0],
+        rtol=1e-4,
+        atol=1e-5,
+        label="unequal size eviction eval_remat_schedule",
     )
 
 

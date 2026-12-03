@@ -341,3 +341,109 @@ def constants_and_deep_chain_fusion(ctx):
     ins = {"x": rng.standard_normal((4, 5)).astype(np.float32)}
     for got, exp in zip(fg.eval_plan(plan, ins), fg.eval_graph(g, ins)):
         check.allclose(got, exp, rtol=1e-4, atol=1e-5, label="deep chain with consts eval")
+
+
+@case("const-only shared siblings stay separate and 2-cluster horizontal cycle trap stays acyclic")
+def const_shared_siblings_and_two_cluster_cycle_trap(ctx):
+    fg = ctx.solution
+
+    # (a) Siblings sharing ONLY a const node must stay in 2 separate kernels
+    g_const = fg.Graph()
+    g_const.add_input("x", (2, 4))
+    g_const.add_input("y", (2, 4))
+    g_const.add_const("c", np.float32(1.5))
+    g_const.add_node("a", "add", ("x", "c"))
+    g_const.add_node("b", "add", ("y", "c"))
+    g_const.set_outputs(["a", "b"])
+
+    plan_c = fg.fuse_elementwise(g_const)
+    _verify_plan_invariants(fg, plan_c)
+    check.equal(len(plan_c.kernels), 2, label="siblings sharing only a const must not merge")
+    cluster_c = {n: idx for idx, k in enumerate(plan_c.kernels) for n in k.nodes}
+    check.that(cluster_c["a"] != cluster_c["b"], "const-only siblings must remain in different kernels")
+
+    # (b) 2-cluster cycle trap: a1 -> m1 -> b1 and b2 -> m2 -> a2 where {a1, a2} share x
+    # and {b1, b2} share y. Each pair is convex alone, but merging both forms a 2-cycle.
+    g_cyc = fg.Graph()
+    g_cyc.add_input("x", (4, 4))
+    g_cyc.add_input("y", (4, 4))
+    g_cyc.add_input("w1", (4, 4), is_weight=True)
+    g_cyc.add_input("w2", (4, 4), is_weight=True)
+    g_cyc.add_node("a1", "relu", ("x",))
+    g_cyc.add_node("m1", "matmul", ("a1", "w1"))
+    g_cyc.add_node("b1", "add", ("m1", "y"))
+    g_cyc.add_node("b2", "tanh", ("y",))
+    g_cyc.add_node("m2", "matmul", ("b2", "w2"))
+    g_cyc.add_node("a2", "add", ("m2", "x"))
+    g_cyc.set_outputs(["b1", "a2"])
+
+    plan_cyc = fg.fuse_elementwise(g_cyc)
+    _verify_plan_invariants(fg, plan_cyc)
+
+    rng = np.random.default_rng(41)
+    ins = {
+        "x": rng.standard_normal((4, 4)).astype(np.float32),
+        "y": rng.standard_normal((4, 4)).astype(np.float32),
+        "w1": rng.standard_normal((4, 4)).astype(np.float32),
+        "w2": rng.standard_normal((4, 4)).astype(np.float32),
+    }
+    for got, exp in zip(fg.eval_plan(plan_cyc, ins), fg.eval_graph(g_cyc, ins)):
+        check.allclose(got, exp, rtol=1e-4, atol=1e-5, label="2-cluster cycle trap eval")
+
+
+@case("view live-outs, contiguous view graph outputs, reduction output_shape, and out-of-order eval")
+def view_live_outs_reduction_shape_and_order_errors(ctx):
+    fg = ctx.solution
+
+    # (c) Fused chain {a, b}: a is consumed outside only via reshape(a), and b is returned via reshape(b)
+    g = fg.Graph()
+    g.add_input("x", (2, 4))
+    g.add_input("w", (8, 2), is_weight=True)
+    g.add_node("a", "relu", ("x",))
+    g.add_node("b", "exp", ("a",))
+    g.add_node("va", "reshape", ("a",), {"shape": (1, 8)})
+    g.add_node("m", "matmul", ("va", "w"))
+    g.add_node("vb", "reshape", ("b",), {"shape": (8,)})
+    g.set_outputs(["m", "vb"])
+
+    plan = fg.fuse_elementwise(g)
+    _verify_plan_invariants(fg, plan)
+    k_ew = next(k for k in plan.kernels if k.kind == "elementwise")
+    check.equal(set(k_ew.nodes), {"a", "b"}, label="a and b fuse into one elementwise kernel")
+    check.equal(set(k_ew.outputs), {"a", "b"}, label="both view-consumed a and view-returned b stay in kernel outputs")
+
+    rng = np.random.default_rng(43)
+    ins = {
+        "x": rng.standard_normal((2, 4)).astype(np.float32),
+        "w": rng.standard_normal((8, 2)).astype(np.float32),
+    }
+    for got, exp in zip(fg.eval_plan(plan, ins), fg.eval_graph(g, ins)):
+        check.allclose(got, exp, rtol=1e-4, atol=1e-5, label="view live-out and contiguous view output eval")
+
+    # (d) Direct _build_kernel_from_cluster(..., kind="reduction") with row and scalar outputs (scalar last)
+    g_red = fg.Graph()
+    g_red.add_input("x", (3, 4))
+    g_red.add_node("row_out", "relu", ("x",))
+    g_red.add_node("red", "sum", ("row_out",), {"dim": -1, "keepdim": True})
+    g_red.add_node("sc_out", "rsqrt", ("red",))
+    g_red.set_outputs(["row_out", "sc_out"])
+    fg.infer_types(g_red)
+    k_red = fg._build_kernel_from_cluster(
+        g_red,
+        ["row_out", "red", "sc_out"],
+        [{"row_out", "red", "sc_out"}],
+        "k0_reduction",
+        "reduction",
+    )
+    check.equal(k_red.outputs, ("row_out", "sc_out"), label="reduction kernel preserves output order")
+    check.equal(k_red.output_shape, (3, 4), label="reduction kernel chooses largest output shape")
+
+    # (e) eval_plan raises GraphError on an out-of-order KernelPlan
+    bad_plan = fg.KernelPlan(plan.graph, list(reversed(plan.kernels)), list(plan.outputs))
+    check.raises(
+        fg.GraphError,
+        fg.eval_plan,
+        bad_plan,
+        ins,
+        label="eval_plan rejects out-of-order KernelPlan",
+    )

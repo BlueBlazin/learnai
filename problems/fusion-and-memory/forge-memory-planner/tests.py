@@ -175,6 +175,27 @@ def verify_arena_plan_diagnostics(ctx):
     overlap = fg.ArenaPlan(total_bytes=512, offsets={"a": 0, "b": 0, "c": 256}, align=256, naive_bytes=768)
     check.equal(fg.verify_arena_plan(ivs, overlap), False, label="live overlap at touching step rejected")
 
+    # Aligned slot size exceeds total_bytes (nbytes=100 rounds up to 256 > total_bytes=128)
+    small_iv = [fg.LiveInterval("s", 0, 1, 100, "s")]
+    raw_fit_only = fg.ArenaPlan(total_bytes=128, offsets={"s": 0}, align=256, naive_bytes=256)
+    check.equal(
+        fg.verify_arena_plan(small_iv, raw_fit_only),
+        False,
+        label="aligned slot size exceeding total_bytes rejected",
+    )
+
+    # Two overlapping nbytes=0 buffers both at offset 0 must fail due to 4-byte floor
+    zero_ivs = [
+        fg.LiveInterval("z0", 0, 1, 0, "z0"),
+        fg.LiveInterval("z1", 0, 1, 0, "z1"),
+    ]
+    zero_overlap = fg.ArenaPlan(total_bytes=256, offsets={"z0": 0, "z1": 0}, align=256, naive_bytes=512)
+    check.equal(
+        fg.verify_arena_plan(zero_ivs, zero_overlap),
+        False,
+        label="overlapping zero-byte buffers at same offset rejected",
+    )
+
 
 @case("empty liveness, zero-byte buffers, custom alignment, and end-to-end fused MLP pipeline")
 def edge_cases_and_fused_pipeline(ctx):
