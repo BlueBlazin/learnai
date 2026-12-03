@@ -1,0 +1,13 @@
+id = "kernel-quantized-gemv"
+title = "4-Bit Weight-Only Quantized GEMV in WGSL"
+track = "gpu-kernels"
+order = 60
+difficulty = "hard"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["gpu", "quantization", "int4", "gemv", "bit-packing", "wgsl", "webgpu"]
+prerequisites = ["gpu-tree-reduction"]
+requires = "webgpu"
+entry = ["pack_int4_weights", "quantized_gemv_wgsl"]
+time_limit_s = 15

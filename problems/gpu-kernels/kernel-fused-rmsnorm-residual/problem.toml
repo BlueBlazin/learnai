@@ -1,0 +1,17 @@
+id = "kernel-fused-rmsnorm-residual"
+title = "Fused RMSNorm and Residual Add (Fwd + Bwd)"
+track = "gpu-kernels"
+order = 40
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["gpu", "rmsnorm", "residual", "fusion", "backward", "wgsl", "webgpu"]
+prerequisites = ["kernel-fused-softmax"]
+requires = "webgpu"
+entry = [
+    "rmsnorm_residual_bytes",
+    "fused_rmsnorm_residual_fwd",
+    "fused_rmsnorm_residual_bwd",
+]
+time_limit_s = 15

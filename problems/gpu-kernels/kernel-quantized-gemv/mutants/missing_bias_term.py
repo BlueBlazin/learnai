@@ -1,0 +1,94 @@
+# BUG: Omits the affine per-group bias term when dequantizing weights (computes code * scale only).
+from __future__ import annotations
+
+import numpy as np
+
+from learnai.kit.wgpukit import WGPUContext, get_context, pack_u32
+
+_NO_BIAS_WGSL = """
+struct Params { N: u32, K: u32, group_size: u32, num_groups: u32 };
+@group(0) @binding(0) var<storage, read> x_in: array<f32>;
+@group(0) @binding(1) var<storage, read> w_packed: array<u32>;
+@group(0) @binding(2) var<storage, read> scales: array<f32>;
+@group(0) @binding(3) var<storage, read> biases: array<f32>;
+@group(0) @binding(4) var<storage, read_write> y_out: array<f32>;
+@group(0) @binding(5) var<uniform> params: Params;
+var<workgroup> ssum: array<f32, 256>;
+
+@compute @workgroup_size(256, 1, 1)
+fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+    let row = wid.x;
+    if (row >= params.N) { return; }
+    let tid = lid.x;
+    let num_words = params.K / 8u;
+    var acc: f32 = 0.0;
+    let _unused_b = biases[0];
+    for (var w_idx: u32 = tid; w_idx < num_words; w_idx = w_idx + 256u) {
+        let word = w_packed[row * num_words + w_idx];
+        let k_base = w_idx * 8u;
+        let g = k_base / params.group_size;
+        let sc = scales[row * params.num_groups + g];
+        for (var shift: u32 = 0u; shift < 8u; shift = shift + 1u) {
+            let code = f32((word >> (4u * shift)) & 0xFu);
+            acc = acc + x_in[k_base + shift] * (code * sc + 0.0 * _unused_b);
+        }
+    }
+    ssum[tid] = acc;
+    workgroupBarrier();
+    var s: u32 = 128u;
+    loop {
+        if (s == 0u) { break; }
+        if (tid < s) { ssum[tid] = ssum[tid] + ssum[tid + s]; }
+        workgroupBarrier();
+        s = s >> 1u;
+    }
+    if (tid == 0u) { y_out[row] = ssum[0]; }
+}
+"""
+
+
+def pack_int4_weights(w_q: np.ndarray) -> np.ndarray:
+    arr = np.asarray(w_q)
+    if arr.ndim != 2 or not np.issubdtype(arr.dtype, np.integer) or arr.shape[1] % 8 != 0:
+        raise ValueError("invalid w_q")
+    n, k = arr.shape
+    if n == 0 or k == 0:
+        return np.empty((n, k // 8), dtype=np.uint32)
+    if int(arr.min()) < 0 or int(arr.max()) > 15:
+        raise ValueError("codes out of range")
+    reshaped = arr.astype(np.uint32).reshape(n, k // 8, 8)
+    packed = np.zeros((n, k // 8), dtype=np.uint32)
+    for i in range(8):
+        packed |= reshaped[:, :, i] << np.uint32(4 * i)
+    return np.ascontiguousarray(packed, dtype=np.uint32)
+
+
+def quantized_gemv_wgsl(
+    x: np.ndarray,
+    w_packed: np.ndarray,
+    scales: np.ndarray,
+    biases: np.ndarray,
+    group_size: int = 64,
+    *,
+    ctx: WGPUContext | None = None,
+) -> np.ndarray:
+    x_arr = np.ascontiguousarray(np.asarray(x, dtype=np.float32))
+    wp_arr = np.ascontiguousarray(np.asarray(w_packed))
+    sc_arr = np.ascontiguousarray(np.asarray(scales, dtype=np.float32))
+    bi_arr = np.ascontiguousarray(np.asarray(biases, dtype=np.float32))
+    gs = int(group_size)
+    n, _num_words = wp_arr.shape
+    k = x_arr.shape[0]
+    if n == 0:
+        return np.empty((0,), dtype=np.float32)
+    if k == 0:
+        return np.zeros((n,), dtype=np.float32)
+    gpu_ctx = ctx if ctx is not None else get_context()
+    (y_out,) = gpu_ctx.run_kernel(
+        _NO_BIAS_WGSL,
+        inputs=[x_arr, wp_arr, sc_arr, bi_arr],
+        output_specs=[((n,), np.float32)],
+        workgroups=(n, 1, 1),
+        uniforms=pack_u32(n, k, gs, k // gs),
+    )
+    return y_out

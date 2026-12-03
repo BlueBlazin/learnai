@@ -1,0 +1,150 @@
+# BUG: Omits online rescaling of l_i and o_acc by exp(m_i - m_new) when a later K/V tile increases the running maximum.
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from learnai.kit.wgpukit import WGPUContext, get_context, pack_struct
+
+_NO_RESCALE_WGSL = """
+struct Params {
+    bh_count: u32,
+    S: u32,
+    D: u32,
+    causal: u32,
+    scale: f32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
+};
+@group(0) @binding(0) var<storage, read> Q: array<f32>;
+@group(0) @binding(1) var<storage, read> K: array<f32>;
+@group(0) @binding(2) var<storage, read> V: array<f32>;
+@group(0) @binding(3) var<storage, read_write> Out: array<f32>;
+@group(0) @binding(4) var<uniform> params: Params;
+
+var<workgroup> sK: array<f32, 1024>;
+var<workgroup> sV: array<f32, 1024>;
+
+@compute @workgroup_size(16, 1, 1)
+fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+    let q_tile = wid.x;
+    let bh = wid.y;
+    if (bh >= params.bh_count) { return; }
+    let tid = lid.x;
+    let S = params.S;
+    let D = params.D;
+    let bh_off = bh * S * D;
+    let q_row = q_tile * 16u + tid;
+    var q_reg: array<f32, 64>;
+    var o_acc: array<f32, 64>;
+    for (var d: u32 = 0u; d < D; d = d + 1u) {
+        o_acc[d] = 0.0;
+        q_reg[d] = select(0.0, Q[bh_off + q_row * D + d], q_row < S);
+    }
+    var m_i: f32 = -3.402823466e+38;
+    var l_i: f32 = 0.0;
+    let total_kv_tiles = (S + 15u) / 16u;
+    let tile_end = min((q_tile + 1u) * 16u, S) - 1u;
+    let max_kv_tiles = select(total_kv_tiles, (tile_end / 16u) + 1u, params.causal != 0u);
+    for (var j: u32 = 0u; j < max_kv_tiles; j = j + 1u) {
+        let kv_row = j * 16u + tid;
+        for (var d: u32 = 0u; d < D; d = d + 1u) {
+            if (kv_row < S) {
+                sK[tid * 64u + d] = K[bh_off + kv_row * D + d];
+                sV[tid * 64u + d] = V[bh_off + kv_row * D + d];
+            } else {
+                sK[tid * 64u + d] = 0.0;
+                sV[tid * 64u + d] = 0.0;
+            }
+        }
+        workgroupBarrier();
+        if (q_row < S) {
+            var scores: array<f32, 16>;
+            var valid_mask: array<u32, 16>;
+            var tile_max: f32 = -3.402823466e+38;
+            var any_valid: bool = false;
+            for (var c: u32 = 0u; c < 16u; c = c + 1u) {
+                let k_col = j * 16u + c;
+                let ok = (k_col < S) && ((params.causal == 0u) || (k_col <= q_row));
+                if (ok) {
+                    var dot: f32 = 0.0;
+                    for (var d: u32 = 0u; d < D; d = d + 1u) {
+                        dot = dot + q_reg[d] * sK[c * 64u + d];
+                    }
+                    let sc = dot * params.scale;
+                    scores[c] = sc;
+                    valid_mask[c] = 1u;
+                    tile_max = max(tile_max, sc);
+                    any_valid = true;
+                } else {
+                    scores[c] = -3.402823466e+38;
+                    valid_mask[c] = 0u;
+                }
+            }
+            if (any_valid) {
+                let m_new = max(m_i, tile_max);
+                // Missing alpha = exp(m_i - m_new) rescaling!
+                for (var c: u32 = 0u; c < 16u; c = c + 1u) {
+                    if (valid_mask[c] == 1u) {
+                        let p = exp(scores[c] - m_new);
+                        l_i = l_i + p;
+                        for (var d: u32 = 0u; d < D; d = d + 1u) {
+                            o_acc[d] = o_acc[d] + p * sV[c * 64u + d];
+                        }
+                    }
+                }
+                m_i = m_new;
+            }
+        }
+        workgroupBarrier();
+    }
+    if (q_row < S) {
+        let inv_l = 1.0 / l_i;
+        for (var d: u32 = 0u; d < D; d = d + 1u) {
+            Out[bh_off + q_row * D + d] = o_acc[d] * inv_l;
+        }
+    }
+}
+"""
+
+
+def flash_kv_tile_count(seq_len: int, br: int = 16, bc: int = 16, causal: bool = True) -> int:
+    s, r, c = int(seq_len), int(br), int(bc)
+    if s < 0 or r <= 0 or c <= 0:
+        raise ValueError("invalid dims")
+    if s == 0:
+        return 0
+    nq = (s + r - 1) // r
+    nk = (s + c - 1) // c
+    if not causal:
+        return nq * nk
+    return sum((min((i + 1) * r, s) - 1) // c + 1 for i in range(nq))
+
+
+def flash_attention_wgsl(
+    q: np.ndarray,
+    k: np.ndarray,
+    v: np.ndarray,
+    *,
+    causal: bool = False,
+    scale: float | None = None,
+    ctx: WGPUContext | None = None,
+) -> np.ndarray:
+    q_arr = np.ascontiguousarray(np.asarray(q, dtype=np.float32))
+    k_arr = np.ascontiguousarray(np.asarray(k, dtype=np.float32))
+    v_arr = np.ascontiguousarray(np.asarray(v, dtype=np.float32))
+    b, h, s, d = q_arr.shape
+    if b == 0 or h == 0 or s == 0 or d == 0:
+        return np.empty((b, h, s, d), dtype=np.float32)
+    sc = float(scale) if scale is not None else 1.0 / math.sqrt(d)
+    gpu_ctx = ctx if ctx is not None else get_context()
+    (out,) = gpu_ctx.run_kernel(
+        _NO_RESCALE_WGSL,
+        inputs=[q_arr, k_arr, v_arr],
+        output_specs=[((b, h, s, d), np.float32)],
+        workgroups=((s + 15) // 16, b * h, 1),
+        uniforms=pack_struct("IIIIfIII", b * h, s, d, 1 if causal else 0, sc, 0, 0, 0),
+    )
+    return out
