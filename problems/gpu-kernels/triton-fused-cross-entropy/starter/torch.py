@@ -28,8 +28,6 @@ def cross_entropy_fwd_bwd_kernel(
     Launched on a 1-D grid of (C,).
     """
     row = tl.program_id(0)
-    # TODO: handle ignore_index, compute online LSE across BLOCK_V tiles, store loss,
-    # and overwrite logits_ptr in place with (exp(x - lse) - I(v == y)) / n_valid.
     tl.store(losses_ptr + row, 0.0)
 
 

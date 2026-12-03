@@ -19,6 +19,7 @@ forbidden = [
     "torch.einsum",
     "torch.tensordot",
     "torch.Tensor.matmul",
+    "torch.Tensor.__matmul__",
     "torch.Tensor.mm",
     "torch.Tensor.bmm",
     "torch.linalg.matmul",

@@ -33,8 +33,6 @@ def flash_attn_fwd_kernel(
     """
     pid_m = tl.program_id(0)
     pid_bh = tl.program_id(1)
-    # TODO: load Q tile, iterate KV tiles up to hi = min(start_m + BLOCK_M, seq_len) if CAUSAL,
-    # apply online softmax rescaling with tl.dot, and store acc / l_i[:, None].
     tl.store(o_ptr + pid_bh * stride_bh + pid_m * 0, 0.0, mask=False)
 
 

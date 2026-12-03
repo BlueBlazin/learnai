@@ -6,7 +6,7 @@ Blocked matrix multiplication assigns each Triton program one `(BLOCK_M, BLOCK_N
 
 **Super-grouped L2 swizzling.** Grouping `GROUP_SIZE_M = 4` consecutive row tiles traverses columns vertically: `(0, 0), (1, 0), (2, 0), (3, 0), (0, 1), (1, 1), ...`. All four programs in column 0 reuse the same `2` `B` tiles (`75%` hit rate on `B`), while keeping only `8` `A` tiles plus `2` `B` tiles (`10 <= 16`) live in L2 as the group moves to column 1. Every `A` tile is loaded once per group and reused across all 8 columns, lifting total L2 hit rate to `81.25%` (`48` misses out of `256` loads).
 
-**Trailing-group clamping and alignment.** When `num_pid_m` is not divisible by `GROUP_SIZE_M`, the final group has only `group_size_m = min(num_pid_m - first_pid_m, GROUP_SIZE_M)` rows. Inside that group, the local index is `local_pid = pid % num_pid_in_group`. Reducing `pid` modulo `num_pid_in_group` before taking `% group_size_m` ensures `local_pid = 0` always maps to `(first_pid_m, 0)`.
+**Trailing-group clamping and alignment.** When `num_pid_m` is not divisible by `GROUP_SIZE_M`, the final group has only `group_size_m = min(num_pid_m - first_pid_m, GROUP_SIZE_M)` rows. Inside that group, the local index is `local_pid = pid % num_pid_in_group`. Reducing `pid` modulo `num_pid_in_group` before taking `% group_size_m` ensures `local_pid = 0` always maps to `(first_pid_m, 0)`. Both `tl.cdiv(M, BLOCK_M)` and `(M + BLOCK_M - 1) // BLOCK_M` work identically inside `@tl.jit` kernels and on the host.
 
 ## Reference solution (PyTorch)
 

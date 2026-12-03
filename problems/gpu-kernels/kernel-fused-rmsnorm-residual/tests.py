@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Sequence
 
@@ -12,7 +13,7 @@ from learnai.judge import case, check
 from learnai.kit import Guarded, check_guard, guard
 from learnai.kit.wgpukit import WGPUBuffer, WGPUContext
 
-_WORKGROUP_VAR_RE = re.compile(r"\bvar\s*<\s*workgroup\s*>")
+_WORKGROUP_ARRAY_RE = re.compile(r"\bvar\s*<\s*workgroup\s*>\s*[A-Za-z_]\w*\s*:\s*array\s*<")
 _BARRIER_RE = re.compile(r"\bworkgroupBarrier\s*\(\s*\)")
 _WG_SIZE_RE = re.compile(
     r"@workgroup_size\s*\(\s*([^,)]+?)\s*(?:,\s*([^,)]+?)\s*)?(?:,\s*([^,)]+?)\s*)?,?\s*\)"
@@ -20,6 +21,10 @@ _WG_SIZE_RE = re.compile(
 _CONST_INT_RE = re.compile(
     r"\b(?:const|override)\s+([A-Za-z_]\w*)\s*(?::\s*[ui]32\s*)?=\s*(\d+)[ui]?\s*;"
 )
+
+
+def _array_digest(arr: np.ndarray) -> str:
+    return hashlib.sha256(np.ascontiguousarray(arr).tobytes()).hexdigest()
 
 
 def _strip_wgsl_comments(wgsl: str) -> str:
@@ -106,6 +111,7 @@ class GuardedWGPU(Guarded, WGPUContext):
         "dispatches_log",
         "readback_bytes",
         "readbacks_log",
+        "uploaded_digests",
     }
 
     def __init__(self, device=None) -> None:
@@ -113,12 +119,19 @@ class GuardedWGPU(Guarded, WGPUContext):
         self.dispatches_log: list[dict[str, object]] = []
         self.readback_bytes: int = 0
         self.readbacks_log: list[np.ndarray] = []
+        self.uploaded_digests: list[str] = []
 
     def reset_counters(self) -> None:
         super().reset_counters()
         self.dispatches_log.clear()
         self.readback_bytes = 0
         self.readbacks_log.clear()
+        self.uploaded_digests.clear()
+
+    def upload(self, arr, *, usage: int | None = None) -> WGPUBuffer:
+        np_arr = np.ascontiguousarray(np.asarray(arr))
+        self.uploaded_digests.append(_array_digest(np_arr))
+        return super().upload(np_arr, usage=usage)
 
     def dispatch(
         self,
@@ -148,12 +161,33 @@ class GuardedWGPU(Guarded, WGPUContext):
         return arr
 
 
+def _check_uploaded_inputs(
+    gpu_ctx: GuardedWGPU,
+    inputs: Sequence[np.ndarray],
+    label: str,
+) -> None:
+    allowed = {_array_digest(arr) for arr in inputs}
+    uploaded = gpu_ctx.uploaded_digests
+    check.that(bool(uploaded), f"{label}: expected test inputs to be uploaded to GPU memory")
+    foreign = [d for d in uploaded if d not in allowed]
+    check.that(
+        not foreign,
+        f"{label}: uploaded {len(foreign)} buffer(s) not matching any test input "
+        "(CPU-precomputed results cannot be uploaded to GPU)",
+    )
+    missing = [d for d in allowed if d not in uploaded]
+    check.that(
+        not missing,
+        f"{label}: {len(missing)} test input buffer(s) were not uploaded to GPU memory",
+    )
+
+
 def _has_parallel_reduction_shader(dispatches_log: list[dict[str, object]]) -> bool:
     for rec in dispatches_log:
         code = _strip_wgsl_comments(str(rec["wgsl"]))
         threads = _wgsl_workgroup_threads(code)
         if (
-            _WORKGROUP_VAR_RE.search(code)
+            _WORKGROUP_ARRAY_RE.search(code)
             and _BARRIER_RE.search(code)
             and (threads is None or threads > 1)
         ):
@@ -196,12 +230,15 @@ def _readback_matches_dweight(
 
 def _check_fwd_gpu_work(
     gpu_ctx: GuardedWGPU,
-    rows: int,
-    cols: int,
+    x: np.ndarray,
+    residual: np.ndarray,
+    weight: np.ndarray,
     expected_y: np.ndarray,
     expected_h: np.ndarray,
     label: str,
 ) -> None:
+    rows, cols = x.shape
+    _check_uploaded_inputs(gpu_ctx, [x, residual, weight], label)
     expected_storage = (4 * rows * cols + cols) * 4
     check.that(
         len(gpu_ctx.dispatches_log) == 1,
@@ -219,7 +256,7 @@ def _check_fwd_gpu_work(
     )
     check.that(
         _has_parallel_reduction_shader(gpu_ctx.dispatches_log),
-        f"{label}: forward WGSL shader must use var<workgroup>, workgroupBarrier(), and workgroup size > 1",
+        f"{label}: forward WGSL shader must use var<workgroup> arrays, workgroupBarrier(), and workgroup size > 1",
     )
     check.that(
         _readback_matches(gpu_ctx.readbacks_log, expected_y, rtol=1e-4, atol=1e-4),
@@ -233,10 +270,14 @@ def _check_fwd_gpu_work(
 
 def _check_bwd_gpu_work(
     gpu_ctx: GuardedWGPU,
+    dy: np.ndarray,
+    h: np.ndarray,
+    weight: np.ndarray,
     expected_dx: np.ndarray,
     expected_dw: np.ndarray,
     label: str,
 ) -> None:
+    _check_uploaded_inputs(gpu_ctx, [dy, h, weight], label)
     n_disp = len(gpu_ctx.dispatches_log)
     check.that(
         1 <= n_disp <= 2,
@@ -244,7 +285,7 @@ def _check_bwd_gpu_work(
     )
     check.that(
         _has_parallel_reduction_shader(gpu_ctx.dispatches_log),
-        f"{label}: backward WGSL shader must use var<workgroup>, workgroupBarrier(), and workgroup size > 1",
+        f"{label}: backward WGSL shader must use var<workgroup> arrays, workgroupBarrier(), and workgroup size > 1",
     )
     check.that(
         _readback_matches(gpu_ctx.readbacks_log, expected_dx, rtol=1e-4, atol=1e-4),
@@ -300,7 +341,7 @@ def worked_example_gpu(ctx):
         check.allclose(h, exp_h, rtol=1e-5, atol=1e-5, label="worked example h")
         check.cost(gpu_ctx.counters, "dispatches", exactly=1, unit="dispatches", metric="fwd_dispatches")
         check.cost(gpu_ctx.counters, "buffers_allocated", at_most=5, unit="buffers", metric="fwd_buffers")
-        _check_fwd_gpu_work(gpu_ctx, 2, 4, exp_y, exp_h, "worked example fwd")
+        _check_fwd_gpu_work(gpu_ctx, x, r, w, exp_y, exp_h, "worked example fwd")
 
         gpu_ctx.reset_counters()
         guard(ctx)
@@ -311,7 +352,7 @@ def worked_example_gpu(ctx):
         check.allclose(dx, exp_dx, rtol=1e-4, atol=1e-4, label="worked example dx")
         check.allclose(dw, exp_dw, rtol=1e-4, atol=1e-4, label="worked example dweight")
         check.cost(gpu_ctx.counters, "dispatches", at_most=2, unit="dispatches", metric="bwd_dispatches")
-        _check_bwd_gpu_work(gpu_ctx, exp_dx, exp_dw, "worked example bwd")
+        _check_bwd_gpu_work(gpu_ctx, dy, h, w, exp_dx, exp_dw, "worked example bwd")
 
 
 @case("varied hidden widths from D=1 to D=1024 match PyTorch autograd", requires="webgpu")
@@ -343,7 +384,7 @@ def gpu_varied_widths(ctx):
             check.allclose(y, exp_y, rtol=1e-4, atol=1e-4, label=f"fwd y ({rows}, {cols})")
             check.allclose(h, exp_h, rtol=1e-5, atol=1e-5, label=f"fwd h ({rows}, {cols})")
             check.cost(gpu_ctx.counters, "dispatches", exactly=1, unit="dispatches", metric="fwd_dispatches")
-            _check_fwd_gpu_work(gpu_ctx, rows, cols, exp_y, exp_h, f"fwd ({rows}, {cols})")
+            _check_fwd_gpu_work(gpu_ctx, x, r, w, exp_y, exp_h, f"fwd ({rows}, {cols})")
 
             gpu_ctx.reset_counters()
             guard(ctx)
@@ -354,7 +395,7 @@ def gpu_varied_widths(ctx):
             check.allclose(dx, exp_dx, rtol=1e-4, atol=1e-4, label=f"bwd dx ({rows}, {cols})")
             check.allclose(dw, exp_dw, rtol=1e-4, atol=1e-4, label=f"bwd dw ({rows}, {cols})")
             check.cost(gpu_ctx.counters, "dispatches", at_most=2, unit="dispatches", metric="bwd_dispatches")
-            _check_bwd_gpu_work(gpu_ctx, exp_dx, exp_dw, f"bwd ({rows}, {cols})")
+            _check_bwd_gpu_work(gpu_ctx, dy, h, w, exp_dx, exp_dw, f"bwd ({rows}, {cols})")
 
 
 @case("custom eps and near-zero residual rows stay finite and accurate", requires="webgpu")
@@ -380,7 +421,7 @@ def gpu_custom_eps_and_zeros(ctx):
         check.finite(y, label="custom eps y")
         check.allclose(y, exp_y, rtol=1e-4, atol=1e-4, label="custom eps y")
         check.allclose(h, exp_h, rtol=1e-5, atol=1e-5, label="custom eps h")
-        _check_fwd_gpu_work(gpu_ctx, 3, 6, exp_y, exp_h, "custom eps fwd")
+        _check_fwd_gpu_work(gpu_ctx, x, r, w, exp_y, exp_h, "custom eps fwd")
 
         gpu_ctx.reset_counters()
         guard(ctx)
@@ -390,7 +431,7 @@ def gpu_custom_eps_and_zeros(ctx):
         check.finite(dw, label="custom eps dw")
         check.allclose(dx, exp_dx, rtol=1e-4, atol=1e-4, label="custom eps dx")
         check.allclose(dw, exp_dw, rtol=1e-4, atol=1e-4, label="custom eps dw")
-        _check_bwd_gpu_work(gpu_ctx, exp_dx, exp_dw, "custom eps bwd")
+        _check_bwd_gpu_work(gpu_ctx, dy, h, w, exp_dx, exp_dw, "custom eps bwd")
 
 
 @case("single forward dispatch, zero scratch buffers, and bounded backward dispatches on 32x512", requires="webgpu")
@@ -419,7 +460,7 @@ def gpu_fusion_cost(ctx):
             unit="bytes",
             metric="fwd_bytes",
         )
-        _check_fwd_gpu_work(gpu_ctx, rows, cols, exp_y, exp_h, "cost fwd")
+        _check_fwd_gpu_work(gpu_ctx, x, r, w, exp_y, exp_h, "cost fwd")
 
         gpu_ctx.reset_counters()
         guard(ctx)
@@ -428,7 +469,7 @@ def gpu_fusion_cost(ctx):
         check.allclose(dx, exp_dx, rtol=1e-4, atol=1e-4, label="cost bwd dx")
         check.allclose(dw, exp_dw, rtol=1e-4, atol=1e-4, label="cost bwd dw")
         check.cost(gpu_ctx.counters, "dispatches", at_most=2, unit="dispatches", metric="bwd_dispatches")
-        _check_bwd_gpu_work(gpu_ctx, exp_dx, exp_dw, "cost bwd")
+        _check_bwd_gpu_work(gpu_ctx, dy, h, w, exp_dx, exp_dw, "cost bwd")
 
 
 @case("empty inputs and shape validation", requires="webgpu")
@@ -447,11 +488,27 @@ def gpu_empty_and_validation(ctx):
             np.ones(8, dtype=np.float32),
             ctx=gpu_ctx,
         )
+        yd0, hd0 = ctx.solution.fused_rmsnorm_residual_fwd(
+            np.empty((4, 0), dtype=np.float32),
+            np.empty((4, 0), dtype=np.float32),
+            np.empty(0, dtype=np.float32),
+            ctx=gpu_ctx,
+        )
+        dxd0, dwd0 = ctx.solution.fused_rmsnorm_residual_bwd(
+            np.empty((4, 0), dtype=np.float32),
+            np.empty((4, 0), dtype=np.float32),
+            np.empty(0, dtype=np.float32),
+            ctx=gpu_ctx,
+        )
         check_guard()
         check.shape(y0, (0, 8), label="empty fwd y")
         check.shape(h0, (0, 8), label="empty fwd h")
         check.shape(dx0, (0, 8), label="empty bwd dx")
         check.equal(dw0, np.zeros(8, dtype=np.float32), label="empty bwd dweight")
+        check.shape(yd0, (4, 0), label="D=0 fwd y")
+        check.shape(hd0, (4, 0), label="D=0 fwd h")
+        check.shape(dxd0, (4, 0), label="D=0 bwd dx")
+        check.shape(dwd0, (0,), label="D=0 bwd dweight")
         check.cost(gpu_ctx.counters, "dispatches", exactly=0, unit="dispatches")
 
     check.raises(
@@ -469,4 +526,54 @@ def gpu_empty_and_validation(ctx):
         np.ones((2, 4), dtype=np.float32),
         np.ones(3, dtype=np.float32),
         label="mismatched weight shape",
+    )
+    check.raises(
+        ValueError,
+        ctx.solution.fused_rmsnorm_residual_fwd,
+        np.ones((2, 4), dtype=np.float32),
+        np.ones((2, 4), dtype=np.float32),
+        np.ones(4, dtype=np.float32),
+        0.0,
+        label="fwd eps <= 0",
+    )
+    check.raises(
+        ValueError,
+        ctx.solution.fused_rmsnorm_residual_bwd,
+        np.ones((2, 4), dtype=np.float32),
+        np.ones((2, 4), dtype=np.float32),
+        np.ones(4, dtype=np.float32),
+        -1e-5,
+        label="bwd eps <= 0",
+    )
+    check.raises(
+        ValueError,
+        ctx.solution.fused_rmsnorm_residual_fwd,
+        np.ones(4, dtype=np.float32),
+        np.ones(4, dtype=np.float32),
+        np.ones(4, dtype=np.float32),
+        label="fwd non-2D input",
+    )
+    check.raises(
+        ValueError,
+        ctx.solution.fused_rmsnorm_residual_bwd,
+        np.ones(4, dtype=np.float32),
+        np.ones(4, dtype=np.float32),
+        np.ones(4, dtype=np.float32),
+        label="bwd non-2D input",
+    )
+    check.raises(
+        ValueError,
+        ctx.solution.fused_rmsnorm_residual_fwd,
+        np.ones((2, 4), dtype=np.float32),
+        np.ones((2, 4), dtype=np.float32),
+        np.ones((1, 4), dtype=np.float32),
+        label="fwd non-1D weight",
+    )
+    check.raises(
+        ValueError,
+        ctx.solution.fused_rmsnorm_residual_bwd,
+        np.ones((2, 4), dtype=np.float32),
+        np.ones((2, 4), dtype=np.float32),
+        np.ones((1, 4), dtype=np.float32),
+        label="bwd non-1D weight",
     )

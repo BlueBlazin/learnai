@@ -381,6 +381,24 @@ def test_host_helpers():
     assert [tl.next_power_of_2(n) for n in (1, 2, 3, 17, 64)] == [1, 2, 4, 32, 64]
 
 
+def test_cdiv_works_inside_jit_kernel():
+    @tl.jit
+    def swizzle_bounds_kernel(out_ptr, M, N, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr):
+        num_pid_m = tl.cdiv(M, BLOCK_M)
+        num_pid_n = tl.cdiv(N, BLOCK_N)
+        tl.store(out_ptr + 0, num_pid_m)
+        tl.store(out_ptr + 1, num_pid_n)
+        tl.store(out_ptr + 2, tl.cdiv(num_pid_m, 2))
+
+    out = np.zeros(3, dtype=np.int32)
+    tl.launch(swizzle_bounds_kernel, (1,), out, 18, 32, BLOCK_M=16, BLOCK_N=16)
+    assert out.tolist() == [2, 2, 1]
+
+    out2 = np.zeros(3, dtype=np.int32)
+    tl.launch(swizzle_bounds_kernel, (1,), out2, 105, 73, BLOCK_M=16, BLOCK_N=16)
+    assert out2.tolist() == [7, 5, 4]
+
+
 # -- what was re-read from the documentation for milestone 5 ---------------------------------
 
 

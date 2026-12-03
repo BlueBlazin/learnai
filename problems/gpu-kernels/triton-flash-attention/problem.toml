@@ -21,6 +21,8 @@ forbidden = [
     "torch.bmm",
     "torch.einsum",
     "torch.Tensor.matmul",
+    "torch.Tensor.__matmul__",
+    "torch.Tensor.mm",
     "torch.Tensor.bmm",
     "torch.linalg.matmul",
     "learnai.kit.ops.attention",

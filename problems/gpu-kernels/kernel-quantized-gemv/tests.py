@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Sequence
 
@@ -12,7 +13,7 @@ from learnai.judge import case, check
 from learnai.kit import Guarded, check_guard, guard
 from learnai.kit.wgpukit import WGPUBuffer, WGPUContext
 
-_WORKGROUP_VAR_RE = re.compile(r"\bvar\s*<\s*workgroup\s*>")
+_WORKGROUP_ARRAY_RE = re.compile(r"\bvar\s*<\s*workgroup\s*>\s*[A-Za-z_]\w*\s*:\s*array\s*<")
 _BARRIER_RE = re.compile(r"\bworkgroupBarrier\s*\(\s*\)")
 _WG_SIZE_RE = re.compile(
     r"@workgroup_size\s*\(\s*([^,)]+?)\s*(?:,\s*([^,)]+?)\s*)?(?:,\s*([^,)]+?)\s*)?,?\s*\)"
@@ -20,6 +21,10 @@ _WG_SIZE_RE = re.compile(
 _CONST_INT_RE = re.compile(
     r"\b(?:const|override)\s+([A-Za-z_]\w*)\s*(?::\s*[ui]32\s*)?=\s*(\d+)[ui]?\s*;"
 )
+
+
+def _array_digest(arr: np.ndarray) -> str:
+    return hashlib.sha256(np.ascontiguousarray(arr).tobytes()).hexdigest()
 
 
 def _strip_wgsl_comments(wgsl: str) -> str:
@@ -106,6 +111,7 @@ class GuardedWGPU(Guarded, WGPUContext):
         "dispatches_log",
         "readback_bytes",
         "last_readback",
+        "uploaded_digests",
     }
 
     def __init__(self, device=None) -> None:
@@ -113,12 +119,19 @@ class GuardedWGPU(Guarded, WGPUContext):
         self.dispatches_log: list[dict[str, object]] = []
         self.readback_bytes: int = 0
         self.last_readback: np.ndarray | None = None
+        self.uploaded_digests: list[str] = []
 
     def reset_counters(self) -> None:
         super().reset_counters()
         self.dispatches_log.clear()
         self.readback_bytes = 0
         self.last_readback = None
+        self.uploaded_digests.clear()
+
+    def upload(self, arr, *, usage: int | None = None) -> WGPUBuffer:
+        np_arr = np.ascontiguousarray(np.asarray(arr))
+        self.uploaded_digests.append(_array_digest(np_arr))
+        return super().upload(np_arr, usage=usage)
 
     def dispatch(
         self,
@@ -148,13 +161,36 @@ class GuardedWGPU(Guarded, WGPUContext):
         return arr
 
 
+def _check_uploaded_inputs(
+    gpu_ctx: GuardedWGPU,
+    inputs: Sequence[np.ndarray],
+    label: str,
+) -> None:
+    allowed = {_array_digest(arr) for arr in inputs}
+    uploaded = gpu_ctx.uploaded_digests
+    check.that(bool(uploaded), f"{label}: expected test inputs to be uploaded to GPU memory")
+    foreign = [d for d in uploaded if d not in allowed]
+    check.that(
+        not foreign,
+        f"{label}: uploaded {len(foreign)} buffer(s) not matching any test input "
+        "(CPU-precomputed results cannot be uploaded to GPU)",
+    )
+    missing = [d for d in allowed if d not in uploaded]
+    check.that(
+        not missing,
+        f"{label}: {len(missing)} test input buffer(s) were not uploaded to GPU memory",
+    )
+
+
 def _check_gemv_gpu_work(
     gpu_ctx: GuardedWGPU,
+    inputs: Sequence[np.ndarray],
     min_storage_bytes: int,
     n_out: int,
     expected: np.ndarray,
     label: str,
 ) -> None:
+    _check_uploaded_inputs(gpu_ctx, inputs, label)
     check.that(
         len(gpu_ctx.dispatches_log) == 1,
         f"{label}: expected exactly 1 GPU dispatch, got {len(gpu_ctx.dispatches_log)}",
@@ -187,11 +223,11 @@ def _check_gemv_gpu_work(
     threads = _wgsl_workgroup_threads(code)
     check.that(
         bool(
-            _WORKGROUP_VAR_RE.search(code)
+            _WORKGROUP_ARRAY_RE.search(code)
             and _BARRIER_RE.search(code)
             and (threads is None or threads > 1)
         ),
-        f"{label}: WGSL shader must reduce along K in var<workgroup> using workgroupBarrier() and workgroup size > 1",
+        f"{label}: WGSL shader must reduce along K in var<workgroup> arrays using workgroupBarrier() and workgroup size > 1",
     )
 
 
@@ -231,6 +267,9 @@ def pack_validation_cpu(ctx):
     empty = ctx.solution.pack_int4_weights(np.empty((0, 16), dtype=np.uint8))
     check.shape(empty, (0, 2), label="empty rows")
     check.that(empty.dtype == np.uint32, f"expected uint32, got {empty.dtype}")
+    empty_k = ctx.solution.pack_int4_weights(np.empty((3, 0), dtype=np.uint8))
+    check.shape(empty_k, (3, 0), label="empty K=0")
+    check.that(empty_k.dtype == np.uint32, f"expected uint32 for K=0, got {empty_k.dtype}")
 
     check.raises(
         ValueError,
@@ -243,6 +282,18 @@ def pack_validation_cpu(ctx):
         ctx.solution.pack_int4_weights,
         np.array([[0, 1, 2, 3, 4, 5, 6, 16]], dtype=np.uint8),
         label="code > 15",
+    )
+    check.raises(
+        ValueError,
+        ctx.solution.pack_int4_weights,
+        np.array([[-1, 0, 1, 2, 3, 4, 5, 6]], dtype=np.int32),
+        label="negative code < 0",
+    )
+    check.raises(
+        ValueError,
+        ctx.solution.pack_int4_weights,
+        np.zeros((2, 8), dtype=np.float32),
+        label="float dtype",
     )
     check.raises(
         ValueError,
@@ -285,7 +336,7 @@ def worked_example_gpu(ctx):
         check.allclose(got, expected, rtol=1e-4, atol=1e-4, label="worked example GEMV")
         check.cost(gpu_ctx.counters, "dispatches", exactly=1, unit="dispatches")
         check.cost(gpu_ctx.counters, "buffers_allocated", at_most=5, unit="buffers")
-        _check_gemv_gpu_work(gpu_ctx, min_bytes, 2, expected, "worked example GEMV")
+        _check_gemv_gpu_work(gpu_ctx, [x, w_packed, scales, biases], min_bytes, 2, expected, "worked example GEMV")
 
 
 @case("varied matrix shapes and group sizes (16, 32, 64, 128) including K > 2048", requires="webgpu")
@@ -322,7 +373,7 @@ def gpu_varied_shapes_and_groups(ctx):
             check.allclose(got, expected, rtol=1e-4, atol=5e-4, label=f"GEMV ({n}, {k}, gs={gs})")
             check.cost(gpu_ctx.counters, "dispatches", exactly=1, unit="dispatches")
             check.cost(gpu_ctx.counters, "buffers_allocated", at_most=5, unit="buffers")
-            _check_gemv_gpu_work(gpu_ctx, min_bytes, n, expected, f"GEMV ({n}, {k}, gs={gs})")
+            _check_gemv_gpu_work(gpu_ctx, [x, w_packed, scales, biases], min_bytes, n, expected, f"GEMV ({n}, {k}, gs={gs})")
 
 
 @case("single dispatch and zero dequantized float weight buffer on 256x2048", requires="webgpu")
@@ -359,7 +410,7 @@ def gpu_no_dequant_buffer_cost(ctx):
             gpu_ctx.counters.peak_bytes < fp32_weight_bytes,
             f"peak GPU bytes ({gpu_ctx.counters.peak_bytes}) must stay strictly below a dequantized FP32 weight matrix ({fp32_weight_bytes})",
         )
-        _check_gemv_gpu_work(gpu_ctx, tight_bytes, n, expected, "GEMV (256, 2048)")
+        _check_gemv_gpu_work(gpu_ctx, [x, w_packed, scales, biases], tight_bytes, n, expected, "GEMV (256, 2048)")
 
 
 @case("empty inputs and validation in quantized_gemv_wgsl", requires="webgpu")
@@ -374,8 +425,17 @@ def gpu_empty_and_validation(ctx):
             group_size=64,
             ctx=gpu_ctx,
         )
+        y_zero_k = ctx.solution.quantized_gemv_wgsl(
+            np.empty(0, dtype=np.float32),
+            np.empty((3, 0), dtype=np.uint32),
+            np.empty((3, 0), dtype=np.float32),
+            np.empty((3, 0), dtype=np.float32),
+            group_size=8,
+            ctx=gpu_ctx,
+        )
         check_guard()
         check.shape(y_empty, (0,), label="empty N=0")
+        check.equal(y_zero_k, np.zeros(3, dtype=np.float32), label="empty K=0")
         check.cost(gpu_ctx.counters, "dispatches", exactly=0, unit="dispatches")
 
     check.raises(
@@ -407,4 +467,54 @@ def gpu_empty_and_validation(ctx):
         np.zeros((4, 4), dtype=np.float32),
         12,
         label="group_size not multiple of 8",
+    )
+    check.raises(
+        ValueError,
+        ctx.solution.quantized_gemv_wgsl,
+        np.ones(64, dtype=np.float32),
+        np.zeros((4, 8), dtype=np.int32),
+        np.ones((4, 1), dtype=np.float32),
+        np.zeros((4, 1), dtype=np.float32),
+        64,
+        label="non-uint32 w_packed",
+    )
+    check.raises(
+        ValueError,
+        ctx.solution.quantized_gemv_wgsl,
+        np.ones(64, dtype=np.float32),
+        np.zeros((4, 8), dtype=np.uint32),
+        np.ones((4, 1), dtype=np.float32),
+        np.zeros((4, 1), dtype=np.float32),
+        0,
+        label="group_size <= 0",
+    )
+    check.raises(
+        ValueError,
+        ctx.solution.quantized_gemv_wgsl,
+        np.ones(10, dtype=np.float32),
+        np.zeros((4, 1), dtype=np.uint32),
+        np.ones((4, 1), dtype=np.float32),
+        np.zeros((4, 1), dtype=np.float32),
+        8,
+        label="K % 8 != 0",
+    )
+    check.raises(
+        ValueError,
+        ctx.solution.quantized_gemv_wgsl,
+        np.ones(64, dtype=np.float32),
+        np.zeros((4, 4), dtype=np.uint32),
+        np.ones((4, 1), dtype=np.float32),
+        np.zeros((4, 1), dtype=np.float32),
+        64,
+        label="w_packed.shape[1] * 8 != K",
+    )
+    check.raises(
+        ValueError,
+        ctx.solution.quantized_gemv_wgsl,
+        np.ones(24, dtype=np.float32),
+        np.zeros((4, 3), dtype=np.uint32),
+        np.ones((4, 1), dtype=np.float32),
+        np.zeros((4, 1), dtype=np.float32),
+        16,
+        label="K % group_size != 0",
     )

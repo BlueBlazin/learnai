@@ -32,7 +32,6 @@ def swizzled_matmul_kernel(
     Launched on a 1-D grid of (cdiv(M, BLOCK_M) * cdiv(N, BLOCK_N),).
     """
     pid = tl.program_id(0)
-    # TODO: map pid to (pid_m, pid_n), loop over K in BLOCK_K tiles with tl.dot, store C.
     tl.store(c_ptr + pid * 0, 0.0, mask=False)
 
 

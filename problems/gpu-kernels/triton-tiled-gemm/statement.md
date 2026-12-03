@@ -105,7 +105,7 @@ After the loop, store `acc` into `C` with mask `(offs_m[:, None] < M) & (offs_n[
 - `tl.load(ptrs, mask=m, other=0.0)` reads elements where `m` is `True` and fills masked lanes with `0.0`.
 - `tl.dot(a_tile, b_tile, acc)` computes `a_tile @ b_tile + acc` on 2-D blocks whose dimensions are powers of two and at least 16.
 - `tl.store(ptrs, value, mask=m)` writes `value` where `m` is `True`.
-- `tl.cdiv(x, y)` computes ceiling division `(x + y - 1) // y` on the host.
+- `tl.cdiv(x, y)` computes ceiling division `(x + y - 1) // y` both on the host and inside `@tl.jit` kernels.
 
 ## Example
 

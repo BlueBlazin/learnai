@@ -127,8 +127,8 @@ fn main(
 
 ## Complexity
 
-`reg_gemm_grid` runs in $O(1)$ time. `register_gemm_wgsl` performs $2MNK$ FLOPs in one dispatch using 8 KB of shared memory per workgroup (`tile_a` + `tile_b`) and 16 float32 accumulator registers per thread, reducing global memory reads to $\frac{1}{32}MNK$ floats and shared-memory reads to $MNK$ floats.
+`reg_gemm_grid` runs in $O(1)$ time. `register_gemm_wgsl` performs $2MNK$ FLOPs in one dispatch using 8 KB of shared memory per workgroup (`tile_a` + `tile_b`) and 16 float32 accumulator registers per thread, reducing global memory reads to $\frac{1}{32}MNK$ floats and shared-memory reads to $0.5 MNK$ floats.
 
 ## In the wild
 
-This `BM=64, BN=64, BK=16, TM=4, TN=4` outer-product register-blocking hierarchy is the core design of Simon Boehm's CUDA Matmul Kernels 5 and 6 (*2D Blocktiling + Vectorized `float4` Loads*) and WebGPU SGEMM kernels in `llama.cpp`, `mlc-llm`, and ONNX Runtime Web. On Apple M1 Max at `1024x1024x1024`, the vectorized `vec4<f32>` kernel reaches over 2.2 TFLOP/s (~1.0 ms), roughly 7x faster than `16x16` shared-memory tiled GEMM.
+This `BM=64, BN=64, BK=16, TM=4, TN=4` outer-product register-blocking hierarchy is the core design of Simon Boehm's CUDA Matmul Kernels 5 and 6 (*2D Blocktiling + Vectorized `float4` Loads*) and WebGPU SGEMM kernels in `llama.cpp`, `mlc-llm`, and ONNX Runtime Web. On Apple M1 Max at `1024x1024x1024`, the vectorized `vec4<f32>` kernel reaches 1.32-1.57 TFLOP/s (~1.37-1.63 ms), roughly 5-7x faster than `16x16` shared-memory tiled GEMM.

@@ -59,7 +59,11 @@ fn main(
     var o_acc: array<f32, 64>;
     for (var d: u32 = 0u; d < D; d = d + 1u) {
         o_acc[d] = 0.0;
-        q_reg[d] = select(0.0, Q[bh_off + q_row * D + d], q_row < S);
+        if (q_row < S) {
+            q_reg[d] = Q[bh_off + q_row * D + d];
+        } else {
+            q_reg[d] = 0.0;
+        }
     }
 
     var m_i: f32 = -3.402823466e+38;

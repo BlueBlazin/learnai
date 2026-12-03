@@ -1163,8 +1163,8 @@ math = types.SimpleNamespace(
 )
 
 
-def cdiv(x: int, y: int) -> int:
-    """``triton.cdiv``: ceiling division, for computing a grid."""
+def cdiv(x: Any, y: Any) -> Any:
+    """``triton.cdiv`` / ``tl.cdiv``: ceiling division on the host or inside ``@tl.jit``."""
     return (x + y - 1) // y
 
 
@@ -1182,7 +1182,7 @@ LANGUAGE = frozenset({
     "program_id", "num_programs", "arange", "full", "zeros", "zeros_like", "cast", "where",
     "sum", "max", "min", "maximum", "minimum", "clamp", "abs", "sqrt", "rsqrt", "exp", "exp2",
     "log", "log2", "sigmoid", "sin", "cos", "tanh", "dot", "trans", "reshape", "broadcast_to",
-    "math", "load", "store", "static_range",
+    "math", "load", "store", "static_range", "cdiv",
 })  # fmt: skip
 #: Attributes and methods a kernel may use on a block.
 _TENSOR_ATTRIBUTES = frozenset({

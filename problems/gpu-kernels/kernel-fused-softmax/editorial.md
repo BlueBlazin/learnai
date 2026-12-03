@@ -140,4 +140,4 @@ def fused_softmax_wgsl(x: np.ndarray, *, ctx: WGPUContext | None = None) -> np.n
 
 ## In the wild
 
-Maxim Milakov and Natalia Gimelshein (2018), *"Online normalizer calculation for softmax"*, introduced the associative `(m, d)` reduction to cut softmax HBM reads by a third. FlashAttention and FlashAttention-2 extend this exact monoid from scalar denominators to vector output accumulators `(m, l, O)` so attention never materializes the $S \times S$ score matrix.
+Maxim Milakov and Natalia Gimelshein (2018), *"Online normalizer calculation for softmax"* (arXiv:1805.02867), introduced the associative `(m, d)` reduction to cut softmax HBM reads by a third. FlashAttention and FlashAttention-2 extend this exact monoid from scalar denominators to vector output accumulators `(m, l, O)` so attention never materializes the $S \times S$ score matrix.

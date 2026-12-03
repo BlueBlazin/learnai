@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Sequence
 
@@ -12,14 +13,71 @@ from learnai.judge import case, check
 from learnai.kit import Guarded, check_guard, guard
 from learnai.kit.wgpukit import WGPUBuffer, WGPUContext
 
-_WORKGROUP_VAR_RE = re.compile(r"\bvar\s*<\s*workgroup\s*>")
+_WORKGROUP_ARRAY_RE = re.compile(r"\bvar\s*<\s*workgroup\s*>\s*[A-Za-z_]\w*\s*:\s*array\s*<")
 _BARRIER_RE = re.compile(r"\bworkgroupBarrier\s*\(\s*\)")
+_STORAGE_READ_RE = re.compile(r"\bvar\s*<\s*storage\s*,\s*read\s*>\s*([A-Za-z_]\w*)\s*:")
+_LOOP_START_RE = re.compile(r"\b(?:for|while)\s*\(|\bloop\s*\{")
 _WG_SIZE_RE = re.compile(
     r"@workgroup_size\s*\(\s*([^,)]+?)\s*(?:,\s*([^,)]+?)\s*)?(?:,\s*([^,)]+?)\s*)?,?\s*\)"
 )
 _CONST_INT_RE = re.compile(
     r"\b(?:const|override)\s+([A-Za-z_]\w*)\s*(?::\s*[ui]32\s*)?=\s*(\d+)[ui]?\s*;"
 )
+
+
+def _array_digest(arr: np.ndarray) -> str:
+    return hashlib.sha256(np.ascontiguousarray(arr).tobytes()).hexdigest()
+
+
+def _extract_brace_block(code: str, open_idx: int) -> tuple[str, int] | None:
+    if open_idx < 0 or open_idx >= len(code) or code[open_idx] != "{":
+        return None
+    depth = 0
+    for i in range(open_idx, len(code)):
+        ch = code[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return code[open_idx + 1 : i], i + 1
+    return None
+
+
+def _count_barrier_loops(code: str) -> int:
+    count = 0
+    pos = 0
+    while True:
+        m = _LOOP_START_RE.search(code, pos)
+        if not m:
+            break
+        if code[m.end() - 1] == "{":
+            brace_idx = m.end() - 1
+        else:
+            depth = 1
+            i = m.end()
+            while i < len(code) and depth > 0:
+                if code[i] == "(":
+                    depth += 1
+                elif code[i] == ")":
+                    depth -= 1
+                i += 1
+            brace_idx = code.find("{", i)
+        block = _extract_brace_block(code, brace_idx)
+        if block is None:
+            break
+        body, end_idx = block
+        if _BARRIER_RE.search(body):
+            count += 1
+        pos = end_idx
+    return count
+
+
+def _count_input_reads(code: str) -> int | None:
+    names = _STORAGE_READ_RE.findall(code)
+    if not names:
+        return None
+    return sum(len(re.findall(rf"\b{re.escape(name)}\s*\[", code)) for name in names)
 
 
 def _strip_wgsl_comments(wgsl: str) -> str:
@@ -87,6 +145,7 @@ class GuardedWGPU(Guarded, WGPUContext):
         "dispatches_log",
         "readback_bytes",
         "last_readback",
+        "uploaded_digests",
     }
 
     def __init__(self, device=None) -> None:
@@ -94,12 +153,19 @@ class GuardedWGPU(Guarded, WGPUContext):
         self.dispatches_log: list[dict[str, object]] = []
         self.readback_bytes: int = 0
         self.last_readback: np.ndarray | None = None
+        self.uploaded_digests: list[str] = []
 
     def reset_counters(self) -> None:
         super().reset_counters()
         self.dispatches_log.clear()
         self.readback_bytes = 0
         self.last_readback = None
+        self.uploaded_digests.clear()
+
+    def upload(self, arr, *, usage: int | None = None) -> WGPUBuffer:
+        np_arr = np.ascontiguousarray(np.asarray(arr))
+        self.uploaded_digests.append(_array_digest(np_arr))
+        return super().upload(np_arr, usage=usage)
 
     def dispatch(
         self,
@@ -129,13 +195,35 @@ class GuardedWGPU(Guarded, WGPUContext):
         return arr
 
 
+def _check_uploaded_inputs(
+    gpu_ctx: GuardedWGPU,
+    inputs: Sequence[np.ndarray],
+    label: str,
+) -> None:
+    allowed = {_array_digest(arr) for arr in inputs}
+    uploaded = gpu_ctx.uploaded_digests
+    check.that(bool(uploaded), f"{label}: expected test inputs to be uploaded to GPU memory")
+    foreign = [d for d in uploaded if d not in allowed]
+    check.that(
+        not foreign,
+        f"{label}: uploaded {len(foreign)} buffer(s) not matching any test input "
+        "(CPU-precomputed results cannot be uploaded to GPU)",
+    )
+    missing = [d for d in allowed if d not in uploaded]
+    check.that(
+        not missing,
+        f"{label}: {len(missing)} test input buffer(s) were not uploaded to GPU memory",
+    )
+
+
 def _check_softmax_gpu_work(
     gpu_ctx: GuardedWGPU,
-    rows: int,
-    cols: int,
+    x: np.ndarray,
     expected: np.ndarray,
     label: str,
 ) -> None:
+    rows, cols = x.shape
+    _check_uploaded_inputs(gpu_ctx, [x], label)
     nbytes = rows * cols * 4
     check.that(
         len(gpu_ctx.dispatches_log) == 1,
@@ -170,12 +258,20 @@ def _check_softmax_gpu_work(
     threads = _wgsl_workgroup_threads(code)
     check.that(
         bool(
-            _WORKGROUP_VAR_RE.search(code)
+            _WORKGROUP_ARRAY_RE.search(code)
             and _BARRIER_RE.search(code)
             and (threads is None or threads > 1)
         ),
-        f"{label}: WGSL shader must perform parallel shared-memory reduction using var<workgroup>, "
+        f"{label}: WGSL shader must perform parallel shared-memory reduction using var<workgroup> arrays, "
         "workgroupBarrier(), and workgroup size > 1",
+    )
+    barrier_loops = _count_barrier_loops(code)
+    input_reads = _count_input_reads(code)
+    check.that(
+        barrier_loops <= 1 and (input_reads is None or input_reads <= 2),
+        f"{label}: WGSL shader must use single-pass online softmax reduction "
+        f"(at most 1 shared-memory reduction loop and at most 2 global reads of input, "
+        f"found {barrier_loops} reduction loops and {input_reads} global input reads)",
     )
 
 
@@ -246,7 +342,7 @@ def worked_example_gpu(ctx):
         check.cost(gpu_ctx.counters, "dispatches", exactly=1, unit="dispatches")
         check.cost(gpu_ctx.counters, "readbacks", exactly=1, unit="readbacks")
         check.cost(gpu_ctx.counters, "buffers_allocated", at_most=2, unit="buffers")
-        _check_softmax_gpu_work(gpu_ctx, 2, 3, expected, "worked example softmax")
+        _check_softmax_gpu_work(gpu_ctx, x, expected, "worked example softmax")
 
 
 @case("arbitrary row lengths from 1 to 2048 match torch.softmax", requires="webgpu")
@@ -275,7 +371,7 @@ def gpu_varied_row_lengths(ctx):
             check.allclose(got, expected, rtol=1e-5, atol=1e-5, label=f"softmax ({rows}, {cols})")
             check.cost(gpu_ctx.counters, "dispatches", exactly=1, unit="dispatches")
             check.cost(gpu_ctx.counters, "buffers_allocated", at_most=2, unit="buffers")
-            _check_softmax_gpu_work(gpu_ctx, rows, cols, expected, f"softmax ({rows}, {cols})")
+            _check_softmax_gpu_work(gpu_ctx, x, expected, f"softmax ({rows}, {cols})")
 
 
 @case("extreme logits (+-1e4 and uniform -1e4 rows) stay finite and accurate", requires="webgpu")
@@ -298,7 +394,7 @@ def gpu_extreme_logits(ctx):
         check_guard()
         check.finite(got, label="extreme logits softmax")
         check.allclose(got, expected, rtol=1e-5, atol=1e-5, label="extreme logits softmax")
-        _check_softmax_gpu_work(gpu_ctx, 4, 4, expected, "extreme logits softmax")
+        _check_softmax_gpu_work(gpu_ctx, x, expected, "extreme logits softmax")
 
     # Long row (N=513) shifted by +1e4 and -1e4.
     long_x = np.vstack(
@@ -314,7 +410,7 @@ def gpu_extreme_logits(ctx):
         check_guard()
         check.finite(long_got, label="long extreme logits")
         check.allclose(long_got, long_expected, rtol=1e-5, atol=1e-5, label="long extreme logits")
-        _check_softmax_gpu_work(gpu_ctx, 2, 513, long_expected, "long extreme logits")
+        _check_softmax_gpu_work(gpu_ctx, long_x, long_expected, "long extreme logits")
 
 
 @case("single dispatch, single readback, and zero intermediate global buffers on 64x1024", requires="webgpu")
@@ -332,7 +428,7 @@ def gpu_single_dispatch_zero_scratch_cost(ctx):
         check.cost(gpu_ctx.counters, "readbacks", exactly=1, unit="readbacks")
         check.cost(gpu_ctx.counters, "buffers_allocated", at_most=2, unit="buffers")
         check.cost(gpu_ctx.counters, "bytes_allocated", at_most=2 * x.nbytes, unit="bytes")
-        _check_softmax_gpu_work(gpu_ctx, 64, 1024, expected, "softmax (64, 1024)")
+        _check_softmax_gpu_work(gpu_ctx, x, expected, "softmax (64, 1024)")
 
 
 @case("empty inputs and rank validation in fused_softmax_wgsl", requires="webgpu")

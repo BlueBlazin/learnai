@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Sequence
 
@@ -12,8 +13,37 @@ from learnai.judge import case, check
 from learnai.kit import Guarded, check_guard, guard
 from learnai.kit.wgpukit import WGPUBuffer, WGPUContext, compare_kernels
 
-_WORKGROUP_VAR_RE = re.compile(r"\bvar\s*<\s*workgroup\s*>")
+_WORKGROUP_ARRAY_RE = re.compile(r"\bvar\s*<\s*workgroup\s*>\s*[A-Za-z_]\w*\s*:\s*array\s*<([^;]+)>")
 _BARRIER_RE = re.compile(r"\bworkgroupBarrier\s*\(\s*\)")
+_CONST_INT_RE = re.compile(
+    r"\b(?:const|override)\s+([A-Za-z_]\w*)\s*(?::\s*[ui]32\s*)?=\s*(\d+)[ui]?\s*;"
+)
+
+
+def _array_digest(arr: np.ndarray) -> str:
+    return hashlib.sha256(np.ascontiguousarray(arr).tobytes()).hexdigest()
+
+
+def _workgroup_array_stats(code: str) -> tuple[int, int]:
+    consts = {m.group(1): int(m.group(2)) for m in _CONST_INT_RE.finditer(code)}
+    count = 0
+    total_floats = 0
+    for m in _WORKGROUP_ARRAY_RE.finditer(code):
+        count += 1
+        spec = m.group(1)
+        vec_scale = 4 if ("vec4<f32>" in spec or "vec4f" in spec) else 1
+        nums: list[int] = []
+        for tok in re.findall(r",\s*([A-Za-z_]\w*|\d+)[ui]?\s*>", spec + ">"):
+            if tok.isdigit():
+                nums.append(int(tok))
+            elif tok in consts:
+                nums.append(consts[tok])
+        if nums:
+            prod = vec_scale
+            for v in nums:
+                prod *= v
+            total_floats += prod
+    return count, total_floats
 
 
 def _strip_wgsl_comments(wgsl: str) -> str:
@@ -60,6 +90,7 @@ class GuardedWGPU(Guarded, WGPUContext):
         "dispatches_log",
         "readback_bytes",
         "last_readback",
+        "uploaded_digests",
     }
 
     def __init__(self, device=None, *, retain_buffers: bool = False) -> None:
@@ -68,12 +99,19 @@ class GuardedWGPU(Guarded, WGPUContext):
         self.dispatches_log: list[dict[str, object]] = []
         self.readback_bytes: int = 0
         self.last_readback: np.ndarray | None = None
+        self.uploaded_digests: list[str] = []
 
     def reset_counters(self) -> None:
         super().reset_counters()
         self.dispatches_log.clear()
         self.readback_bytes = 0
         self.last_readback = None
+        self.uploaded_digests.clear()
+
+    def upload(self, arr, *, usage: int | None = None) -> WGPUBuffer:
+        np_arr = np.ascontiguousarray(np.asarray(arr))
+        self.uploaded_digests.append(_array_digest(np_arr))
+        return super().upload(np_arr, usage=usage)
 
     def free(self, buf: WGPUBuffer) -> None:
         if self._retain_buffers:
@@ -120,14 +158,38 @@ class GuardedWGPU(Guarded, WGPUContext):
         return arr
 
 
+def _check_uploaded_inputs(
+    gpu_ctx: GuardedWGPU,
+    inputs: Sequence[np.ndarray],
+    label: str,
+) -> None:
+    allowed = {_array_digest(arr) for arr in inputs}
+    uploaded = gpu_ctx.uploaded_digests
+    check.that(bool(uploaded), f"{label}: expected test inputs to be uploaded to GPU memory")
+    foreign = [d for d in uploaded if d not in allowed]
+    check.that(
+        not foreign,
+        f"{label}: uploaded {len(foreign)} buffer(s) not matching any test input "
+        "(CPU-precomputed results cannot be uploaded to GPU)",
+    )
+    missing = [d for d in allowed if d not in uploaded]
+    check.that(
+        not missing,
+        f"{label}: {len(missing)} test input buffer(s) were not uploaded to GPU memory",
+    )
+
+
 def _check_tiled_gemm_gpu_work(
     gpu_ctx: GuardedWGPU,
-    m: int,
-    k: int,
-    n: int,
+    a: np.ndarray,
+    b: np.ndarray,
     expected: np.ndarray,
     label: str,
 ) -> None:
+    m, k = a.shape
+    _, n = b.shape
+    _check_uploaded_inputs(gpu_ctx, [a, b], label)
+    check.cost(gpu_ctx.counters, "buffers_allocated", at_most=3, unit="buffers")
     check.that(
         len(gpu_ctx.dispatches_log) == 1,
         f"{label}: expected exactly 1 GPU dispatch, got {len(gpu_ctx.dispatches_log)}",
@@ -158,9 +220,13 @@ def _check_tiled_gemm_gpu_work(
     check.allclose(rb_view, expected, rtol=1e-4, atol=1e-4, label=f"{label} GPU readback")
 
     code = _strip_wgsl_comments(str(rec["wgsl"]))
+    num_arrays, total_smem_floats = _workgroup_array_stats(code)
+    n_barriers = len(_BARRIER_RE.findall(code))
     check.that(
-        bool(_WORKGROUP_VAR_RE.search(code) and _BARRIER_RE.search(code)),
-        f"{label}: WGSL shader must stage tiles in var<workgroup> shared memory with workgroupBarrier()",
+        (num_arrays >= 2 or total_smem_floats >= 256) and n_barriers >= 2,
+        f"{label}: WGSL shader must stage tiles in var<workgroup> arrays (at least 2 arrays "
+        f"or >= 256 floats) with at least 2 workgroupBarrier() calls "
+        f"(found {num_arrays} arrays, {total_smem_floats} floats, {n_barriers} barriers)",
     )
     expected_wg = ((n + 15) // 16, (m + 15) // 16)
     wg = rec["workgroups"]
@@ -239,7 +305,7 @@ def worked_example_gpu(ctx):
         check.allclose(got, expected, rtol=1e-4, atol=1e-4, label="worked example GEMM")
         check.cost(gpu_ctx.counters, "dispatches", exactly=1, unit="dispatches")
         check.cost(gpu_ctx.counters, "readbacks", exactly=1, unit="readbacks")
-        _check_tiled_gemm_gpu_work(gpu_ctx, 2, 3, 4, expected, "worked example GEMM")
+        _check_tiled_gemm_gpu_work(gpu_ctx, a, b, expected, "worked example GEMM")
 
 
 @case("non-multiple rectangular shapes match torch.matmul", requires="webgpu")
@@ -267,7 +333,7 @@ def gpu_non_multiple_shapes(ctx):
             check.that(got.dtype == np.float32, f"expected float32, got {got.dtype}")
             check.that(got.flags["C_CONTIGUOUS"], f"GEMM ({m}, {k}, {n}): output must be C-contiguous")
             check.allclose(got, expected, rtol=1e-4, atol=1e-4, label=f"GEMM ({m}, {k}, {n})")
-            _check_tiled_gemm_gpu_work(gpu_ctx, m, k, n, expected, f"GEMM ({m}, {k}, {n})")
+            _check_tiled_gemm_gpu_work(gpu_ctx, a, b, expected, f"GEMM ({m}, {k}, {n})")
 
 
 @case("single GPU dispatch and readback on 65x73x129 GEMM", requires="webgpu")
@@ -284,7 +350,7 @@ def gpu_single_dispatch_cost(ctx):
         check.allclose(got, expected, rtol=1e-4, atol=1e-4, label="GEMM (65, 73, 129)")
         check.cost(gpu_ctx.counters, "dispatches", exactly=1, unit="dispatches")
         check.cost(gpu_ctx.counters, "readbacks", exactly=1, unit="readbacks")
-        _check_tiled_gemm_gpu_work(gpu_ctx, 65, 73, 129, expected, "GEMM (65, 73, 129)")
+        _check_tiled_gemm_gpu_work(gpu_ctx, a, b, expected, "GEMM (65, 73, 129)")
 
 
 @case("empty matrices and dimension validation in tiled_gemm_wgsl", requires="webgpu")
@@ -341,7 +407,7 @@ def gpu_tiled_gemm_speed(ctx):
         got = ctx.solution.tiled_gemm_wgsl(a.copy(), b.copy(), ctx=sol_ctx)
         check_guard()
         check.allclose(got, expected, rtol=1e-4, atol=1e-4, label="512x512 correctness")
-        _check_tiled_gemm_gpu_work(sol_ctx, n, n, n, expected, "512x512 speed check")
+        _check_tiled_gemm_gpu_work(sol_ctx, a, b, expected, "512x512 speed check")
 
         ctx.reference.tiled_gemm_wgsl(a.copy(), b.copy(), ctx=ref_ctx)
 

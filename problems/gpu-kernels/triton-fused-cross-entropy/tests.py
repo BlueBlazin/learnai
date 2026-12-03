@@ -281,6 +281,11 @@ def chunked_peak_memory_cost(ctx):
         max_off < limit_elems,
         f"kernel load offset {max_off} reached >= {limit_elems} (C * V); logits must be chunked",
     )
+    logits_param = next(iter(the_kernel(ctx).signature.parameters))
+    n_valid = int((t != -100).sum().item())
+    max_logits_loads = n_valid * (2 * tl.cdiv(v, 32) + 1)
+    logits_loads = tracker.loads_for(logits_param)
+    check.at_most("logits_tile_loads", logits_loads, max_logits_loads, unit="loads")
 
 
 # --------------------------------------------------------------------------------------
@@ -323,9 +328,12 @@ def direct_kernel_inplace_check(ctx):
             row_grad[targets[r]] -= 1.0
             want_dx[r] = (row_grad / n_valid).astype(np.float32)
 
-    tl.launch(kernel, (c,), logits, targets, losses, v, v, n_valid, -100, BLOCK_V=16)
+    with tl.TileLoadTracker() as tracker:
+        tl.launch(kernel, (c,), logits, targets, losses, v, v, n_valid, -100, BLOCK_V=16)
     check.allclose(losses, want_losses, rtol=1e-4, atol=1e-4, label=f"{KERNEL}.losses")
     check.allclose(logits, want_dx, rtol=1e-4, atol=1e-4, label=f"{KERNEL}.in_place_dX")
+    max_logits_loads = n_valid * (2 * tl.cdiv(v, 16) + 1)
+    check.at_most("direct_logits_loads", tracker.loads_for(logits), max_logits_loads, unit="loads")
 
 
 @case("custom ignore_index=0 with 80% ignored tokens and an all-ignored chunk")
