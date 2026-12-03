@@ -1,0 +1,421 @@
+# The lesson manifest of chain `forge`: which lesson owns each definition of forge.py.
+#
+#   id      the chain's id: the name of this directory, and `chain` in a lesson's problem.toml.
+#   module  the name the library is imported under; the library file is <module>.py.
+#
+# This chain powers three tracks in the `compilers-and-kernels` area (22 lessons):
+#   - Module 1: `compiler-ir`       (orders 10..80,   CPU only)
+#   - Module 2: `fusion-and-memory` (orders 90..150,  CPU only)
+#   - Module 3: `compiler-codegen`  (orders 160..220, lesson 160 CPU, lessons 170..220 WebGPU)
+#
+# Conventions:
+#   - Zero coupling to `dyad`, `nabla`, `backprop`, or `backends`.
+#   - `torch`, `nn`, `F`, `operator` are only referenced from lesson 20 (`forge-fx-lower`)
+#     onward, so `chain.py` prunes them automatically from lesson 10.
+#   - `wgpu`, `struct`, `time` are only referenced from lesson 170 (`forge-wgsl-elementwise`)
+#     onward, so `chain.py` prunes them automatically from all CPU lessons (10..160).
+#   - Zero `extends` / hand-off lines: every compiler pass operates cleanly on prior lessons'
+#     public data structures and functions.
+#   - Cross-lesson private helpers (kept with stable names across lessons):
+#       _eval_single_node_via_graph  forge-algebraic-simplify (given), used by lessons 100, 150
+#       _resolve_operand_view        forge-elementwise-fusion (given), used by lessons 110, 120
+#       _materialize_view_outputs    forge-elementwise-fusion (given), used by lesson 220
+#       _plan_from_clusters          forge-elementwise-fusion (given), used by lessons 110, 120, 220
+#       _reduction_axis_info         forge-reduction-fusion (given), used by lesson 180
+#       _create_forge_layouts        forge-wgsl-elementwise (given), used by lesson 200
+#       _wgsl_f32_literal            forge-wgsl-elementwise (given), used by lessons 180, 190
+#       _pad_uniform_u32s            forge-wgsl-elementwise (given), used by lessons 180, 190
+#       _view_axis_plan              forge-wgsl-elementwise (given), used by lessons 180, 190
+#       _dynamic_view_wgsl           forge-wgsl-elementwise (given), used by lessons 180, 190
+#       _pack_dynamic_view_u32s      forge-wgsl-elementwise (given), used by lessons 180, 190
+#       _params_struct_wgsl          forge-wgsl-elementwise (given), used by lessons 180, 190
+#       _ordered_external_operands   forge-wgsl-elementwise (given), used by lesson 180
+#       _wgsl_op_expr                forge-wgsl-elementwise (piece), used by lessons 180, 190
+
+id = "forge"
+module = "forge"
+
+# ---- Module 1: compiler-ir (orders 10..80, CPU) ----
+
+[[lesson]]
+id = "forge-ssa-ir"
+order = 10
+title = "Typed SSA Graph IR and Interpreter"
+pieces = [
+    "Graph.add_input",
+    "Graph.add_const",
+    "Graph.add_node",
+    "Graph.set_outputs",
+    "Graph.users",
+    "Graph.topo_sort",
+    "Graph.validate",
+    "eval_graph",
+]
+extends = []
+given = [
+    "DTYPE_SIZES",
+    "DTYPE_TO_NP",
+    "UNARY_OPS",
+    "BINARY_OPS",
+    "TERNARY_OPS",
+    "REDUCE_OPS",
+    "VIEW_OPS",
+    "ELEMENTWISE_OPS",
+    "ALL_OPS",
+    "GraphError",
+    "contiguous_strides",
+    "TensorType",
+    "Node",
+    "Graph",
+]
+
+[[lesson]]
+id = "forge-fx-lower"
+order = 20
+title = "Lowering `torch.fx` Graphs to SSA IR"
+pieces = [
+    "_lower_fx_linear",
+    "_lower_fx_softmax",
+    "_lower_fx_getitem",
+    "from_fx",
+]
+extends = []
+given = [
+    "_FX_UNARY_FUNCS",
+    "_FX_BINARY_FUNCS",
+    "_torch_dtype_to_str",
+]
+
+[[lesson]]
+id = "forge-shape-inference"
+order = 30
+title = "Shape, Stride, and Dtype Inference"
+pieces = [
+    "promote_dtype",
+    "broadcast_shapes",
+    "infer_matmul_shape",
+    "infer_reduce_shape",
+    "infer_view_type",
+    "infer_types",
+]
+extends = []
+given = [
+    "ShapeError",
+    "_DTYPE_RANK",
+    "_RANK_TO_DTYPE",
+]
+
+[[lesson]]
+id = "forge-dce-cse"
+order = 40
+title = "Dead-Code and Common Subexpression Elimination"
+pieces = [
+    "replace_all_uses",
+    "eliminate_dead_code",
+    "_cse_key",
+    "eliminate_common_subexpressions",
+]
+extends = []
+given = [
+    "COMMUTATIVE_OPS",
+    "_const_key",
+]
+
+[[lesson]]
+id = "forge-algebraic-simplify"
+order = 50
+title = "Constant Folding and Algebraic Rewrites"
+pieces = [
+    "fold_constants",
+    "_simplify_once",
+    "simplify_algebra",
+]
+extends = []
+given = [
+    "_is_scalar_const",
+    "_eval_single_node_via_graph",
+]
+
+[[lesson]]
+id = "forge-view-folding"
+order = 60
+title = "View Chains, Stride Folding, and Contiguity"
+pieces = [
+    "ViewDescriptor.is_contiguous",
+    "ViewDescriptor.coalesce_axes",
+    "ViewDescriptor.compose_permute",
+    "ViewDescriptor.compose_slice",
+    "ViewDescriptor.compose_expand",
+    "ViewDescriptor.try_compose_reshape",
+    "fold_views",
+]
+extends = []
+given = [
+    "ViewDescriptor",
+]
+
+[[lesson]]
+id = "forge-symbolic-shapes"
+order = 70
+title = "Symbolic Dimensions and Specialization Guards"
+pieces = [
+    "SymDim.eval",
+    "SymDim.__add__",
+    "SymDim.__mul__",
+    "ShapeEnv.bind_dim",
+    "ShapeEnv.bind_shape",
+    "ShapeEnv.require_equal",
+    "infer_symbolic_shapes",
+    "check_guards",
+]
+extends = []
+given = [
+    "Guard",
+    "SymDim",
+    "ShapeEnv",
+]
+
+[[lesson]]
+id = "forge-mincut-partition"
+order = 80
+title = "Joint Forward-Backward Min-Cut Partitioning"
+pieces = [
+    "edmonds_karp",
+    "_find_tangent_closure",
+    "_node_save_cost",
+    "_build_partition_flow_graph",
+    "mincut_partition",
+]
+extends = []
+given = []
+
+# ---- Module 2: fusion-and-memory (orders 90..150, CPU) ----
+
+[[lesson]]
+id = "forge-fusion-legality"
+order = 90
+title = "Cycle-Free Fusion Legality"
+pieces = [
+    "ReachabilityMap.from_graph",
+    "ReachabilityMap.is_reachable",
+    "can_fuse_clusters",
+    "check_partition_acyclic",
+]
+extends = []
+given = [
+    "ReachabilityMap",
+]
+
+[[lesson]]
+id = "forge-elementwise-fusion"
+order = 100
+title = "Elementwise Chain and Multi-Output Fusion"
+pieces = [
+    "_toposort_clusters",
+    "_build_kernel_from_cluster",
+    "eval_plan",
+    "fuse_elementwise",
+]
+extends = []
+given = [
+    "FusedKernel",
+    "KernelPlan",
+    "_resolve_operand_view",
+    "_materialize_view_outputs",
+    "_plan_from_clusters",
+]
+
+[[lesson]]
+id = "forge-reduction-fusion"
+order = 110
+title = "Prologue and Epilogue Reduction Fusion"
+pieces = [
+    "_reduction_outer_shape",
+    "_can_fuse_into_reduction",
+    "fuse_reductions",
+]
+extends = []
+given = [
+    "_reduction_axis_info",
+]
+
+[[lesson]]
+id = "forge-matmul-epilogue"
+order = 120
+title = "Matmul Epilogue Fusion and Cluster Scheduling"
+pieces = [
+    "_can_fuse_matmul_epilogue",
+    "fuse_matmul_epilogues",
+    "build_fused_plan",
+    "schedule_kernels",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "forge-liveness"
+order = 130
+title = "Buffer Liveness and Aliasing Analysis"
+pieces = [
+    "resolve_buffer_root",
+    "compute_liveness",
+    "peak_live_bytes",
+]
+extends = []
+given = [
+    "LiveInterval",
+]
+
+[[lesson]]
+id = "forge-memory-planner"
+order = 140
+title = "Static Arena Memory Planning"
+pieces = [
+    "align_up",
+    "intervals_overlap",
+    "plan_arena",
+    "verify_arena_plan",
+]
+extends = []
+given = [
+    "ArenaPlan",
+]
+
+[[lesson]]
+id = "forge-rematerialization"
+order = 150
+title = "Budgeted Rematerialization Scheduling"
+pieces = [
+    "estimate_op_flops",
+    "verify_remat_schedule",
+    "eval_remat_schedule",
+    "schedule_with_budget",
+]
+extends = []
+given = [
+    "MemoryBudgetError",
+    "RematStep",
+]
+
+# ---- Module 3: compiler-codegen (orders 160..220; 160 CPU, 170..220 WebGPU) ----
+
+[[lesson]]
+id = "forge-index-lowering"
+order = 160
+title = "Affine Index Expression Lowering"
+pieces = [
+    "lower_broadcast_view",
+    "lower_index_expr",
+    "eval_index_expr",
+]
+extends = []
+given = []
+
+[[lesson]]
+id = "forge-wgsl-elementwise"
+order = 170
+title = "Codegen for Fused Elementwise Kernels"
+pieces = [
+    "_wgsl_op_expr",
+    "emit_elementwise_wgsl",
+    "pack_elementwise_params",
+    "run_wgsl_kernel",
+]
+extends = []
+given = [
+    "_WGSL_WORKGROUP_SIZE",
+    "_WGSL_MATH_HELPERS",
+    "_WGPU_DEVICE_CACHE",
+    "get_wgpu_device",
+    "_create_forge_layouts",
+    "_wgsl_f32_literal",
+    "_pad_uniform_u32s",
+    "_view_axis_plan",
+    "_dynamic_view_wgsl",
+    "_pack_dynamic_view_u32s",
+    "_params_struct_wgsl",
+    "_ordered_external_operands",
+]
+
+[[lesson]]
+id = "forge-wgsl-reduction"
+order = 180
+title = "Codegen for Fused Reduction Kernels"
+pieces = [
+    "_partition_reduction_kernel",
+    "emit_reduction_wgsl",
+    "pack_reduction_params",
+]
+extends = []
+given = [
+    "_WGSL_REDUCE_WG",
+]
+
+[[lesson]]
+id = "forge-wgsl-matmul"
+order = 190
+title = "Codegen for Tiled Matmul with Fused Epilogue"
+pieces = [
+    "_extract_matmul_and_epilogue",
+    "emit_matmul_wgsl",
+    "pack_matmul_params",
+]
+extends = []
+given = [
+    "_WGSL_TILE",
+    "_matmul_geometry",
+]
+
+[[lesson]]
+id = "forge-arena-runtime"
+order = 200
+title = "Static Arena Execution and Pipeline Caching"
+pieces = [
+    "ArenaRuntime.get_pipeline",
+    "ArenaRuntime.compile_plan",
+    "ArenaRuntime.run",
+    "ArenaRuntime.benchmark",
+]
+extends = []
+given = [
+    "RuntimeStats",
+    "CompiledGraph",
+    "_emit_kernel_wgsl",
+    "_pack_kernel_params",
+    "ArenaRuntime",
+]
+
+[[lesson]]
+id = "forge-torch-compile"
+order = 210
+title = "A `torch.compile`-Style Decorator with Guards"
+pieces = [
+    "optimize_graph",
+    "CompiledModule._compile_for_inputs",
+    "CompiledModule.__call__",
+    "compile",
+]
+extends = []
+given = [
+    "CompileStats",
+    "_CacheEntry",
+    "_respecialize_graph_shapes",
+    "CompiledModule",
+]
+
+[[lesson]]
+id = "forge-capstone-transformer"
+order = 220
+title = "Capstone: Compiling a Real Transformer Block"
+pieces = [
+    "build_eager_plan",
+    "build_transformer_block",
+    "compile_and_benchmark",
+]
+extends = []
+given = [
+    "RMSNorm",
+    "SwiGLUMLP",
+    "PreNormGQABlock",
+    "CapstoneReport",
+]
