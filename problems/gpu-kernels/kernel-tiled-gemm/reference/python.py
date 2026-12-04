@@ -19,8 +19,8 @@ struct Dims {
 @group(0) @binding(2) var<storage, read_write> c_buf: array<f32>;
 @group(0) @binding(3) var<uniform> dims: Dims;
 
-var<workgroup> tile_a: array<array<f32, 17>, 16>;
-var<workgroup> tile_b: array<array<f32, 17>, 16>;
+var<workgroup> tile_a: array<f32, 256>;
+var<workgroup> tile_b: array<f32, 256>;
 
 @compute @workgroup_size(16, 16, 1)
 fn main(
@@ -38,20 +38,20 @@ fn main(
         let b_row: u32 = t * 16u + lid.y;
 
         if (row < dims.m && a_col < dims.k) {
-            tile_a[lid.y][lid.x] = a_buf[row * dims.k + a_col];
+            tile_a[lid.y * 16u + lid.x] = a_buf[row * dims.k + a_col];
         } else {
-            tile_a[lid.y][lid.x] = 0.0;
+            tile_a[lid.y * 16u + lid.x] = 0.0;
         }
         if (b_row < dims.k && col < dims.n) {
-            tile_b[lid.y][lid.x] = b_buf[b_row * dims.n + col];
+            tile_b[lid.y * 16u + lid.x] = b_buf[b_row * dims.n + col];
         } else {
-            tile_b[lid.y][lid.x] = 0.0;
+            tile_b[lid.y * 16u + lid.x] = 0.0;
         }
 
         workgroupBarrier();
 
         for (var i: u32 = 0u; i < 16u; i = i + 1u) {
-            acc = acc + tile_a[lid.y][i] * tile_b[i][lid.x];
+            acc = fma(tile_a[lid.y * 16u + i], tile_b[i * 16u + lid.x], acc);
         }
 
         workgroupBarrier();
