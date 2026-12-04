@@ -1,0 +1,14 @@
+id = "forge-capstone-transformer"
+title = "Capstone: Compiling a Real Transformer Block"
+track = "compiler-codegen"
+order = 70
+difficulty = "hard"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "cost", "speed"]
+tags = ["compiler", "capstone", "transformer", "gqa", "swiglu", "rmsnorm", "webgpu", "benchmark"]
+prerequisites = ["forge-torch-compile"]
+requires = "webgpu"
+entry = ["build_eager_plan", "build_transformer_block", "compile_and_benchmark"]
+time_limit_s = 20
+chain = "forge"

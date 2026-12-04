@@ -1,0 +1,14 @@
+id = "forge-arena-runtime"
+title = "Static Arena Execution and Pipeline Caching"
+track = "compiler-codegen"
+order = 50
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["compiler", "runtime", "webgpu", "wgpu", "arena", "pipeline-cache"]
+prerequisites = ["forge-wgsl-matmul"]
+requires = "webgpu"
+entry = ["ArenaRuntime"]
+time_limit_s = 10
+chain = "forge"
