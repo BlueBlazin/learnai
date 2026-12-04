@@ -5,18 +5,20 @@
 <h1 align="center">Learn AI</h1>
 
 Learn AI is a native desktop app for mastering LLM inference, frontier model
-architectures, and foundational ML systems from scratch through LeetCode-style practice
-problems. You write solutions in PyTorch, JAX, MLX, or plain Python, and a local judge
-runs them against public and hidden tests.
+architectures, foundational ML systems from scratch, and ML compilers and GPU kernels
+through LeetCode-style practice problems. You write solutions in PyTorch, JAX, MLX, or
+plain Python, and a local judge runs them against public and hidden tests.
 
-The catalog has 327 problems in 26 tracks across three areas: Inference and serving,
-Model architectures, and From Scratch (building a PyTorch-faithful strided tensor library,
+The catalog has 366 problems in 31 tracks across four areas: Inference and serving,
+Model architectures, From Scratch (building a PyTorch-faithful strided tensor library,
 manual backpropagation, a reverse-mode autodiff engine, and vectorized NumPy and WebGPU
-WGSL backends), with a core list of problems in each module. Catalog and cores:
-`docs/CURRICULUM.md`. Writing problems: `docs/PROBLEM_AUTHORING.md`. Producing and
-verifying a batch of problems: `docs/PROBLEM_PROCESS.md`.
+WGSL backends), and ML Compilers and GPU Kernels (building a standalone `torch.fx`-to-WGSL
+compiler alongside WGSL and Triton GPU kernels), with a core list of problems in each
+module. Catalog and cores: `docs/CURRICULUM.md`. Writing problems:
+`docs/PROBLEM_AUTHORING.md`. Producing and verifying a batch of problems:
+`docs/PROBLEM_PROCESS.md`.
 
-The Accomplishments screen shows 27 skills as a tree. A skill is a group of problems, and
+The Accomplishments screen shows 33 skills as a tree. A skill is a group of problems, and
 it is earned once each of them is solved and every skill it builds on is earned.
 
 Architecture and contracts: `docs/ARCHITECTURE.md`. Dependency versions: `docs/VERSIONS.md`.

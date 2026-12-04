@@ -5,7 +5,9 @@ each is authored. Sections 1 to 8 are the fifteen tracks of the "Inference and s
 area (213 problems); section 9 is the five tracks of the "Model architectures" area (24
 problems), added on 2026-11-21; section 10 is the `tensors` module (15 problems), added in
 front of the first area on 2026-11-27; section 11 is the five modules of the "From Scratch"
-area (75 lessons), completed on 2026-12-02. The catalog has 327 problems in 26 tracks.
+area (75 lessons), completed on 2026-12-02; section 12 is the five modules of the
+"ML Compilers and GPU Kernels" area (39 problems), completed on 2026-12-04. The catalog
+has 366 problems in 31 tracks.
 Authors write problems from this document, five at a time, without further coordination;
 if a spec here is ambiguous, fix the spec here first, then write the problem.
 
@@ -75,10 +77,13 @@ module of section 10 adds 15 (14 easy, 1 medium), for 252: 116 easy, 94 medium, 
 The five modules of the "From Scratch" area of section 11 add 75 lessons (7 easy, 58
 medium, 10 hard): `dyad` 30 (7 easy, 22 medium, 1 hard), `backprop-by-hand` 8 (7 medium,
 1 hard), `nabla` 15 (15 medium), `nabla-internals` 12 (9 medium, 3 hard), `dyad-backends`
-10 (5 medium, 5 hard). Across all 26 tracks the catalog has 327 problems: 123 easy, 152
-medium, 52 hard.
+10 (5 medium, 5 hard). The five modules of the "ML Compilers and GPU Kernels" area of
+section 12 add 39 problems (3 easy, 26 medium, 10 hard): `compiler-ir` 8 (2 easy, 5
+medium, 1 hard), `fusion-and-memory` 7 (6 medium, 1 hard), `gpu-execution` 8 (1 easy, 6
+medium, 1 hard), `gpu-kernels` 9 (5 medium, 4 hard), `compiler-codegen` 7 (4 medium, 3
+hard). Across all 31 tracks the catalog has 366 problems: 126 easy, 178 medium, 62 hard.
 
-Difficulty split across the 213-problem table above: 43% easy, 39% medium, 18% hard (across all 327 problems: 38% easy, 46% medium, 16% hard). Each difficulty has three levels (`level` in `problem.toml`); how a problem is placed is in `docs/PROBLEM_AUTHORING.md` section 2. At the end of M2 the catalog has 81 problems. M3 is the 18 MLX problems plus 10 real-model problems in other tracks (two more real-model problems are inside the MLX track).
+Difficulty split across the 213-problem table above: 43% easy, 39% medium, 18% hard (across all 366 problems: 34% easy, 49% medium, 17% hard). Each difficulty has three levels (`level` in `problem.toml`); how a problem is placed is in `docs/PROBLEM_AUTHORING.md` section 2. At the end of M2 the catalog has 81 problems. M3 is the 18 MLX problems plus 10 real-model problems in other tracks (two more real-model problems are inside the MLX track).
 
 ## 2. Real models for milestone 3
 
@@ -2325,6 +2330,8 @@ Chain `forge`, lessons 16 to 22 (`frameworks = ["python"]`; lesson 16 `requires 
 **`forge-torch-compile`** — Implement `forge.compile(module)` wrapping a PyTorch `nn.Module`: traces via `from_fx`, records symbolic `ShapeEnv` guards, runs the full optimization + fusion + memory-planning + WGSL codegen pipeline, caches compiled artifacts per guard signature, hits the cache when runtime shapes satisfy existing guards (including dynamic batch/seq dims), and recompiles only on guard failure (such as `s == 1` vs `s >= 2`).
 
 **`forge-capstone-transformer`** — Compile a complete PyTorch pre-norm Transformer block (RMSNorm + GQA attention + SwiGLU MLP + residual adds) end-to-end with `forge.compile`. Judged on float32 numerical accuracy vs PyTorch 2.15, GPU dispatch reduction (>= 3x fewer dispatches than eager), static arena peak memory reduction (>= 30% vs naive allocation), zero recompilations on repeated calls with dynamic sequence length, and measurable GPU execution speedup over eager WGSL.
+
+**State on 2026-12-04 (built on `build-compilers-and-kernels`).** All five modules (39 problems: 22 chain `forge` lessons across `compiler-ir` 8, `fusion-and-memory` 7, and `compiler-codegen` 7; 17 standalone GPU problems across `gpu-execution` 8 and `gpu-kernels` 9), five module primers, three kit extensions (`gpumodel`, `wgpukit`, and `tritonshim` `tl.dot`/`tl.cdiv`/`TileLoadTracker`), six Accomplishments skills (rows 11 to 13, 33 skills total), and two interactive figures (`arena-planner`, `bank-conflicts`) are built, cold-reviewed, fixed, and validated. Scene banners for the five new modules are intentionally deferred in `AWAITING_SCENE` (`crates/core/tests/areas.rs`) until art is generated.
 
 ## Sources
 
