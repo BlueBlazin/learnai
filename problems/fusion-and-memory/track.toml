@@ -2,7 +2,8 @@ id = "fusion-and-memory"
 title = "Operator Fusion and Memory Planning"
 description = "Fuse elementwise chains, reductions, and matmul epilogues without introducing cycles, track view-aliased buffer liveness, pack activations into a static 256-byte-aligned arena, and schedule rematerialization under a memory budget."
 order = 420
-color = "#1e938a"
+scene = "banyan"
+color = "#1da595"
 core = [
     "forge-fusion-legality",
     "forge-elementwise-fusion",

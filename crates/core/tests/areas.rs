@@ -362,13 +362,7 @@ fn track_field_issues_survive_the_parse_cache() {
 }
 
 /// Modules that are listed in an area before their scenes exist.
-const AWAITING_SCENE: &[&str] = &[
-    "compiler-ir",
-    "fusion-and-memory",
-    "gpu-execution",
-    "gpu-kernels",
-    "compiler-codegen",
-];
+const AWAITING_SCENE: &[&str] = &[];
 
 #[test]
 fn the_shipped_content_loads_without_issues_and_every_area_module_is_dressed() {

@@ -1,6 +1,6 @@
 # Scene art
 
-Twenty-six illustrations, one per module, drawn as flat screenprints in one style.
+Thirty-one illustrations, one per module, drawn as flat screenprints in one style.
 Each area has its own series, a journey through one kind of landscape:
 
 - "Inference and serving" (scenes 0 to 15): the mountains, from a cabin door before
@@ -11,6 +11,11 @@ Each area has its own series, a journey through one kind of landscape:
   dusk, a campfire, colossi carved in a cliff, a canyon gate, land yachts on a
   dry lake. The owner chose these five from many candidates (2026-11-30), so
   they do not run from dawn to night as the other two series do.
+- "ML Compilers and GPU Kernels" (scenes 26 to 30): ancient cloud forest and
+  hidden stone, from a ravine bridge at dawn and a banyan gate through a stepped
+  pyramid and a stone chamber cavern to a sky temple above moonlit clouds. `ravine`
+  and `banyan` were generated in crimson and algorithmically ink-remapped to cobalt
+  blue and teal while keeping the three shared inks intact.
 
 A module names its scene by slug in its `track.toml`. The places set a mood and
 a color for each module; they do not depict the module's topic. A new area gets

@@ -102,5 +102,25 @@
   {
     "slug": "yachts",
     "accent": "#e9c411"
+  },
+  {
+    "slug": "ravine",
+    "accent": "#2578e0"
+  },
+  {
+    "slug": "banyan",
+    "accent": "#1da595"
+  },
+  {
+    "slug": "pyramid",
+    "accent": "#e98325"
+  },
+  {
+    "slug": "cavern",
+    "accent": "#c82f41"
+  },
+  {
+    "slug": "skytemple",
+    "accent": "#6b51d3"
   }
 ]
