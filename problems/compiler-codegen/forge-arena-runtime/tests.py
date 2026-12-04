@@ -215,6 +215,13 @@ def cpu_runtime_contract(ctx):
     check.equal(len(c1.pipelines), 3, label="worked example kernel count")
     check.equal(rt2.stats.pipelines_compiled, 2, label="worked example unique pipelines (fc1/fc2 share WGSL)")
     check.equal(rt2.stats.arena_allocations, 1, label="single static arena allocation")
+    check.equal(c1.weight_bytes, 8960, label="256-byte-aligned packed weight_bytes")
+    check.that(
+        all(off % 256 == 0 for off in c1.weight_offsets.values()),
+        f"every weight offset must be 256-byte aligned, got {c1.weight_offsets}",
+    )
+    check.equal(rt2.stats.arena_bytes, 7680, label="stats.arena_bytes recorded on compile_plan")
+    check.equal(rt2.stats.naive_bytes, 9216, label="stats.naive_bytes recorded on compile_plan")
     check.equal(c1.uniform_stride % 256, 0, label="uniform_stride aligned to 256 bytes")
     check.that(
         c1.uniform_stride >= 256,
@@ -290,8 +297,15 @@ def worked_example_gpu(ctx):
 
     check.equal(rt.stats.arena_allocations, 1, label="1 static arena allocation")
     check.equal(rt.stats.pipelines_compiled, 2, label="2 cached pipelines for 3 kernels")
+    check.equal(c1.weight_bytes, 8960, label="worked example weight_bytes")
+    check.that(
+        all(off % 256 == 0 for off in c1.weight_offsets.values()),
+        f"every weight offset must be 256-byte aligned, got {c1.weight_offsets}",
+    )
     check.equal(c1.arena_plan.total_bytes, 7680, label="worked example arena_bytes")
     check.equal(c1.arena_plan.naive_bytes, 9216, label="worked example naive_bytes")
+    check.equal(rt.stats.arena_bytes, 7680, label="rt.stats.arena_bytes")
+    check.equal(rt.stats.naive_bytes, 9216, label="rt.stats.naive_bytes")
     check.at_most("arena_allocations", rt.stats.arena_allocations, 1, unit="allocs")
     check.at_most("pipelines_compiled", rt.stats.pipelines_compiled, 2, unit="pipelines")
 

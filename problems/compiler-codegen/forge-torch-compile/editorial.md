@@ -35,7 +35,7 @@ Let $E$ be the number of distinct guard regimes (typically 1 or 2) and $G$ the n
 
 ## In the wild
 
-PyTorch 2.15's `torch.compile` uses this exact guarded-cache pattern in TorchDynamo. `GuardBuilder` and `CheckFunctionManager` (`torch/_dynamo/guards.py`) lower symbolic constraints produced by `ShapeEnv` (`torch/fx/experimental/symbolic_shapes.py`, lines 5913-6014, verified in `docs/research/compilers-and-kernels-technical.md` section 1.3) into fast compiled guard functions evaluated before dispatching cached artifacts. Just as in `forge`, `ShapeEnv` specializes `0` and `1` concretely and guards symbolic dimensions with `s >= 2`, so dynamic sequence lengths hit the compiled cache while `B == 1` triggers a specialized recompile.
+PyTorch 2.15's `torch.compile` uses this exact guarded-cache pattern in TorchDynamo. `GuardBuilder` and `CheckFunctionManager` (`torch/_dynamo/guards.py`) lower symbolic constraints produced by `ShapeEnv` (`torch/fx/experimental/symbolic_shapes.py`, lines 5913-6014) into fast compiled guard functions evaluated before dispatching cached artifacts. Just as in `forge`, `ShapeEnv` specializes `0` and `1` concretely and guards symbolic dimensions with `s >= 2`, so dynamic sequence lengths hit the compiled cache while `B == 1` triggers a specialized recompile.
 
 **The same.** Both `forge.compile` and TorchDynamo evaluate `ShapeEnv` guards on every call, reuse compiled kernels across dynamic extents that satisfy the guards, and trigger recompilation only on guard failure.
 

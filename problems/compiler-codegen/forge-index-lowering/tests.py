@@ -20,6 +20,14 @@ def _ref_storage_offset(view, linear_idx: int) -> int:
 def _verify_lowered_view(fg, view, linear_var: str = "idx", label: str = "view") -> str:
     expr = fg.lower_index_expr(view, linear_var)
     check.that(isinstance(expr, str) and len(expr) > 0, f"{label}: lower_index_expr must return a non-empty string")
+    check.that(
+        not re.search(r"(?<![A-Za-z0-9_])\d+(?![A-Za-z0-9_])", expr),
+        f"{label}: WGSL u32 integer literals must carry the 'u' suffix, got {expr!r}",
+    )
+    check.that(
+        not re.search(r"\*\s*1u?\b", expr),
+        f"{label}: unit-stride terms must omit '* 1u', got {expr!r}",
+    )
     for idx in range(view.numel):
         got = fg.eval_index_expr(expr, idx, linear_var)
         expected = _ref_storage_offset(view, idx)
@@ -114,8 +122,14 @@ def scalar_and_degenerate_views(ctx):
     # 0-D scalar view with offset
     v_scalar = fg.ViewDescriptor(offset=11, shape=(), strides=())
     e_scalar = fg.lower_index_expr(v_scalar, "flat_i")
+    check.equal(e_scalar, "11u", label="0-D scalar literal carries u suffix")
     check.equal(fg.eval_index_expr(e_scalar, 0, "flat_i"), 11, label="0-D scalar offset")
     check.that("flat_i" not in e_scalar, f"scalar view should not reference linear_var, got {e_scalar!r}")
+
+    # Empty view (numel == 0) with non-zero offset
+    v_empty = fg.ViewDescriptor(offset=5, shape=(0, 4), strides=(4, 1))
+    e_empty = fg.lower_index_expr(v_empty, "flat_i")
+    check.equal(e_empty, "5u", label="empty view returns offset literal with u suffix")
 
     # 1-element view with offset
     v_one = fg.ViewDescriptor(offset=9, shape=(1, 1, 1), strides=(4, 2, 1))
@@ -152,7 +166,7 @@ def eval_index_expr_safety(ctx):
     # Subtraction and custom variable name
     check.equal(fg.eval_index_expr("(pos - 2u) * 3u", 5, "pos"), 9, label="subtraction with custom var")
 
-    # Rejects unsafe or unsupported AST nodes with ValueError
+    # Rejects unsafe or unsupported AST nodes, booleans, and syntax errors with ValueError
     for bad in [
         "abs(idx)",
         "__import__('os')",
@@ -160,6 +174,11 @@ def eval_index_expr_safety(ctx):
         "idx << 1u",
         "other_var + 1u",
         "idx.bit_length()",
+        "True",
+        "False",
+        "idx + True",
+        "idx +",
+        "(idx * 2u",
     ]:
         check.raises(
             ValueError,

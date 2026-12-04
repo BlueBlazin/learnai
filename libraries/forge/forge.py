@@ -4778,12 +4778,19 @@ def eval_index_expr(expr: str, idx: int, linear_var: str = "idx") -> int:
         ValueError: If ``expr`` contains unsupported syntax or operations.
     """
     py_expr = re.sub(r"\b(\d+)u\b", r"\1", expr).replace("/", "//")
-    tree = ast.parse(py_expr, mode="eval")
+    try:
+        tree = ast.parse(py_expr, mode="eval")
+    except SyntaxError as exc:
+        raise ValueError(f"invalid index expression {expr!r}") from exc
 
     def _eval(node: ast.AST) -> int:
         if isinstance(node, ast.Expression):
             return _eval(node.body)
-        if isinstance(node, ast.Constant) and isinstance(node.value, int):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, int)
+            and not isinstance(node.value, bool)
+        ):
             return int(node.value)
         if isinstance(node, ast.Name) and node.id == linear_var:
             return int(idx)
@@ -6661,8 +6668,27 @@ def compile_and_benchmark(
         inp for inp in opt_graph.inputs if not opt_graph.nodes[inp].attrs.get("is_weight", False)
     )
     np_in = {input_name: np.ascontiguousarray(x.detach().cpu().numpy(), dtype=np.float32)}
-    _, eager_ms = eager_runtime.benchmark(eager_compiled, np_in, warmup=warmup, iters=iters)
-    _, fused_ms = compiled_mod.runtime.benchmark(fused_compiled, np_in, warmup=warmup, iters=iters)
+
+    # Warm up both runtimes before timing so GPU clocks stabilize equally for both paths.
+    if warmup > 0:
+        warm_iters = max(warmup, 25)
+        eager_runtime.benchmark(eager_compiled, np_in, warmup=0, iters=warm_iters)
+        compiled_mod.runtime.benchmark(fused_compiled, np_in, warmup=0, iters=warm_iters)
+
+    # Interleave alternating rounds and take medians so measurement is order-independent.
+    eager_samples: list[float] = []
+    fused_samples: list[float] = []
+    for round_idx in range(5):
+        if round_idx % 2 == 0:
+            _, ems = eager_runtime.benchmark(eager_compiled, np_in, warmup=0, iters=iters)
+            _, fms = compiled_mod.runtime.benchmark(fused_compiled, np_in, warmup=0, iters=iters)
+        else:
+            _, fms = compiled_mod.runtime.benchmark(fused_compiled, np_in, warmup=0, iters=iters)
+            _, ems = eager_runtime.benchmark(eager_compiled, np_in, warmup=0, iters=iters)
+        eager_samples.append(ems)
+        fused_samples.append(fms)
+    eager_ms = float(np.median(eager_samples))
+    fused_ms = float(np.median(fused_samples))
 
     # Verify dynamic sequence length hits guard cache with 0 shader recompilations
     pipelines_before = compiled_mod.runtime.stats.pipelines_compiled

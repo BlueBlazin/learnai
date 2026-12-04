@@ -104,8 +104,15 @@ def cpu_partition_wgsl_and_pack(ctx):
         f"reduction WGSL must call workgroupBarrier() after load and inside tree loop, found {wgsl_rms.count('workgroupBarrier()')}",
     )
     check.that(
-        bool(re.search(r"for\s*\([^;]*;\s*[^;]*<\s*params\.reduce_size", wgsl_rms)),
-        "reduction WGSL must use a strided for-loop over params.reduce_size",
+        bool(
+            re.search(
+                r"(?:for\s*\([^;]*;\s*[^;]*<\s*params\.reduce_size"
+                r"|while\s*\([^)]*<\s*params\.reduce_size"
+                r"|loop\s*\{(?:(?!workgroupBarrier)[\s\S])*?params\.reduce_size)",
+                wgsl_rms,
+            )
+        ),
+        "reduction WGSL must loop over params.reduce_size (for, while, or loop)",
     )
     check.raises(
         fg.GraphError,
@@ -131,14 +138,19 @@ def cpu_partition_wgsl_and_pack(ctx):
 
     wgsl_max = fg.emit_reduction_wgsl(plan_sm.kernels[0])
     max_main = wgsl_max.split("fn main")[1]
-    pre_loop = max_main.split("for")[0]
+    pre_loop = re.split(r"\b(?:for|while|loop)\b", max_main, maxsplit=1)[0]
     check.that(
-        not re.search(r"var\s+\w+\s*(?::\s*f32\s*)?=\s*0\.0\s*;", pre_loop),
-        "amax shader must initialize its accumulator to a large negative float, not 0.0",
+        not re.search(r"var\s+\w+\s*(?::\s*f32\s*)?=\s*(?:0(?:\.0*)?f?|f32\(\s*0(?:\.0*)?f?\s*\))\s*;", pre_loop),
+        "amax shader must initialize its accumulator to a large negative float or -inf, not 0.0",
     )
     check.that(
-        bool(re.search(r"var\s+\w+\s*(?::\s*f32\s*)?=\s*-\d", pre_loop)),
-        "amax shader accumulator must start with a negative float literal (e.g. -3.4028234e38)",
+        bool(
+            re.search(
+                r"var\s+\w+\s*(?::\s*f32\s*)?=\s*(?:-\d|-\.\d|f32\(\s*-|bitcast<f32>\(\s*(?:0x[fF]{2}800000u?|4286578688u?)\s*\))",
+                pre_loop,
+            )
+        ),
+        "amax shader accumulator must start with a negative float literal or -inf bitcast (e.g. -3.4028234e38 or bitcast<f32>(0xff800000u))",
     )
 
     wgsl_sum = fg.emit_reduction_wgsl(plan_sm.kernels[1])
@@ -161,6 +173,46 @@ def cpu_partition_wgsl_and_pack(ctx):
     check.equal(w_mid[:3], (2, 9, 5), label="non-last-axis (outer, reduce, inner)")
     check.equal(wg_mid, (10, 1, 1), label="non-last-axis workgroups == outer * inner == 10")
     check.at_most("workgroups_x", wg_mid[0], 10, unit="workgroups")
+
+    # 4. Multi-axis reduction raises GraphError in pack_reduction_params
+    g_multi = fg.Graph()
+    g_multi.add_input("x", (2, 3, 4))
+    g_multi.add_node("s", "sum", ("x",), {"dim": (0, 1), "keepdim": False})
+    g_multi.set_outputs(["s"])
+    k_multi = fg.fuse_reductions(g_multi).kernels[0]
+    check.raises(
+        fg.GraphError,
+        fg.pack_reduction_params,
+        k_multi,
+        {"x": 0, "s": 256},
+        label="pack_reduction_params rejects multi-axis reduction",
+    )
+
+    # 5. Scalar epilogue external operand and prologue node listed in kernel.outputs
+    g_sc = fg.Graph()
+    g_sc.add_input("x", (4, 32))
+    g_sc.add_input("bias", (4,))
+    g_sc.add_node("s", "sum", ("x",), {"dim": -1, "keepdim": False})
+    g_sc.add_node("out", "add", ("s", "bias"))
+    g_sc.set_outputs(["out"])
+    k_sc = fg.fuse_reductions(g_sc).kernels[0]
+    wgsl_sc = fg.emit_reduction_wgsl(k_sc)
+    p_sc, wg_sc = fg.pack_reduction_params(k_sc, {"x": 0, "bias": 512, "out": 768})
+    check.equal(wg_sc, (4, 1, 1), label="scalar_epi external operand grid")
+    check.equal(len(p_sc) % 16, 0, label="scalar_epi external operand params aligned")
+    check.that("s_in_" in wgsl_sc or "sin" in wgsl_sc or "row" in wgsl_sc, "scalar_epi must read external scalar operand")
+
+    g_pro = fg.Graph()
+    g_pro.add_input("x", (4, 32))
+    g_pro.add_node("sq", "mul", ("x", "x"))
+    g_pro.add_node("s", "sum", ("sq",), {"dim": -1, "keepdim": False})
+    g_pro.set_outputs(["sq", "s"])
+    k_pro = fg.fuse_reductions(g_pro).kernels[0]
+    wgsl_pro = fg.emit_reduction_wgsl(k_pro)
+    check.that(
+        "params.out0_off" in wgsl_pro and "params.out1_off" in wgsl_pro,
+        "prologue output + reduction output must emit both out0_off and out1_off stores",
+    )
 
 
 @case("worked example on GPU: fused RMSNorm (2, 3, 128) in 1 GPU dispatch", public=True, requires="webgpu")
@@ -309,3 +361,53 @@ def gpu_non_last_axis_and_full_reduce(ctx):
     got_mse = float(out2[ap2.offsets["mse"] // 4])
     expected_mse = float(np.mean(y * y))
     check.allclose(np.array([got_mse], dtype=np.float32), np.array([expected_mse], dtype=np.float32), rtol=1e-4, atol=1e-5, label="full reduction MSE")
+
+
+@case("GPU: scalar epilogue with external row bias and saved prologue output", requires="webgpu")
+def gpu_scalar_ext_and_prologue_output(ctx):
+    fg = ctx.solution
+
+    # 1. scalar_epi consuming an external scalar-shaped operand: sum(x, dim=-1) + bias_row
+    x = ctx.randn(4, 37)
+    bias_row = ctx.randn(4)
+    g1 = fg.Graph()
+    g1.add_input("x", x.shape)
+    g1.add_input("bias_row", bias_row.shape)
+    g1.add_node("s", "sum", ("x",), {"dim": -1, "keepdim": False})
+    g1.add_node("out", "add", ("s", "bias_row"))
+    g1.set_outputs(["out"])
+
+    plan1 = fg.fuse_reductions(g1)
+    check.equal(len(plan1.kernels), 1, label="sum + bias_row fuses into 1 reduction kernel")
+    k1 = plan1.kernels[0]
+    ap1 = fg.plan_arena(fg.compute_liveness(plan1), align=256)
+    wgsl1 = fg.emit_reduction_wgsl(k1)
+    p1, wg1 = fg.pack_reduction_params(k1, ap1.offsets)
+    arena1 = np.zeros(ap1.total_bytes // 4, dtype=np.float32)
+    arena1[ap1.offsets["x"] // 4 : ap1.offsets["x"] // 4 + x.size] = x.reshape(-1)
+    arena1[ap1.offsets["bias_row"] // 4 : ap1.offsets["bias_row"] // 4 + bias_row.size] = bias_row
+    out1 = fg.run_wgsl_kernel(wgsl1, arena1, np.zeros(4, dtype=np.float32), p1, wg1)
+    got1 = out1[ap1.offsets["out"] // 4 : ap1.offsets["out"] // 4 + 4]
+    check.allclose(got1, x.sum(axis=-1) + bias_row, rtol=1e-4, atol=1e-5, label="scalar_epi external bias_row")
+
+    # 2. Prologue node also listed in kernel.outputs
+    x2 = ctx.randn(3, 29)
+    g2 = fg.Graph()
+    g2.add_input("x", x2.shape)
+    g2.add_node("sq", "mul", ("x", "x"))
+    g2.add_node("s", "sum", ("sq",), {"dim": -1, "keepdim": False})
+    g2.set_outputs(["sq", "s"])
+
+    plan2 = fg.fuse_reductions(g2)
+    check.equal(len(plan2.kernels), 1, label="prologue output + sum fuses into 1 reduction kernel")
+    k2 = plan2.kernels[0]
+    ap2 = fg.plan_arena(fg.compute_liveness(plan2), align=256)
+    wgsl2 = fg.emit_reduction_wgsl(k2)
+    p2, wg2 = fg.pack_reduction_params(k2, ap2.offsets)
+    arena2 = np.zeros(ap2.total_bytes // 4, dtype=np.float32)
+    arena2[ap2.offsets["x"] // 4 : ap2.offsets["x"] // 4 + x2.size] = x2.reshape(-1)
+    out2 = fg.run_wgsl_kernel(wgsl2, arena2, np.zeros(4, dtype=np.float32), p2, wg2)
+    got_sq = out2[ap2.offsets["sq"] // 4 : ap2.offsets["sq"] // 4 + x2.size].reshape(x2.shape)
+    got_s = out2[ap2.offsets["s"] // 4 : ap2.offsets["s"] // 4 + 3]
+    check.allclose(got_sq, x2 * x2, rtol=1e-4, atol=1e-5, label="saved prologue sq output")
+    check.allclose(got_s, (x2 * x2).sum(axis=-1), rtol=1e-4, atol=1e-5, label="reduction sum output")

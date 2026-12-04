@@ -763,6 +763,11 @@ class Test16IndexLowering:
                     expected += coord * vd.strides[d]
                 assert forge.eval_index_expr(expr, idx, "idx") == expected
 
+    def test_eval_index_expr_rejects_bool_and_syntax_errors(self) -> None:
+        for bad in ("True", "False", "idx + True", "idx +", "(idx * 2u"):
+            with pytest.raises(ValueError):
+                forge.eval_index_expr(bad, 3, "idx")
+
 
 # ---- Lesson 170: forge-wgsl-elementwise -------------------------------------
 

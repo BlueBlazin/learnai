@@ -3,4 +3,12 @@ title = "Lowering and GPU Codegen"
 description = "Lower strided views, fused elementwise ops, reductions, and tiled matmul epilogues into WGSL compute shaders running on a single static GPU arena, culminating in a torch.compile-style decorator over a Transformer block."
 order = 450
 color = "#6a5acd"
-core = []
+core = [
+    "forge-index-lowering",
+    "forge-wgsl-elementwise",
+    "forge-wgsl-reduction",
+    "forge-wgsl-matmul",
+    "forge-arena-runtime",
+    "forge-torch-compile",
+    "forge-capstone-transformer",
+]

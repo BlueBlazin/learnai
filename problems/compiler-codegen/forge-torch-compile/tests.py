@@ -64,6 +64,8 @@ class _FakeGPUDevice:
     def __init__(self) -> None:
         self.queue = _FakeQueue()
         self._pipe_id = 0
+        self.buffer_creates = 0
+        self.bind_group_creates = 0
 
     def create_bind_group_layout(self, *, entries, label: str = ""):
         return ("bgl", list(entries))
@@ -79,15 +81,18 @@ class _FakeGPUDevice:
         return ("pipeline", self._pipe_id)
 
     def create_buffer(self, *, size: int, usage: int, label: str = "", **kwargs) -> _FakeBuffer:
+        self.buffer_creates += 1
         return _FakeBuffer(size, usage)
 
     def create_buffer_with_data(self, *, data, usage: int, label: str = "") -> _FakeBuffer:
+        self.buffer_creates += 1
         raw = memoryview(data).tobytes()
         buf = _FakeBuffer(len(raw), usage)
         buf.data[:] = raw
         return buf
 
     def create_bind_group(self, *, layout, entries, label: str = ""):
+        self.bind_group_creates += 1
         return ("bg", list(entries))
 
     def create_command_encoder(self, *, label: str = "") -> _FakeEncoder:
@@ -120,6 +125,11 @@ def cpu_optimize_graph(ctx):
     opt = fg.optimize_graph(g)
     check.equal(len(g.nodes), orig_count, label="optimize_graph must not mutate input graph")
     check.that("dead" not in opt.nodes, "optimize_graph must eliminate dead nodes (DCE)")
+    check.equal(
+        sum(1 for nd in opt.nodes.values() if nd.op == "silu"),
+        1,
+        label="optimize_graph must deduplicate identical silu nodes (CSE)",
+    )
     check.that(
         len(opt.nodes) <= orig_count - 4,
         f"optimize_graph should collapse CSE, DCE, and identity ops (orig {orig_count}, got {len(opt.nodes)})",
@@ -152,6 +162,20 @@ def cpu_optimize_graph(ctx):
         "optimize_graph(assume_finite=True) must fold x * 0 to a constant",
     )
 
+    # fold_views attaches 'view' and 'view_root' metadata to surviving permute nodes
+    g_perm = fg.Graph()
+    g_perm.add_input("x", (2, 3, 4))
+    g_perm.add_node("p", "permute", ("x",), {"dims": (0, 2, 1)})
+    g_perm.add_node("r", "relu", ("p",))
+    g_perm.set_outputs(["r"])
+    opt_perm = fg.optimize_graph(g_perm)
+    check.that(
+        "p" in opt_perm.nodes
+        and "view" in opt_perm.nodes["p"].attrs
+        and "view_root" in opt_perm.nodes["p"].attrs,
+        "optimize_graph must run fold_views and attach 'view' and 'view_root' metadata on surviving permute",
+    )
+
 
 @case("CPU: guard cache hits, dynamic respecialization, B==1 guard failure, weights and arena reuse", public=True)
 def cpu_guard_cache_and_reuse(ctx):
@@ -160,7 +184,8 @@ def cpu_guard_cache_and_reuse(ctx):
     fg = ctx.solution
     torch.manual_seed(8)
     mod = _SwiGLU().eval()
-    rt = fg.ArenaRuntime(device=_FakeGPUDevice())
+    dev = _FakeGPUDevice()
+    rt = fg.ArenaRuntime(device=dev)
     compiled = fg.compile(mod, runtime=rt)
     check.that(isinstance(compiled, fg.CompiledModule), "compile() must return a CompiledModule")
 
@@ -173,13 +198,28 @@ def cpu_guard_cache_and_reuse(ctx):
     check.equal(compiled.stats.guard_failures, 0, label="guard_failures after first call")
     pipes_1 = rt.stats.pipelines_compiled
     w_buf_1 = compiled.last_compiled.weights_buf
+    prev_compiled = compiled.last_compiled
+    prev_bufs = dev.buffer_creates
+    prev_bgs = dev.bind_group_creates
     check.equal(rt.stats.arena_allocations, 1, label="arena_allocations after first call")
+
+    # 1b. Exact-shape repeat call: must hit by_shape cache with 0 new buffers or bind groups
+    y1_rep = compiled(torch.randn(2, 8, 32))
+    check.equal(tuple(y1_rep.shape), (2, 8, 32), label="repeat output shape")
+    check.that(
+        compiled.last_compiled is prev_compiled,
+        "exact-shape repeat call must reuse cached CompiledGraph from by_shape",
+    )
+    check.equal(dev.buffer_creates, prev_bufs, label="0 new GPU buffers on exact-shape repeat")
+    check.equal(dev.bind_group_creates, prev_bgs, label="0 new bind groups on exact-shape repeat")
+    check.equal(compiled.stats.compiles, 1, label="no recompile on exact-shape repeat")
+    check.equal(compiled.stats.cache_hits, 1, label="cache_hit on exact-shape repeat")
 
     # 2. Larger dynamic shape (2, 32, 32): guard hit, 0 new shaders, weights reused, arena grows once
     y2 = compiled(torch.randn(2, 32, 32))
     check.equal(tuple(y2.shape), (2, 32, 32), label="dynamic output shape")
     check.equal(compiled.stats.compiles, 1, label="no recompile on guarded dynamic shape")
-    check.equal(compiled.stats.cache_hits, 1, label="cache_hit on dynamic shape")
+    check.equal(compiled.stats.cache_hits, 2, label="cache_hit on dynamic shape")
     check.equal(compiled.stats.guard_failures, 0, label="no guard failure on dynamic shape")
     check.equal(rt.stats.pipelines_compiled, pipes_1, label="0 new pipelines on dynamic shape")
     check.that(
@@ -191,7 +231,7 @@ def cpu_guard_cache_and_reuse(ctx):
     # 3. Intermediate dynamic shape (2, 16, 32): must reuse the grown arena_buf (still 2 allocs!)
     compiled(torch.randn(2, 16, 32))
     check.equal(compiled.stats.compiles, 1, label="still 1 compile on (2, 16, 32)")
-    check.equal(compiled.stats.cache_hits, 2, label="second cache hit")
+    check.equal(compiled.stats.cache_hits, 3, label="third cache hit")
     check.equal(
         rt.stats.arena_allocations,
         2,
@@ -203,6 +243,20 @@ def cpu_guard_cache_and_reuse(ctx):
     check.equal(tuple(y4.shape), (1, 16, 32), label="B==1 output shape")
     check.equal(compiled.stats.guard_failures, 1, label="guard_failure on B==1")
     check.equal(compiled.stats.compiles, 2, label="second compile for B==1 specialization")
+
+    # 5. compile(..., assume_finite=True) forwards assume_finite into optimize_graph
+    class _ReluPlusZero(nn.Module):
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            return F.relu(x) + x * 0.0
+
+    c_safe = fg.compile(_ReluPlusZero().eval(), runtime=fg.ArenaRuntime(device=_FakeGPUDevice()), assume_finite=False)
+    c_safe(torch.randn(2, 4))
+    c_fin = fg.compile(_ReluPlusZero().eval(), runtime=fg.ArenaRuntime(device=_FakeGPUDevice()), assume_finite=True)
+    c_fin(torch.randn(2, 4))
+    safe_ops = [nd.op for nd in c_safe.last_compiled.plan.graph.nodes.values()]
+    fin_ops = [nd.op for nd in c_fin.last_compiled.plan.graph.nodes.values()]
+    check.that("mul" in safe_ops, "compile(assume_finite=False) must keep x * 0.0")
+    check.that("mul" not in fin_ops, "compile(assume_finite=True) must fold x * 0.0 away")
 
 
 @case("worked example on GPU: SwiGLU (2,16,32) -> (3,24,32) guard hit -> (1,16,32) guard failure", public=True, requires="webgpu")

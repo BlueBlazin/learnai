@@ -113,9 +113,10 @@ def cpu_extract_wgsl_and_pack(ctx):
         "matmul WGSL must index A and B using dynamic strides (a_rs, a_cs, b_rs, b_cs)",
     )
     main_body = wgsl.split("fn main")[1]
+    zero_init_pat = r"=\s*(?:0(?:\.0*)?f?|f32\(\s*0(?:\.0*)?f?\s*\))\s*;"
     check.that(
-        len(re.findall(r"=\s*0\.0\s*;", main_body)) >= 3,
-        "tiled GEMM main must initialize acc = 0.0 and zero-pad out-of-bounds tile_a and tile_b loads",
+        len(re.findall(zero_init_pat, main_body)) >= 3,
+        "tiled GEMM main must initialize acc and zero-pad out-of-bounds tile_a and tile_b loads to float zero",
     )
     check.that(
         "forge_silu(" in main_body,
@@ -166,6 +167,32 @@ def cpu_extract_wgsl_and_pack(ctx):
     check.equal(len(p_4d) % 16, 0, label="4-D batched params 16-byte aligned")
     check.equal(wg_4d, (2, 2, 8), label="4-D batched grid gz == batch_count == 8")
     check.at_most("workgroups_z", wg_4d[2], 8, unit="workgroups")
+
+    # Weight A (is_weight=True) + multi-output epilogue + bool comparison output
+    g_wmb = fg.Graph()
+    g_wmb.add_input("a", (17, 19), is_weight=True)
+    g_wmb.add_input("b", (19, 15))
+    g_wmb.add_const("zero", 0.0)
+    g_wmb.add_node("mm", "matmul", ("a", "b"))
+    g_wmb.add_node("act", "relu", ("mm",))
+    g_wmb.add_node("pos", "gt", ("mm", "zero"))
+    g_wmb.set_outputs(["act", "pos"])
+    plan_wmb = fg.build_fused_plan(g_wmb)
+    check.equal(len(plan_wmb.kernels), 1, label="weight A + multi-output bool epilogue = 1 kernel")
+    k_wmb = plan_wmb.kernels[0]
+    wgsl_wmb = fg.emit_matmul_wgsl(k_wmb)
+    check.that(
+        "weights[a_base" in wgsl_wmb,
+        "matmul WGSL must load A from weights buffer when A is_weight=True",
+    )
+    check.that(
+        "params.out0_off" in wgsl_wmb and "params.out1_off" in wgsl_wmb,
+        "matmul WGSL must emit stores for all fused epilogue outputs (out0_off and out1_off)",
+    )
+    check.that(
+        "select(0.0, 1.0," in wgsl_wmb or "select(0.0f, 1.0f," in wgsl_wmb or "f32(" in wgsl_wmb,
+        "matmul WGSL must encode bool epilogue outputs to f32 (0.0/1.0)",
+    )
 
 
 @case("worked example on GPU: non-multiple (19x25 @ 25x21) + bias + silu + residual in 1 dispatch", public=True, requires="webgpu")
@@ -324,3 +351,39 @@ def gpu_3d_linear_flattened(ctx):
     got = out_arena[ap.offsets["out"] // 4 : ap.offsets["out"] // 4 + 2 * 7 * 29].reshape(2, 7, 29)
     expected = fg.eval_graph(g, {"x": x, "w": w, "b": b})[0]
     check.allclose(got, expected, rtol=1e-4, atol=1e-4, label="3-D flattened linear + tanh GPU output")
+
+
+@case("GPU: weight A, multi-output epilogue, and bool comparison output in 1 dispatch", requires="webgpu")
+def gpu_weight_a_multi_output_bool(ctx):
+    fg = ctx.solution
+    a = ctx.randn(17, 19, scale=0.5)
+    b = ctx.randn(19, 15, scale=0.5)
+
+    g = fg.Graph()
+    g.add_input("a", a.shape, is_weight=True)
+    g.add_input("b", b.shape)
+    g.add_const("zero", 0.0)
+    g.add_node("mm", "matmul", ("a", "b"))
+    g.add_node("act", "relu", ("mm",))
+    g.add_node("pos", "gt", ("mm", "zero"))
+    g.set_outputs(["act", "pos"])
+
+    plan = fg.build_fused_plan(g)
+    check.equal(len(plan.kernels), 1, label="weight A + relu + gt = 1 kernel")
+    k = plan.kernels[0]
+
+    # Use explicit 4-byte-per-element arena slots (WGSL arena stores bool outputs as f32 0.0/1.0).
+    offs = {"b": 0, "act": 2048, "pos": 4096}
+    wgsl = fg.emit_matmul_wgsl(k)
+    p_bytes, wg = fg.pack_matmul_params(k, offs, {"a": 0})
+    arena = np.zeros(1536, dtype=np.float32)
+    arena[offs["b"] // 4 : offs["b"] // 4 + b.size] = b.reshape(-1)
+    with _count_gpu_dispatches(fg) as dispatches:
+        out_arena = fg.run_wgsl_kernel(wgsl, arena, a.reshape(-1), p_bytes, wg)
+
+    check.equal(len(dispatches), 1, label="weight A + multi-output bool executes in 1 GPU dispatch")
+    got_act = out_arena[offs["act"] // 4 : offs["act"] // 4 + 17 * 15].reshape(17, 15)
+    got_pos = out_arena[offs["pos"] // 4 : offs["pos"] // 4 + 17 * 15].reshape(17, 15)
+    exp_act, exp_pos = fg.eval_graph(g, {"a": a, "b": b})
+    check.allclose(got_act, exp_act, rtol=1e-4, atol=1e-4, label="weight A matmul relu output")
+    check.allclose(got_pos, exp_pos.astype(np.float32), rtol=0.0, atol=0.0, label="weight A matmul bool gt output")

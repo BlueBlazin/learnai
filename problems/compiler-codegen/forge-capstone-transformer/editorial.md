@@ -37,7 +37,7 @@ On `PreNormGQABlock` (`dim=128, n_heads=4, n_kv_heads=2, hidden_dim=384, B=2, T=
 The full pipeline you built across `forge`'s 22 lessons corresponds directly to the four stages of PyTorch 2.15's `torch.compile` and OpenXLA:
 
 - **Capture and guards:** TorchDynamo (`torch/_dynamo/guards.py`: `GuardBuilder`, `CheckFunctionManager`) + `ShapeEnv` (`torch/fx/experimental/symbolic_shapes.py` `0`/`1` specialization).
-- **Joint partitioning and fusion legality:** AOTAutograd (`torch/_functorch/partitioners.py`: `min_cut_rematerialization_partition`), OpenXLA `HloReachabilityMap` (`xla/service/instruction_fusion.h`), and TorchInductor's `Scheduler.can_fuse` (`torch/_inductor/scheduler.py`).
+- **Joint partitioning and fusion legality:** AOTAutograd (`torch/_functorch/partitioners.py`: `min_cut_rematerialization_partition`), OpenXLA `HloReachabilityMap` (`xla/hlo/analysis/hlo_reachability.h`) and `InstructionFusion` (`xla/service/instruction_fusion.h`), and TorchInductor's `Scheduler.can_fuse` (`torch/_inductor/scheduler.py`).
 - **Static memory planning:** OpenXLA's `GlobalDecreasingSizeBestFitHeap` (`xla/service/heap_simulator/heap_simulator.h`) and TorchInductor's `CUDAGraphTreeManager` (`torch/_inductor/cudagraph_trees.py`).
 - **Codegen:** TorchInductor's `ModularIndexing` (`torch/utils/_sympy/functions.py`) and `TritonScheduling` / `TritonKernel` (`torch/_inductor/codegen/triton.py`).
 

@@ -210,37 +210,47 @@ def worked_example_gpu(ctx):
     )
 
 
-@case("GPU: comparisons, where (select order), and bool storage round-trip", requires="webgpu")
+@case("GPU: comparisons, where (select order), bool input/const, and bool storage round-trip", requires="webgpu")
 def gpu_comparisons_and_where(ctx):
-    # Catches swapped_where_select
+    # Catches swapped_where_select and missing bool input/const WGSL typing
     fg = ctx.solution
     g = fg.Graph()
     g.add_input("a", (3, 5))
     g.add_input("b", (3, 5))
+    g.add_input("mask", (3, 5), dtype="bool")
+    g.add_const("use_masked", True, dtype="bool")
     g.add_node("gt_ab", "gt", ("a", "b"))
     g.add_node("picked", "where", ("gt_ab", "a", "b"))
-    g.set_outputs(["picked", "gt_ab"])
+    g.add_node("masked", "where", ("mask", "picked", "b"))
+    g.add_node("final", "where", ("use_masked", "masked", "a"))
+    g.set_outputs(["picked", "gt_ab", "final"])
 
     plan = fg.fuse_elementwise(g)
     k = plan.kernels[0]
     wgsl = fg.emit_elementwise_wgsl(k)
-    offs = {"a": 0, "b": 256, "picked": 512, "gt_ab": 768}
+    offs = {"a": 0, "b": 256, "mask": 512, "picked": 768, "gt_ab": 1024, "final": 1280}
     p_bytes, wg = fg.pack_elementwise_params(k, offs)
 
     a = ctx.randn(3, 5)
     b = ctx.randn(3, 5)
-    arena = np.zeros(256, dtype=np.float32)
+    mask = a > 0.0
+    arena = np.zeros(384, dtype=np.float32)
     arena[:15] = a.reshape(-1)
     arena[64 : 64 + 15] = b.reshape(-1)
+    arena[128 : 128 + 15] = mask.astype(np.float32).reshape(-1)
 
     with _count_gpu_dispatches(fg) as dispatches:
         out_arena = fg.run_wgsl_kernel(wgsl, arena, np.zeros(0, dtype=np.float32), p_bytes, wg)
 
-    check.equal(len(dispatches), 1, label="single GPU dispatch for where + bool output")
-    picked_gpu = out_arena[128 : 128 + 15].reshape(3, 5)
-    mask_gpu = out_arena[192 : 192 + 15].reshape(3, 5)
-    check.allclose(picked_gpu, np.where(a > b, a, b), rtol=1e-5, atol=1e-6, label="where output")
+    check.equal(len(dispatches), 1, label="single GPU dispatch for where + bool input/const/output")
+    picked_gpu = out_arena[192 : 192 + 15].reshape(3, 5)
+    mask_gpu = out_arena[256 : 256 + 15].reshape(3, 5)
+    final_gpu = out_arena[320 : 320 + 15].reshape(3, 5)
+    expected_picked = np.where(a > b, a, b)
+    expected_final = np.where(mask, expected_picked, b)
+    check.allclose(picked_gpu, expected_picked, rtol=1e-5, atol=1e-6, label="where output")
     check.allclose(mask_gpu, (a > b).astype(np.float32), rtol=0.0, atol=0.0, label="bool output stored as 0.0/1.0")
+    check.allclose(final_gpu, expected_final, rtol=1e-5, atol=1e-6, label="bool input + bool const where output")
 
 
 @case("GPU: permuted, sliced, and broadcast strided views with extreme tanh values", requires="webgpu")

@@ -59,7 +59,7 @@ def _wgsl_op_expr(node: Node, expr_map: dict[str, str]) -> str:
     raise GraphError(f"unsupported WGSL elementwise op {op!r}")
 ```
 
-`emit_elementwise_wgsl` walks external operands, constants, internal SSA nodes, and outputs to emit the `Params` struct and `main` body; `pack_elementwise_params` packs the matching `u32` words and ceiling workgroup count; `run_wgsl_kernel` uploads the three buffers, compiles the pipeline with `_create_forge_layouts`, dispatches one compute pass, and reads back `arena_buf`.
+`emit_elementwise_wgsl` walks external operands, constants, internal SSA nodes, and outputs to emit the `Params` struct and `main` body. `pack_elementwise_params` packs the matching `u32` words and ceiling workgroup count. `run_wgsl_kernel` uploads the three buffers, compiles the pipeline with `_create_forge_layouts`, dispatches one compute pass, and reads back `arena_buf`.
 
 ## Common mistakes
 

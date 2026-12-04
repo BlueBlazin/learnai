@@ -4778,12 +4778,19 @@ def eval_index_expr(expr: str, idx: int, linear_var: str = "idx") -> int:
         ValueError: If ``expr`` contains unsupported syntax or operations.
     """
     py_expr = re.sub(r"\b(\d+)u\b", r"\1", expr).replace("/", "//")
-    tree = ast.parse(py_expr, mode="eval")
+    try:
+        tree = ast.parse(py_expr, mode="eval")
+    except SyntaxError as exc:
+        raise ValueError(f"invalid index expression {expr!r}") from exc
 
     def _eval(node: ast.AST) -> int:
         if isinstance(node, ast.Expression):
             return _eval(node.body)
-        if isinstance(node, ast.Constant) and isinstance(node.value, int):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, int)
+            and not isinstance(node.value, bool)
+        ):
             return int(node.value)
         if isinstance(node, ast.Name) and node.id == linear_var:
             return int(idx)

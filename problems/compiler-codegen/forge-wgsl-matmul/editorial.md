@@ -36,7 +36,7 @@ For a batched GEMM of `batch_count` slices of shape `(M, K) @ (K, N)`:
 
 ## In the wild
 
-Live benchmarks on `wgpu` 0.33.0 (Apple M1 Max, `docs/research/compilers-and-kernels-technical.md` section 4.3) showed `16x16` tiled WGSL GEMM reaching `314.6 GFLOP/s` (`1.70x` over naive `16x16` global loads) at `1024^3`, and 2-D `4x4` register-blocked `vec4<f32>` GEMM reaching `1,649.7 GFLOP/s` (`8.93x` over naive). Production ML compilers such as TorchInductor (`torch/_inductor/codegen/triton.py` matmul templates) and CUTLASS (epilogue visitor trees) separate the mainloop GEMM accumulator from an arbitrary fused epilogue DAG so bias, activation, masking, and residual adds never touch HBM between ops.
+Live benchmarks on `wgpu` 0.33.0 (Apple M1 Max) showed `16x16` tiled WGSL GEMM reaching `314.6 GFLOP/s` (`1.70x` over naive `16x16` global loads) at `1024^3`, and 2-D `4x4` register-blocked `vec4<f32>` GEMM reaching `1,649.7 GFLOP/s` (`8.93x` over naive). Production ML compilers such as TorchInductor (`torch/_inductor/codegen/triton.py` matmul templates) and CUTLASS (epilogue visitor trees) separate the mainloop GEMM accumulator from an arbitrary fused epilogue DAG so bias, activation, masking, and residual adds never touch HBM between ops.
 
 **The same.** Both `forge` and TorchInductor/CUTLASS keep the GEMM accumulator in thread registers, evaluate fused epilogue ops before the final store, and support strided/transposed operands without inserting copy kernels.
 

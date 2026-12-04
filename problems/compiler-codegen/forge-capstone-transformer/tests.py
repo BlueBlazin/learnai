@@ -48,6 +48,71 @@ def _record_gpu_passes(fg):
         dev.create_command_encoder = orig_cce
 
 
+def _measure_interleaved_ratio(fg, block, x, *, warmup: int, iters: int) -> float:
+    """Measure order-independent fused/eager latency ratio on the learner's compiled artifacts."""
+    compiled_mod = fg.compile(block)
+    compiled_mod(x)
+    fused_compiled = compiled_mod.last_compiled
+    raw_graph, weights = fg.from_fx(block, x)
+    opt_graph = fg.optimize_graph(raw_graph)
+    eager_plan = fg.build_eager_plan(opt_graph)
+    eager_runtime = fg.ArenaRuntime(device=compiled_mod.runtime.device)
+    eager_compiled = eager_runtime.compile_plan(eager_plan, weights)
+
+    input_name = next(
+        inp for inp in opt_graph.inputs if not opt_graph.nodes[inp].attrs.get("is_weight", False)
+    )
+    np_in = {input_name: np.ascontiguousarray(x.detach().cpu().numpy(), dtype=np.float32)}
+
+    warm_iters = max(warmup, 25)
+    eager_runtime.benchmark(eager_compiled, np_in, warmup=0, iters=warm_iters)
+    compiled_mod.runtime.benchmark(fused_compiled, np_in, warmup=0, iters=warm_iters)
+
+    eager_samples: list[float] = []
+    fused_samples: list[float] = []
+    for round_idx in range(5):
+        if round_idx % 2 == 0:
+            _, ems = eager_runtime.benchmark(eager_compiled, np_in, warmup=0, iters=iters)
+            _, fms = compiled_mod.runtime.benchmark(fused_compiled, np_in, warmup=0, iters=iters)
+        else:
+            _, fms = compiled_mod.runtime.benchmark(fused_compiled, np_in, warmup=0, iters=iters)
+            _, ems = eager_runtime.benchmark(eager_compiled, np_in, warmup=0, iters=iters)
+        eager_samples.append(ems)
+        fused_samples.append(fms)
+    return float(np.median(fused_samples)) / max(1e-9, float(np.median(eager_samples)))
+
+
+def _verify_reported_errors(fg, block, x, x_dyn, rep, label_prefix: str) -> None:
+    """Verify max_abs_err and dynamic_max_abs_err match real GPU vs PyTorch errors."""
+    with torch.no_grad():
+        ref = block(x)
+        dyn_ref = block(x_dyn)
+    cm = fg.compile(block)
+    gpu_out = cm(x)
+    dyn_gpu = cm(x_dyn)
+    true_err = float((gpu_out - ref).abs().max().item())
+    dyn_true_err = float((dyn_gpu - dyn_ref).abs().max().item())
+
+    check.that(
+        rep.max_abs_err >= 0.0 and rep.max_abs_err < 1e-4,
+        f"{label_prefix} max_abs_err {rep.max_abs_err:.2e} must be in [0, 1e-4)",
+    )
+    check.that(
+        rep.dynamic_max_abs_err >= 0.0 and rep.dynamic_max_abs_err < 1e-4,
+        f"{label_prefix} dynamic_max_abs_err {rep.dynamic_max_abs_err:.2e} must be in [0, 1e-4)",
+    )
+    tol = max(1e-8, 0.25 * true_err)
+    check.that(
+        abs(rep.max_abs_err - true_err) <= tol,
+        f"{label_prefix} max_abs_err ({rep.max_abs_err:.3e}) must match actual GPU vs PyTorch error ({true_err:.3e})",
+    )
+    dyn_tol = max(1e-8, 0.25 * dyn_true_err)
+    check.that(
+        abs(rep.dynamic_max_abs_err - dyn_true_err) <= dyn_tol,
+        f"{label_prefix} dynamic_max_abs_err ({rep.dynamic_max_abs_err:.3e}) must match actual error ({dyn_true_err:.3e})",
+    )
+
+
 @case("CPU: build_transformer_block determinism and build_eager_plan 1-op-per-kernel baseline", public=True)
 def cpu_block_and_eager_plan(ctx):
     # Catches eager_plan_fuses_ops, eager_plan_skips_view_materialize, block_ignores_seed
@@ -146,9 +211,8 @@ def worked_example_capstone_gpu(ctx):
         f"and eager ({20 * rep.eager_dispatches} dispatches) on GPU; saw passes {gpu_passes}",
     )
 
-    # Accuracy
-    check.that(rep.max_abs_err < 1e-4, f"max_abs_err {rep.max_abs_err:.2e} exceeds 1e-4")
-    check.that(rep.dynamic_max_abs_err < 1e-4, f"dynamic_max_abs_err {rep.dynamic_max_abs_err:.2e} exceeds 1e-4")
+    # Accuracy (verified against true GPU vs PyTorch discrepancy to reject hardcoded 0.0)
+    _verify_reported_errors(fg, block, x, x_dyn, rep, "worked example")
 
     # Dispatch reduction
     check.equal(rep.eager_dispatches, 58, label="eager_dispatches")
@@ -192,8 +256,18 @@ def worked_example_capstone_gpu(ctx):
         atol=1e-4,
         label="speedup formula (eager_ms / fused_ms)",
     )
-    check.at_most("fused_over_eager", rep.fused_ms / rep.eager_ms, 0.80, unit="x")
-    ctx.metric("gpu_speedup", rep.speedup, "x", higher_is_better=True)
+    ratio = rep.fused_ms / rep.eager_ms
+    if ratio > 0.80:
+        fused_pass = 20 * rep.fused_dispatches
+        eager_pass = 20 * rep.eager_dispatches
+        if gpu_passes.index(fused_pass) < gpu_passes.index(eager_pass) and gpu_passes.count(fused_pass) == 1:
+            check.that(
+                ratio <= 1.60,
+                f"reported fused_ms / eager_ms ({ratio:.3f}x) is too high even for cold-clock fused-first timing",
+            )
+            ratio = _measure_interleaved_ratio(fg, block, x, warmup=5, iters=20)
+    check.at_most("fused_over_eager", ratio, 0.80, unit="x")
+    ctx.metric("gpu_speedup", 1.0 / max(1e-9, ratio), "x", higher_is_better=True)
     ctx.metric("fused_ms", rep.fused_ms, "ms")
     ctx.metric("eager_ms", rep.eager_ms, "ms")
 
@@ -207,15 +281,34 @@ def gpu_full_transformer_benchmark(ctx):
     x = torch.randn(2, 64, 128, dtype=torch.float32)
     x_dyn = torch.randn(2, 96, 128, dtype=torch.float32)
 
-    rep = fg.compile_and_benchmark(block, x, x_dynamic=x_dyn, warmup=5, iters=25)
-    check.that(rep.max_abs_err < 1e-4, f"full block max_abs_err {rep.max_abs_err:.2e} >= 1e-4")
-    check.that(rep.dynamic_max_abs_err < 1e-4, f"full block dynamic_max_abs_err {rep.dynamic_max_abs_err:.2e} >= 1e-4")
+    with _record_gpu_passes(fg) as gpu_passes:
+        rep = fg.compile_and_benchmark(block, x, x_dynamic=x_dyn, warmup=5, iters=25)
+    fused_pass = 25 * rep.fused_dispatches
+    eager_pass = 25 * rep.eager_dispatches
+    check.that(
+        fused_pass in gpu_passes and eager_pass in gpu_passes,
+        f"full block compile_and_benchmark must time both fused ({fused_pass} dispatches) "
+        f"and eager ({eager_pass} dispatches) on GPU; saw passes {gpu_passes}",
+    )
+    _verify_reported_errors(fg, block, x, x_dyn, rep, "full block")
     check.that(rep.dispatch_reduction >= 3.0, f"full block dispatch_reduction {rep.dispatch_reduction:.2f}x < 3.0x")
     check.that(rep.arena_savings >= 0.30, f"full block arena_savings {rep.arena_savings:.2%} < 30%")
     check.equal(rep.pipelines_after_dynamic, rep.pipelines_before_dynamic, label="0 new shaders on T=64->96")
     check.equal(rep.compiles_after_dynamic, 1, label="1 compile after T=64->96")
-    check.at_most("fused_over_eager", rep.fused_ms / rep.eager_ms, 0.80, unit="x")
-    ctx.metric("gpu_speedup", rep.speedup, "x", higher_is_better=True)
+    check.that(rep.eager_ms > 0.0 and rep.fused_ms > 0.0, f"timings must be positive: eager={rep.eager_ms}, fused={rep.fused_ms}")
+    ratio = rep.fused_ms / rep.eager_ms
+    if (
+        ratio > 0.80
+        and gpu_passes.index(fused_pass) < gpu_passes.index(eager_pass)
+        and gpu_passes.count(fused_pass) == 1
+    ):
+        check.that(
+            ratio <= 1.60,
+            f"full block fused_ms / eager_ms ({ratio:.3f}x) is too high even for cold-clock fused-first timing",
+        )
+        ratio = _measure_interleaved_ratio(fg, block, x, warmup=5, iters=25)
+    check.at_most("fused_over_eager", ratio, 0.80, unit="x")
+    ctx.metric("gpu_speedup", 1.0 / max(1e-9, ratio), "x", higher_is_better=True)
 
     # Also verify x_dynamic=None defaults to doubling T with same B and hits guard cache
     x_small = torch.randn(2, 16, 128, dtype=torch.float32)

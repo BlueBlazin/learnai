@@ -22,13 +22,13 @@ Then coordinate $c_d = (\text{idx} \mathbin{//} \text{tail}_d) \bmod S_d$, match
 3. **Axis coalescing and dead-axis pruning.** Calling `view.coalesce_axes()` merges adjacent contiguous axes first. Any axis with `size <= 1` or `stride == 0` (from broadcasting) contributes nothing and is dropped. If every axis is dropped and `offset == 0`, return `"0u"`.
 4. **Boundary coordinate simplification.** For each surviving axis $d$:
    - If `head_d == 1` and `tail_d == 1`, `coord` is just `linear_var`.
-   - If `head_d == 1` (outermost surviving axis), `idx // tail_d` is already below `S_d`, so drop the `% S_d` and emit `(idx / tail_d u)`.
-   - If `tail_d == 1` (innermost axis), drop the division and emit `(idx % S_d u)`.
-   - Otherwise emit `((idx / tail_d u) % S_d u)`.
+   - If `head_d == 1` (outermost surviving axis), `idx // tail_d` is already below `S_d`, so drop the `% S_d` and emit `(idx / {tail_d}u)`.
+   - If `tail_d == 1` (innermost axis), drop the division and emit `(idx % {S_d}u)`.
+   - Otherwise emit `((idx / {tail_d}u) % {S_d}u)`.
    - Multiply by `stride_d` only when `stride_d != 1`.
 
 > [!CHECK A tensor of shape `(1, 4)` with strides `(4, 1)` is broadcast to `(3, 2, 4)`. What are its broadcast strides, and what simplified WGSL expression does `lower_index_expr` emit for `linear_var = "idx"`?]
-> Broadcasting prepends two stride-0 axes and turns size-1 axes into stride 0, giving shape `(3, 2, 4)` and strides `(0, 0, 1)`. Dropping both stride-0 axes leaves only the last axis (`size = 4`, `tail = 1`, `stride = 1`), so `lower_index_expr` emits `(idx % 4u)` with zero integer divisions.
+> Broadcasting prepends one stride-0 axis and turns the size-1 axis into stride 0, giving shape `(3, 2, 4)` and strides `(0, 0, 1)`. Dropping both stride-0 axes leaves only the last axis (`size = 4`, `tail = 1`, `stride = 1`), so `lower_index_expr` emits `(idx % 4u)` with zero integer divisions.
 
 ## Specification
 
