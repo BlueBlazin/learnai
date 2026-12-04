@@ -206,9 +206,9 @@ have no area around them. A module with no color falls back to the accent.
   outlines. Every scene shares off-white paper, blue-black ink, and steel blue,
   and adds one saturated ink of its own. There is one per module (`scene` in
   `track.toml`), and each area has its own series, a journey through one kind
-  of landscape: the fifteen of "Inference and serving" run through the
+  of landscape: the fifteen of "Inference and Serving" run through the
   mountains from a trailhead at dawn to a summit observatory at night, and the
-  five of "Model architectures" cross the sea from a harbor at dawn to a tall
+  five of "Model Architectures" cross the sea from a harbor at dawn to a tall
   ship under the moon. A new area gets a new landscape. All are empty
   landscapes except one: the CUDA module's deliberately shows a person, as an
   homage the owner asked for. It is the exception, not a direction. They were generated

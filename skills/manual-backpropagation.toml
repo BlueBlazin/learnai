@@ -2,7 +2,8 @@ id = "manual-backpropagation"
 title = "By Hand"
 name = "Manual Backpropagation"
 summary = "Gradients derived on paper, checked by finite differences, and unrolled through time to train an RNN and inspect an LSTM."
-color = "#d14e15"
+art = "cairn"
+color = "#d95b1e"
 requires = []
 problems = [
     "gradient-checker",

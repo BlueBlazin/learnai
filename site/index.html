@@ -73,16 +73,16 @@
 
       <section id="catalog">
         <div class="kicker">Catalog</div>
-        <h2>327 problems in 26 modules</h2>
+        <h2>366 problems in 31 modules</h2>
         <div class="counts">
-          <span><b>123</b> easy</span><span><b>152</b> medium</span
-          ><span><b>52</b> hard</span>
+          <span><b>126</b> easy</span><span><b>178</b> medium</span
+          ><span><b>62</b> hard</span>
           <span>PyTorch, JAX, MLX, or pure Python</span>
         </div>
 
         <div class="area" id="area-inference-and-serving">
           <div class="area-head">
-            <h3>Inference and serving</h3>
+            <h3>Inference and Serving</h3>
             <span>16 modules, 228 problems</span>
             <p>Everything between trained weights and a served answer: tokenizing, the forward pass, sampling, caching, quantization, and serving.</p>
           </div>
@@ -315,7 +315,7 @@
         </div>
         <div class="area" id="area-model-architectures">
           <div class="area-head">
-            <h3>Model architectures</h3>
+            <h3>Model Architectures</h3>
             <span>5 modules, 24 problems</span>
             <p>What changed inside open-weights models since 2024: recurrent and hybrid mixers, indexed and compressed attention, new block parts, built-in drafts and text diffusion, and one real hybrid model ported from its raw weights.</p>
           </div>
@@ -471,6 +471,85 @@
             </a>
           </div>
         </div>
+        <div class="area" id="area-compilers-and-kernels">
+          <div class="area-head">
+            <h3>ML Compilers and GPU Kernels</h3>
+            <span>5 modules, 39 problems</span>
+            <p>How tensor programs are lowered, fused, memory-planned, and compiled into fast GPU kernels: SSA graph IRs from torch.fx, cycle-free operator fusion, static arena planning, GPU memory hierarchy, WGSL and Triton ML kernels, and end-to-end shader codegen.</p>
+          </div>
+          <div class="tracks">
+            <a class="track" href="modules/compiler-ir/">
+              <img
+                src="assets/scenes/ravine.webp"
+                width="1584"
+                height="672"
+                loading="lazy"
+                alt=""
+              />
+              <div class="name">
+                <i style="background:#2578e0" aria-hidden="true"></i
+                >Graph IR and Optimization Passes
+              </div>
+              <div class="n">8 problems</div>
+            </a>
+            <a class="track" href="modules/fusion-and-memory/">
+              <img
+                src="assets/scenes/banyan.webp"
+                width="1584"
+                height="672"
+                loading="lazy"
+                alt=""
+              />
+              <div class="name">
+                <i style="background:#1da595" aria-hidden="true"></i
+                >Operator Fusion and Memory Planning
+              </div>
+              <div class="n">7 problems</div>
+            </a>
+            <a class="track" href="modules/gpu-execution/">
+              <img
+                src="assets/scenes/pyramid.webp"
+                width="1584"
+                height="672"
+                loading="lazy"
+                alt=""
+              />
+              <div class="name">
+                <i style="background:#e98325" aria-hidden="true"></i
+                >GPU Architecture and Execution Model
+              </div>
+              <div class="n">8 problems</div>
+            </a>
+            <a class="track" href="modules/gpu-kernels/">
+              <img
+                src="assets/scenes/cavern.webp"
+                width="1584"
+                height="672"
+                loading="lazy"
+                alt=""
+              />
+              <div class="name">
+                <i style="background:#c82f41" aria-hidden="true"></i
+                >High-Performance ML Kernels
+              </div>
+              <div class="n">9 problems</div>
+            </a>
+            <a class="track" href="modules/compiler-codegen/">
+              <img
+                src="assets/scenes/skytemple.webp"
+                width="1584"
+                height="672"
+                loading="lazy"
+                alt=""
+              />
+              <div class="name">
+                <i style="background:#6b51d3" aria-hidden="true"></i
+                >Lowering and GPU Codegen
+              </div>
+              <div class="n">7 problems</div>
+            </a>
+          </div>
+        </div>
       </section>
 
       <section id="problems">
@@ -561,10 +640,11 @@
           <div>
             <h3>GPU code</h3>
             <p>
-              MLX problems run on the Apple GPU, WebGPU lessons write WGSL
-              compute shaders that train your own autodiff engine on a local
-              GPU, and CUDA and Triton kernels check their logic on the CPU and
-              run the rest on a remote NVIDIA machine you add.
+              MLX problems run on the Apple GPU, cross-platform WebGPU lessons
+              write WGSL compute shaders for tiled GEMM, FlashAttention, and
+              your own ML compiler on any local GPU, and CUDA and Triton kernels
+              check their logic on the CPU and run the rest on a remote NVIDIA
+              machine you add.
             </p>
           </div>
           <div class="shot">

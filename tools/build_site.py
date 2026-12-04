@@ -377,10 +377,11 @@ def render_index(version: str, areas: list[AreaInfo]) -> str:
           <div>
             <h3>GPU code</h3>
             <p>
-              MLX problems run on the Apple GPU, WebGPU lessons write WGSL
-              compute shaders that train your own autodiff engine on a local
-              GPU, and CUDA and Triton kernels check their logic on the CPU and
-              run the rest on a remote NVIDIA machine you add.
+              MLX problems run on the Apple GPU, cross-platform WebGPU lessons
+              write WGSL compute shaders for tiled GEMM, FlashAttention, and
+              your own ML compiler on any local GPU, and CUDA and Triton kernels
+              check their logic on the CPU and run the rest on a remote NVIDIA
+              machine you add.
             </p>
           </div>
           <div class="shot">

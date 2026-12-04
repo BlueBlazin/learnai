@@ -3,9 +3,9 @@
 Thirty-one illustrations, one per module, drawn as flat screenprints in one style.
 Each area has its own series, a journey through one kind of landscape:
 
-- "Inference and serving" (scenes 0 to 15): the mountains, from a cabin door before
+- "Inference and Serving" (scenes 0 to 15): the mountains, from a cabin door before
   dawn and a trailhead at dawn to a summit observatory at night.
-- "Model architectures" (scenes 16 to 20): the sea, from a harbor at dawn to a
+- "Model Architectures" (scenes 16 to 20): the sea, from a harbor at dawn to a
   tall ship under the moon.
 - "From Scratch" (scenes 21 to 25): the desert. Balanced rock among spires at
   dusk, a campfire, colossi carved in a cliff, a canyon gate, land yachts on a

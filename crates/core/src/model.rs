@@ -1759,13 +1759,13 @@ mod tests {
     fn areas_match_the_contract() {
         let area = Area {
             id: "inference-and-serving".into(),
-            title: "Inference and serving".into(),
+            title: "Inference and Serving".into(),
             description: "One sentence.".into(),
             modules: vec!["foundations".into(), "tokenization".into()],
         };
         assert_eq!(
             json!(area),
-            json!({"id": "inference-and-serving", "title": "Inference and serving",
+            json!({"id": "inference-and-serving", "title": "Inference and Serving",
                    "description": "One sentence.",
                    "modules": ["foundations", "tokenization"]})
         );

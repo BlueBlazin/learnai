@@ -281,7 +281,7 @@ images; the front end maps it to one.
 
 ```toml
 id = "inference-and-serving"      # must equal the file stem
-title = "Inference and serving"
+title = "Inference and Serving"
 description = "One sentence."
 order = 10                                  # optional integer, default 0
 modules = ["foundations", "tokenization"]   # track ids, in order

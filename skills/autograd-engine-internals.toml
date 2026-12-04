@@ -2,7 +2,8 @@ id = "autograd-engine-internals"
 title = "Under the Hood"
 name = "Autograd Internals"
 summary = "Dependency-counted ready queues, graph lifetimes, no_grad and detach, in-place version counters, nabla.grad, and higher-order derivatives."
-color = "#6d35bc"
+art = "lantern"
+color = "#743ec8"
 requires = ["reverse-mode-autodiff"]
 problems = [
     "nabla-ready-queue",

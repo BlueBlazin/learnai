@@ -1,8 +1,8 @@
 # Learn AI curriculum
 
 The complete catalog plan: every problem Learn AI will ship, with the milestone in which
-each is authored. Sections 1 to 8 are the fifteen tracks of the "Inference and serving"
-area (213 problems); section 9 is the five tracks of the "Model architectures" area (24
+each is authored. Sections 1 to 8 are the fifteen tracks of the "Inference and Serving"
+area (213 problems); section 9 is the five tracks of the "Model Architectures" area (24
 problems), added on 2026-11-21; section 10 is the `tensors` module (15 problems), added in
 front of the first area on 2026-11-27; section 11 is the five modules of the "From Scratch"
 area (75 lessons), completed on 2026-12-02; section 12 is the five modules of the

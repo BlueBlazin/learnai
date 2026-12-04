@@ -2,7 +2,8 @@ id = "strided-views"
 title = "Flat Ground"
 name = "Strided Views"
 summary = "Flat storage underneath, and every view, slice, permutation, and window built from an offset, a shape, and strides."
-color = "#b92836"
+art = "survey"
+color = "#c83242"
 requires = []
 problems = [
     "dyad-device-memory",

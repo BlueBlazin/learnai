@@ -2,6 +2,7 @@ id = "reverse-mode-autodiff"
 title = "Trace It Back"
 name = "Reverse-Mode Autodiff"
 summary = "A dynamic computation graph over dyad tensors whose backward pass reproduces hand-derived RNN gradients from a forward pass alone."
+art = "tracks"
 color = "#ed674a"
 requires = ["manual-backpropagation"]
 problems = [

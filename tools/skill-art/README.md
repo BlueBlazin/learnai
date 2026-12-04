@@ -1,6 +1,6 @@
 # Skill art
 
-Eighteen graphics, one per skill of the Accomplishments screen, drawn as flat
+Thirty-three graphics, one per skill of the Accomplishments screen, drawn as flat
 screenprints in the style of the scenes (`tools/scene-art/`). Each shows the
 same traveler performing one action: setting out on a trail, looking through a
 spyglass, crossing a rope bridge. The action loosely echoes the skill and does

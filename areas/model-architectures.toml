@@ -1,5 +1,5 @@
 id = "model-architectures"
-title = "Model architectures"
+title = "Model Architectures"
 description = "What changed inside open-weights models since 2024: recurrent and hybrid mixers, indexed and compressed attention, new block parts, built-in drafts and text diffusion, and one real hybrid model ported from its raw weights."
 modules = [
     "recurrent-mixers",

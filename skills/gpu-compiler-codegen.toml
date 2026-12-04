@@ -2,7 +2,8 @@ id = "gpu-compiler-codegen"
 title = "The Forge"
 name = "End-to-End GPU Codegen"
 summary = "Lower fused graph plans to WGSL compute shaders executing over one static GPU arena, culminating in a torch.compile-style Transformer block."
-color = "#6a5acd"
+art = "beacon"
+color = "#6b51d3"
 requires = ["fusion-and-memory-planning", "wgsl-ml-kernels"]
 problems = [
     "forge-index-lowering",

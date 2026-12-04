@@ -2,7 +2,8 @@ id = "gpu-execution-model"
 title = "Lockstep"
 name = "GPU Execution Model"
 summary = "Workgroups, coalesced global loads, 32-bank shared memory, tree reductions, Blelloch scans, register tiling, and CUTLASS XOR bank swizzling."
-color = "#d4731a"
+art = "rowing"
+color = "#e98325"
 requires = []
 problems = [
     "gpu-thread-indexing",

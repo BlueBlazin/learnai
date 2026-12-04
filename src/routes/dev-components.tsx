@@ -317,7 +317,7 @@ function sampleCurriculum(status: SampleStatus, modules = MODULE_TRACKS.map((tra
     [
       {
         id: "sample",
-        title: "Inference and serving",
+        title: "Inference and Serving",
         description:
           "Everything between trained weights and a served answer: tokenizing, the forward pass, sampling, caching, quantization, and serving.",
         modules,

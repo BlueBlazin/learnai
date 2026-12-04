@@ -492,6 +492,18 @@ fn the_shipped_skills_load_without_issues_and_build_downward() {
     assert_eq!(skills.len(), 33);
 
     for skill in &skills {
+        let art = skill
+            .art
+            .as_deref()
+            .unwrap_or_else(|| panic!("{} has no art", skill.id));
+        let art_path = root.join("src/assets/skills").join(format!("{art}.webp"));
+        assert!(
+            art_path.is_file(),
+            "{} references missing art file {}",
+            skill.id,
+            art_path.display()
+        );
+        assert!(skill.color.is_some(), "{} has no color", skill.id);
         for required in &skill.requires {
             let above = skills
                 .iter()

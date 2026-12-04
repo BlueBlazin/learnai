@@ -2,7 +2,8 @@ id = "tensor-kernels"
 title = "Full Stride"
 name = "Tensor Kernels"
 summary = "Broadcasting, reshapes, dtypes, elementwise kernels, in-place overlap checks, reductions, and batched matrix multiplication."
-color = "#b92836"
+art = "stride"
+color = "#dc3d4b"
 requires = ["strided-views"]
 problems = [
     "dyad-expand-broadcast",

@@ -188,5 +188,155 @@
     },
     "scene": "the traveler forages at a tall berry bush, seen in three-quarter view from the side, standing and reaching up with one hand to pick a single berry while the other hand holds a small open pouch at the waist. The bush carries a scatter of round berries among plain leaf shapes. Rolling hills behind.",
     "inks": "The sky is the light moss green tint. The rolling hills are full moss green. The bush is blue-black with a few steel blue leaf shapes. The berries are off-white. The nearest ground is blue-black."
+  },
+  {
+    "slug": "survey",
+    "label": "Flat Ground (Strided Views)",
+    "accent": {
+      "name": "crimson",
+      "hex": "#c83242"
+    },
+    "scene": "the traveler stands on a flat desert mesa rim, seen in three-quarter view from the side and facing right, leaning slightly forward to sight across the flat plain through a plain surveying level mounted on a simple three-legged wooden tripod right in front of them, one hand steadying the instrument. Flat stepped mesas lie far behind.",
+    "inks": "The sky is the light crimson tint. The wide desert plain is full crimson. The distant mesas are steel blue. The tripod, surveying tube, and nearest ground are blue-black, with one off-white sunlit stripe across the plain."
+  },
+  {
+    "slug": "cairn",
+    "label": "By Hand (Manual Backpropagation)",
+    "accent": {
+      "name": "ember orange",
+      "hex": "#d95b1e"
+    },
+    "scene": "the traveler kneels on one knee on a rocky desert ridge, seen in three-quarter view from the side and facing right, carefully placing one flat stone with both hands onto the top of a neat waist-high stack of four flat cairn stones built on the ground in front of them. Low mesas stretch along the horizon behind.",
+    "inks": "The sky is full ember orange. A flat band of the light ember tint lies low above the mesas. The distant mesas are steel blue. The top stone in the traveler's hands is off-white; the lower cairn stones and ground are blue-black."
+  },
+  {
+    "slug": "stride",
+    "label": "Full Stride (Tensor Kernels)",
+    "accent": {
+      "name": "scarlet",
+      "hex": "#dc3d4b"
+    },
+    "scene": "the traveler marches briskly forward in a long determined stride from left to right across a bare highland ridge, seen in three-quarter view from the side: front leg reaching far ahead, back heel lifting, coat tails sweeping back, wooden walking stick carried briskly forward in one hand. Wide desert canyons lie far behind.",
+    "inks": "The sky is the light scarlet tint with one wide flat band of full scarlet low above the horizon. The broad ridge and canyon ground are full scarlet. Distant canyon mesas are steel blue. The nearest ground and walking stick are blue-black, with one off-white sunlit path edge."
+  },
+  {
+    "slug": "tracks",
+    "label": "Trace It Back (Reverse-Mode Autodiff)",
+    "accent": {
+      "name": "coral",
+      "hex": "#ed674a"
+    },
+    "scene": "the traveler bends forward at the waist on a wide smooth desert slope, seen in three-quarter view from the side and facing left to look back down the trail, one hand lowered toward a crisp curving line of flat footprints trailing down the dune behind them, the other hand braced on a planted walking stick. Low mesas sit far behind.",
+    "inks": "The desert slope is full coral and covers the lower half of the picture. The sky is the light coral tint. The footprints and one flat horizon cloud are off-white. The distant mesas are steel blue. The walking stick and nearest foreground rock are blue-black."
+  },
+  {
+    "slug": "canyon-steps",
+    "label": "Any Ground (Tensor Indexing and Devices)",
+    "accent": {
+      "name": "garnet",
+      "hex": "#b52840"
+    },
+    "scene": "the traveler climbs a flight of broad geometric stone steps cut straight up a steep desert canyon wall from lower left to upper right, seen in three-quarter view from the side and facing right: one boot planted firmly two steps above the other, one hand steadying the walking stick against an upper step. Open sky fills the upper left.",
+    "inks": "The sky is the light garnet tint. The steep canyon wall and steps are full garnet with crisp blue-black risers. Distant canyon cliffs are steel blue. The top edges of the stone steps are off-white."
+  },
+  {
+    "slug": "lantern",
+    "label": "Under the Hood (Autograd Engine Internals)",
+    "accent": {
+      "name": "royal purple",
+      "hex": "#743ec8"
+    },
+    "scene": "at dusk beside a sheer dark canyon rock wall, the traveler stands seen in three-quarter view from the side and facing right, raising one arm forward to hold up a simple camp lantern that casts a crisp flat off-white wedge of light onto the dark rock face ahead. A calm dusk sky with a thin crescent moon lies behind.",
+    "inks": "The dusk sky is full royal purple with one band of the light purple tint near the horizon. The rock wall and ground are blue-black with steel blue lit ledges. The lantern globe, the flat wedge of light, and the crescent moon are off-white."
+  },
+  {
+    "slug": "land-yacht",
+    "label": "At Full Tilt (Vectorized Backends)",
+    "accent": {
+      "name": "lemon gold",
+      "hex": "#ecc418"
+    },
+    "scene": "the traveler rides a tiny low three-wheeled desert land yacht speeding from left to right across a vast flat dry lake bed, seen from the side: seated low on the narrow frame, leaning back and pulling a taut rope with both hands while one tall crisp triangular sail towers above and billows forward. In this picture the traveler's back carries nothing. Flat desert mountains on the horizon.",
+    "inks": "The dry lake bed is full lemon gold and fills the lower half. The sky is the light lemon tint. The tall triangular sail is off-white with one steel blue panel. The yacht frame, wheels, rope, and distant mountains are blue-black."
+  },
+  {
+    "slug": "pitch-tent",
+    "label": "All of a Piece (Neural Nets from Scratch)",
+    "accent": {
+      "name": "amethyst",
+      "hex": "#8c54dc"
+    },
+    "scene": "the traveler stands on a wide evening plain beside a clean pitched triangular ridge tent, seen in three-quarter view from the side and facing right, leaning back slightly while pulling a taut guy rope with both hands to finish anchoring the tent. The rucksack rests beside the tent, so in this picture the traveler's back carries nothing. Low dark mesas behind.",
+    "inks": "The evening sky is full amethyst with one flat band of the light amethyst tint low on the horizon. The tent is off-white with a steel blue shaded side. The guy rope, tent poles, ground, and distant mesas are blue-black."
+  },
+  {
+    "slug": "sailing",
+    "label": "Full Sail (WebGPU Compute Shaders)",
+    "accent": {
+      "name": "marigold",
+      "hex": "#f2b01e"
+    },
+    "scene": "the traveler stands braced in a small plain sailboat gliding smoothly from left to right across calm sunlit water, seen from the side: one hand steering the wooden tiller behind and the other holding the sheet rope of one tall crisp triangular sail filled with wind. In this picture the traveler's back carries nothing. A flat horizon and low headland far behind.",
+    "inks": "The calm water is full marigold with three long flat off-white wake ribbons. The sky is the light marigold tint. The billowing triangular sail is off-white. The boat hull, mast, tiller, and far headland are blue-black, with steel blue reflections."
+  },
+  {
+    "slug": "plumb-line",
+    "label": "Blueprints (Compiler IR and Passes)",
+    "accent": {
+      "name": "cobalt blue",
+      "hex": "#2578e0"
+    },
+    "scene": "the traveler stands straight on a flat cut-stone terrace above a misty valley, seen in three-quarter view from the side and facing right, holding one arm outstretched at shoulder height so a crisp vertical plumb-line string and pointed plumb weight hang straight down against the bright valley sky while studying its alignment. Layered misty hills behind.",
+    "inks": "The sky and misty valley are full cobalt blue and the light cobalt tint in crisp flat bands. Distant hills are steel blue. The terrace ledge and plumb weight are blue-black. The vertical plumb-line string and one flat horizon mist band are off-white."
+  },
+  {
+    "slug": "rowing",
+    "label": "Lockstep (GPU Execution Model)",
+    "accent": {
+      "name": "tangerine",
+      "hex": "#e98325"
+    },
+    "scene": "the traveler sits in a sleek narrow wooden rowboat gliding from left to right across a wide calm river in afternoon light, seen from the side, leaning back in crisp rhythmic motion while pulling a long straight oar through the water with both hands, leaving flat off-white ripple streaks behind. In this picture the traveler's back carries nothing. Low misty jungle cliffs on the far bank.",
+    "inks": "The wide river is full tangerine with crisp flat off-white ripple lines. The sky is the light tangerine tint. The far forested cliffs are steel blue. The narrow rowboat and long oars are blue-black."
+  },
+  {
+    "slug": "keystone",
+    "label": "Tight Fit (Fusion and Memory Planning)",
+    "accent": {
+      "name": "jade teal",
+      "hex": "#1da595"
+    },
+    "scene": "the traveler stands beside a low half-built semicircular stone arch in a quiet misty forest clearing, seen in three-quarter view from the side and facing right, lifting a single crisp wedge-shaped keystone block cleanly with both hands up toward the center gap at the top of the arch. Layered misty ridges behind.",
+    "inks": "The clearing and misty sky are full jade teal and the light teal tint in crisp flat bands. The distant hills are steel blue. The curved stone arch and ground are blue-black with steel blue facets. The wedge-shaped keystone block in the traveler's hands is off-white."
+  },
+  {
+    "slug": "chisel",
+    "label": "Bare Metal (WGSL ML Kernels)",
+    "accent": {
+      "name": "ruby crimson",
+      "hex": "#c82f41"
+    },
+    "scene": "the traveler kneels on one knee beside a flat waist-high cut-stone block on a bare ridge at dusk, seen in three-quarter view from the side and facing right, steadying a plain straight chisel against the edge of the stone with one hand while raising a heavy mallet high with the other hand to strike cleanly. Dark hills stretch quietly behind.",
+    "inks": "The dusk sky is full ruby crimson with one crisp flat band of the light crimson tint along the horizon. Distant hills are steel blue. The stone block, ground, and chisel are blue-black with steel blue top facets. The mallet head and one crisp horizon streak are off-white."
+  },
+  {
+    "slug": "masonry",
+    "label": "Block Craft (Triton ML Kernels)",
+    "accent": {
+      "name": "rose crimson",
+      "hex": "#de4364"
+    },
+    "scene": "the traveler stands beside a neat stepped wall of large square cut-stone blocks on a highland terrace, seen in three-quarter view from the side and facing right, setting one clean square stone block squarely into place on top of the wall with both hands. Calm layered cloud-forest hills lie behind.",
+    "inks": "The sky is full rose crimson with one wide flat band of the light rose tint low above the hills. Distant hills are steel blue. The stepped stone wall and ground are blue-black with steel blue block faces. The square stone block in the traveler's hands is off-white."
+  },
+  {
+    "slug": "beacon",
+    "label": "The Forge (GPU Compiler Codegen)",
+    "accent": {
+      "name": "slate violet",
+      "hex": "#6b51d3"
+    },
+    "scene": "at night on a high dark stone temple ridge above a flat sea of clouds, the traveler stands seen in three-quarter view from the side and facing right, reaching forward with a long wooden torch to light a tall stone signal brazier standing in front of them; one crisp flat vertical flame rises from the brazier under a thin crescent moon and four flat stars.",
+    "inks": "The moonlit sea of clouds and wide lower sky band are full slate violet and the light violet tint. The upper night sky, stone ridge, and brazier stand are blue-black. Distant cloud ridges are steel blue. The tall brazier flame, torch tip, crescent moon, and stars are off-white."
   }
 ]

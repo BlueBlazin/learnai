@@ -12,7 +12,7 @@ export interface FixtureArea {
 export const FIXTURE_AREAS: FixtureArea[] = [
   {
     id: "inference-and-serving",
-    title: "Inference and serving",
+    title: "Inference and Serving",
     description:
       "Everything between trained weights and a served answer: tokenizing, the forward pass, sampling, caching, quantization, and serving.",
     modules: FIXTURE_TRACKS.map((track) => track.id),

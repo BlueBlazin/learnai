@@ -9,8 +9,8 @@ architectures, foundational ML systems from scratch, and ML compilers and GPU ke
 through LeetCode-style practice problems. You write solutions in PyTorch, JAX, MLX, or
 plain Python, and a local judge runs them against public and hidden tests.
 
-The catalog has 366 problems in 31 tracks across four areas: Inference and serving,
-Model architectures, From Scratch (building a PyTorch-faithful strided tensor library,
+The catalog has 366 problems in 31 tracks across four areas: Inference and Serving,
+Model Architectures, From Scratch (building a PyTorch-faithful strided tensor library,
 manual backpropagation, a reverse-mode autodiff engine, and vectorized NumPy and WebGPU
 WGSL backends), and ML Compilers and GPU Kernels (building a standalone `torch.fx`-to-WGSL
 compiler alongside WGSL and Triton GPU kernels), with a core list of problems in each
