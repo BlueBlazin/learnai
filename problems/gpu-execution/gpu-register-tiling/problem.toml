@@ -10,4 +10,4 @@ tags = ["gpu", "register-tiling", "thread-coarsening", "vectorization", "vec4", 
 prerequisites = ["gpu-memory-coalescing"]
 requires = "webgpu"
 entry = ["coarsened_grid", "fused_axpy_bias_relu_vec4"]
-time_limit_s = 15
+time_limit_s = 25

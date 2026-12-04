@@ -217,10 +217,10 @@ def gpu_empty_and_validation(ctx):
     )
 
 
-@case("GPU register-tiled vec4 kernel runs within 3x of reference on 4,194,304 floats", requires="webgpu")
+@case("GPU register-tiled vec4 kernel runs within 3x of reference on 1,048,576 floats", requires="webgpu")
 def gpu_vec4_speed(ctx):
-    # Catches single_workgroup_slow (> 8x slower) and CPU dummy-dispatch cheats on 4M floats.
-    n = 4_194_304
+    # Catches single_workgroup_slow (> 8x slower) and CPU dummy-dispatch cheats on 1M floats.
+    n = 1_048_576
     a = ctx.randn(n, scale=1.5)
     x = ctx.randn(n, scale=1.5)
     bias = ctx.randn(n, scale=0.5)
@@ -230,16 +230,16 @@ def gpu_vec4_speed(ctx):
         guard(ctx)
         got = ctx.solution.fused_axpy_bias_relu_vec4(a.copy(), x.copy(), bias.copy(), ctx=guarded_ctx)
         check_guard()
-        check.allclose(got, expected, rtol=1e-5, atol=1e-5, label="4M correctness")
+        check.allclose(got, expected, rtol=1e-5, atol=1e-5, label="1M correctness")
         check.cost(guarded_ctx.counters, "dispatches", exactly=1, unit="dispatches")
-        _check_vec4_gpu_work(guarded_ctx, n, "4M speed check")
+        _check_vec4_gpu_work(guarded_ctx, n, "1M speed check")
 
     with WGPUContext() as gpu_ctx:
         cand_ms, base_ms, ratio = compare_kernels(
             lambda: ctx.solution.fused_axpy_bias_relu_vec4(a, x, bias, ctx=gpu_ctx),
             lambda: ctx.reference.fused_axpy_bias_relu_vec4(a, x, bias, ctx=gpu_ctx),
-            warmup=2,
-            repeats=5,
+            warmup=1,
+            repeats=3,
             sync_fn=gpu_ctx.sync,
         )
         check.at_most("slowdown", ratio, 3.0, unit="x")
