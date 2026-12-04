@@ -1,0 +1,17 @@
+id = "fusion-and-memory-planning"
+title = "Tight Fit"
+name = "Fusion and Memory Planning"
+summary = "Cycle-free operator fusion across elementwise chains, reductions, and matmul epilogues, paired with view-aliased liveness, static arena packing, and rematerialization."
+color = "#1e938a"
+requires = ["compiler-ir-and-passes"]
+problems = [
+    "forge-fusion-legality",
+    "forge-elementwise-fusion",
+    "forge-reduction-fusion",
+    "forge-matmul-epilogue",
+    "forge-liveness",
+    "forge-memory-planner",
+    "forge-rematerialization",
+]
+row = 12
+x = 280

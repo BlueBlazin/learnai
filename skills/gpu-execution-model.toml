@@ -1,0 +1,18 @@
+id = "gpu-execution-model"
+title = "Lockstep"
+name = "GPU Execution Model"
+summary = "Workgroups, coalesced global loads, 32-bank shared memory, tree reductions, Blelloch scans, register tiling, and CUTLASS XOR bank swizzling."
+color = "#d4731a"
+requires = []
+problems = [
+    "gpu-thread-indexing",
+    "gpu-memory-coalescing",
+    "gpu-shared-transpose",
+    "gpu-tree-reduction",
+    "gpu-prefix-scan",
+    "gpu-hierarchical-reduction",
+    "gpu-register-tiling",
+    "gpu-bank-swizzle",
+]
+row = 11
+x = 720

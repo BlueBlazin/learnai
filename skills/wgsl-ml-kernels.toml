@@ -1,0 +1,16 @@
+id = "wgsl-ml-kernels"
+title = "Bare Metal"
+name = "WGSL ML Kernels"
+summary = "Tiled and register-blocked GEMM, fused online softmax, fused RMSNorm, FlashAttention-2, and 4-bit quantized GEMV written directly in WGSL."
+color = "#c83e4d"
+requires = ["gpu-execution-model"]
+problems = [
+    "kernel-tiled-gemm",
+    "kernel-register-gemm",
+    "kernel-fused-softmax",
+    "kernel-fused-rmsnorm-residual",
+    "kernel-flash-attention",
+    "kernel-quantized-gemv",
+]
+row = 12
+x = 600

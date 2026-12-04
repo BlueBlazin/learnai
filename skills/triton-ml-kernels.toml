@@ -1,0 +1,13 @@
+id = "triton-ml-kernels"
+title = "Block Craft"
+name = "Triton ML Kernels"
+summary = "Block-level GPU kernels in Triton for L2-swizzled tiled GEMM, fused chunked cross-entropy, and FlashAttention-2."
+color = "#c83e4d"
+requires = ["gpu-execution-model"]
+problems = [
+    "triton-tiled-gemm",
+    "triton-fused-cross-entropy",
+    "triton-flash-attention",
+]
+row = 12
+x = 860

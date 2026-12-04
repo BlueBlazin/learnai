@@ -16,6 +16,8 @@ export interface InteractiveFigureProps {
 export const INTERACTIVE_FIGURES: Readonly<
   Record<string, LazyExoticComponent<ComponentType<InteractiveFigureProps>>>
 > = {
+  "arena-planner": lazy(() => import("./arena-planner")),
+  "bank-conflicts": lazy(() => import("./bank-conflicts")),
   "batch-window": lazy(() => import("./batch-window")),
   "broadcast-align": lazy(() => import("./broadcast-align")),
   "draft-overlap": lazy(() => import("./draft-overlap")),
