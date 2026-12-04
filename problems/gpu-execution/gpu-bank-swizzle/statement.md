@@ -69,7 +69,7 @@ In `gpu-shared-transpose`, adding `+1` column of padding (`tile[32][33]`) elimin
 | `Swizzle<5, 0, 5>` (word index) | 32x32 words | 0 | scalar word | `(1, 1)` |
 | `Swizzle<3, 2, 3>` (word) / `Swizzle<3, 4, 3>` (byte, SW128) | 8x32 words (8x128 B) | 0 | 16-byte `vec4` preserved | `(1, 1)` |
 
-![Shared-memory bank assignments across a 32x32 float32 tile and 32 warp lanes. Switch from Naive (stride 32) to +1 Padded and XOR Swizzle<5,0,5> under Column read, then check row 1's byte offset to see why XOR swizzling reaches 1-way access without breaking 16-byte row alignment.](interactive:bank-conflicts)
+![Bank map across a 32x32 float32 tile. Switch Naive, +1 Padded, and XOR Swizzle<5,0,5> under Column read to compare bank ways and 16-byte alignment.](interactive:bank-conflicts)
 
 > [!CHECK Why does `Swizzle<3, 4, 3>` on byte offsets equal `4 * Swizzle<3, 2, 3>` on 4-byte word indices?]
 > Multiplying a 4-byte word index by 4 shifts all bits left by 2. Increasing `m_base` from `2` to `4` leaves the same low 2 word bits plus the 2 byte-within-word bits untouched, while keeping `b_bits = 3` and `s_shift = 3` aligned to the exact same row bits `[9:7]` and `vec4` column bits `[6:4]`.
