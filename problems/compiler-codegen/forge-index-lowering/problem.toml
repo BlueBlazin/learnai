@@ -1,0 +1,14 @@
+id = "forge-index-lowering"
+title = "Affine Index Expression Lowering"
+track = "compiler-codegen"
+order = 10
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "property"]
+tags = ["compiler", "codegen", "indexing", "modular-indexing", "views", "wgsl"]
+prerequisites = ["forge-rematerialization"]
+requires = "cpu"
+entry = ["lower_broadcast_view", "lower_index_expr", "eval_index_expr"]
+time_limit_s = 10
+chain = "forge"

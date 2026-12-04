@@ -1,0 +1,14 @@
+id = "forge-wgsl-reduction"
+title = "Codegen for Fused Reduction Kernels"
+track = "compiler-codegen"
+order = 30
+difficulty = "hard"
+level = 1
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["compiler", "codegen", "wgsl", "webgpu", "reduction", "shared-memory", "rmsnorm", "softmax"]
+prerequisites = ["forge-wgsl-elementwise", "gpu-tree-reduction"]
+requires = "webgpu"
+entry = ["emit_reduction_wgsl", "pack_reduction_params"]
+time_limit_s = 10
+chain = "forge"

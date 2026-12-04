@@ -1,0 +1,14 @@
+id = "forge-wgsl-elementwise"
+title = "Codegen for Fused Elementwise Kernels"
+track = "compiler-codegen"
+order = 20
+difficulty = "medium"
+level = 2
+frameworks = ["python"]
+judges = ["numeric", "cost"]
+tags = ["compiler", "codegen", "wgsl", "webgpu", "elementwise", "single-arena"]
+prerequisites = ["forge-index-lowering", "gpu-memory-coalescing"]
+requires = "webgpu"
+entry = ["emit_elementwise_wgsl", "pack_elementwise_params", "run_wgsl_kernel"]
+time_limit_s = 10
+chain = "forge"
