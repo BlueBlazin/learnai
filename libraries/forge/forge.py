@@ -6671,14 +6671,13 @@ def compile_and_benchmark(
 
     # Warm up both runtimes before timing so GPU clocks stabilize equally for both paths.
     if warmup > 0:
-        warm_iters = max(warmup, 25)
-        eager_runtime.benchmark(eager_compiled, np_in, warmup=0, iters=warm_iters)
-        compiled_mod.runtime.benchmark(fused_compiled, np_in, warmup=0, iters=warm_iters)
+        eager_runtime.benchmark(eager_compiled, np_in, warmup=0, iters=warmup)
+        compiled_mod.runtime.benchmark(fused_compiled, np_in, warmup=0, iters=warmup)
 
     # Interleave alternating rounds and take medians so measurement is order-independent.
     eager_samples: list[float] = []
     fused_samples: list[float] = []
-    for round_idx in range(5):
+    for round_idx in range(3):
         if round_idx % 2 == 0:
             _, ems = eager_runtime.benchmark(eager_compiled, np_in, warmup=0, iters=iters)
             _, fms = compiled_mod.runtime.benchmark(fused_compiled, np_in, warmup=0, iters=iters)

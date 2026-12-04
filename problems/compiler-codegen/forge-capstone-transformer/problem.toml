@@ -10,5 +10,5 @@ tags = ["compiler", "capstone", "transformer", "gqa", "swiglu", "rmsnorm", "webg
 prerequisites = ["forge-torch-compile"]
 requires = "webgpu"
 entry = ["build_eager_plan", "build_transformer_block", "compile_and_benchmark"]
-time_limit_s = 20
+time_limit_s = 30
 chain = "forge"

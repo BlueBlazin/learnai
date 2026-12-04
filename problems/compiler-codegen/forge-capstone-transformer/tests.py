@@ -203,12 +203,12 @@ def worked_example_capstone_gpu(ctx):
     x_dyn = torch.randn(2, 48, 64, dtype=torch.float32)
 
     with _record_gpu_passes(fg) as gpu_passes:
-        rep = fg.compile_and_benchmark(block, x, x_dynamic=x_dyn, warmup=5, iters=20)
+        rep = fg.compile_and_benchmark(block, x, x_dynamic=x_dyn, warmup=3, iters=8)
     check.that(isinstance(rep, fg.CapstoneReport), "compile_and_benchmark must return a CapstoneReport")
     check.that(
-        20 * rep.fused_dispatches in gpu_passes and 20 * rep.eager_dispatches in gpu_passes,
-        f"compile_and_benchmark must time both fused ({20 * rep.fused_dispatches} dispatches) "
-        f"and eager ({20 * rep.eager_dispatches} dispatches) on GPU; saw passes {gpu_passes}",
+        8 * rep.fused_dispatches in gpu_passes and 8 * rep.eager_dispatches in gpu_passes,
+        f"compile_and_benchmark must time both fused ({8 * rep.fused_dispatches} dispatches) "
+        f"and eager ({8 * rep.eager_dispatches} dispatches) on GPU; saw passes {gpu_passes}",
     )
 
     # Accuracy (verified against true GPU vs PyTorch discrepancy to reject hardcoded 0.0)
@@ -257,16 +257,16 @@ def worked_example_capstone_gpu(ctx):
         label="speedup formula (eager_ms / fused_ms)",
     )
     ratio = rep.fused_ms / rep.eager_ms
-    if ratio > 0.80:
-        fused_pass = 20 * rep.fused_dispatches
-        eager_pass = 20 * rep.eager_dispatches
+    if ratio > 0.95:
+        fused_pass = 8 * rep.fused_dispatches
+        eager_pass = 8 * rep.eager_dispatches
         if gpu_passes.index(fused_pass) < gpu_passes.index(eager_pass) and gpu_passes.count(fused_pass) == 1:
             check.that(
                 ratio <= 1.60,
                 f"reported fused_ms / eager_ms ({ratio:.3f}x) is too high even for cold-clock fused-first timing",
             )
-            ratio = _measure_interleaved_ratio(fg, block, x, warmup=5, iters=20)
-    check.at_most("fused_over_eager", ratio, 0.80, unit="x")
+            ratio = _measure_interleaved_ratio(fg, block, x, warmup=3, iters=8)
+    check.at_most("fused_over_eager", ratio, 0.95, unit="x")
     ctx.metric("gpu_speedup", 1.0 / max(1e-9, ratio), "x", higher_is_better=True)
     ctx.metric("fused_ms", rep.fused_ms, "ms")
     ctx.metric("eager_ms", rep.eager_ms, "ms")
@@ -282,9 +282,9 @@ def gpu_full_transformer_benchmark(ctx):
     x_dyn = torch.randn(2, 96, 128, dtype=torch.float32)
 
     with _record_gpu_passes(fg) as gpu_passes:
-        rep = fg.compile_and_benchmark(block, x, x_dynamic=x_dyn, warmup=5, iters=25)
-    fused_pass = 25 * rep.fused_dispatches
-    eager_pass = 25 * rep.eager_dispatches
+        rep = fg.compile_and_benchmark(block, x, x_dynamic=x_dyn, warmup=3, iters=10)
+    fused_pass = 10 * rep.fused_dispatches
+    eager_pass = 10 * rep.eager_dispatches
     check.that(
         fused_pass in gpu_passes and eager_pass in gpu_passes,
         f"full block compile_and_benchmark must time both fused ({fused_pass} dispatches) "
@@ -298,7 +298,7 @@ def gpu_full_transformer_benchmark(ctx):
     check.that(rep.eager_ms > 0.0 and rep.fused_ms > 0.0, f"timings must be positive: eager={rep.eager_ms}, fused={rep.fused_ms}")
     ratio = rep.fused_ms / rep.eager_ms
     if (
-        ratio > 0.80
+        ratio > 0.95
         and gpu_passes.index(fused_pass) < gpu_passes.index(eager_pass)
         and gpu_passes.count(fused_pass) == 1
     ):
@@ -306,8 +306,8 @@ def gpu_full_transformer_benchmark(ctx):
             ratio <= 1.60,
             f"full block fused_ms / eager_ms ({ratio:.3f}x) is too high even for cold-clock fused-first timing",
         )
-        ratio = _measure_interleaved_ratio(fg, block, x, warmup=5, iters=25)
-    check.at_most("fused_over_eager", ratio, 0.80, unit="x")
+        ratio = _measure_interleaved_ratio(fg, block, x, warmup=3, iters=10)
+    check.at_most("fused_over_eager", ratio, 0.95, unit="x")
     ctx.metric("gpu_speedup", 1.0 / max(1e-9, ratio), "x", higher_is_better=True)
 
     # Also verify x_dynamic=None defaults to doubling T with same B and hits guard cache

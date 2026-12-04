@@ -224,3 +224,113 @@ def test_wgpu_run_kernel_and_convenience_wrappers():
         buf_a.free()
         buf_b.free()
         buf_out.free()
+
+
+@pytest.mark.skipif(not webgpu_available(), reason="requires a WebGPU adapter")
+def test_wgpu_tiled_gemm_and_uint32_quantized_gemv_portable():
+    """Smoke-test 2-D padded workgroup GEMM and uint32 nibble-unpack GEMV across backends."""
+    gemm_wgsl = """
+struct Dims { m: u32, k: u32, n: u32, _pad: u32 };
+@group(0) @binding(0) var<storage, read> a_buf: array<f32>;
+@group(0) @binding(1) var<storage, read> b_buf: array<f32>;
+@group(0) @binding(2) var<storage, read_write> c_buf: array<f32>;
+@group(0) @binding(3) var<uniform> dims: Dims;
+var<workgroup> tile_a: array<array<f32, 17>, 16>;
+var<workgroup> tile_b: array<array<f32, 17>, 16>;
+@compute @workgroup_size(16, 16, 1)
+fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+    let row: u32 = wid.y * 16u + lid.y;
+    let col: u32 = wid.x * 16u + lid.x;
+    var acc: f32 = 0.0;
+    let num_tiles: u32 = (dims.k + 15u) / 16u;
+    for (var t: u32 = 0u; t < num_tiles; t = t + 1u) {
+        let a_col: u32 = t * 16u + lid.x;
+        let b_row: u32 = t * 16u + lid.y;
+        if (row < dims.m && a_col < dims.k) { tile_a[lid.y][lid.x] = a_buf[row * dims.k + a_col]; }
+        else { tile_a[lid.y][lid.x] = 0.0; }
+        if (b_row < dims.k && col < dims.n) { tile_b[lid.y][lid.x] = b_buf[b_row * dims.n + col]; }
+        else { tile_b[lid.y][lid.x] = 0.0; }
+        workgroupBarrier();
+        for (var i: u32 = 0u; i < 16u; i = i + 1u) { acc = acc + tile_a[lid.y][i] * tile_b[i][lid.x]; }
+        workgroupBarrier();
+    }
+    if (row < dims.m && col < dims.n) { c_buf[row * dims.n + col] = acc; }
+}
+"""
+    a = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=np.float32)
+    b = np.array([[1.0, 0.0, 2.0, -1.0], [0.0, 1.0, 1.0, 2.0], [2.0, -1.0, 0.0, 1.0]], dtype=np.float32)
+    with WGPUContext() as ctx:
+        (got_c,) = ctx.run_kernel(
+            gemm_wgsl,
+            inputs=[a, b],
+            output_specs=[((2, 4), np.float32)],
+            workgroups=(1, 1, 1),
+            uniforms=pack_u32(2, 3, 4),
+        )
+        np.testing.assert_allclose(got_c, a @ b, rtol=1e-4, atol=1e-4)
+
+        gemv_wgsl = """
+struct Params { N: u32, K: u32, group_size: u32, num_groups: u32 };
+@group(0) @binding(0) var<storage, read> x_in: array<f32>;
+@group(0) @binding(1) var<storage, read> w_packed: array<u32>;
+@group(0) @binding(2) var<storage, read> scales: array<f32>;
+@group(0) @binding(3) var<storage, read> biases: array<f32>;
+@group(0) @binding(4) var<storage, read_write> y_out: array<f32>;
+@group(0) @binding(5) var<uniform> params: Params;
+var<workgroup> ssum: array<f32, 256>;
+@compute @workgroup_size(256, 1, 1)
+fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+    let row: u32 = wid.x;
+    let tid: u32 = lid.x;
+    let num_words: u32 = params.K / 8u;
+    var acc: f32 = 0.0;
+    if (row < params.N) {
+        for (var w_idx: u32 = tid; w_idx < num_words; w_idx = w_idx + 256u) {
+            let word: u32 = w_packed[row * num_words + w_idx];
+            let k_base: u32 = w_idx * 8u;
+            let g: u32 = k_base / params.group_size;
+            let sc: f32 = scales[row * params.num_groups + g];
+            let bi: f32 = biases[row * params.num_groups + g];
+            acc = acc
+                + x_in[k_base + 0u] * (f32(word & 0xFu) * sc + bi)
+                + x_in[k_base + 1u] * (f32((word >> 4u) & 0xFu) * sc + bi)
+                + x_in[k_base + 2u] * (f32((word >> 8u) & 0xFu) * sc + bi)
+                + x_in[k_base + 3u] * (f32((word >> 12u) & 0xFu) * sc + bi)
+                + x_in[k_base + 4u] * (f32((word >> 16u) & 0xFu) * sc + bi)
+                + x_in[k_base + 5u] * (f32((word >> 20u) & 0xFu) * sc + bi)
+                + x_in[k_base + 6u] * (f32((word >> 24u) & 0xFu) * sc + bi)
+                + x_in[k_base + 7u] * (f32((word >> 28u) & 0xFu) * sc + bi);
+        }
+    }
+    ssum[tid] = acc;
+    workgroupBarrier();
+    var s: u32 = 128u;
+    loop {
+        if (s == 0u) { break; }
+        if (tid < s) { ssum[tid] = ssum[tid] + ssum[tid + s]; }
+        workgroupBarrier();
+        s = s >> 1u;
+    }
+    if (row < params.N && tid == 0u) { y_out[row] = ssum[0]; }
+}
+"""
+        w_packed = np.array([[0x61C590E3, 0xAD7B482F], [0x76543210, 0xFEDCBA98]], dtype=np.uint32)
+        scales = np.array([[0.25, 0.5], [0.1, 0.2]], dtype=np.float32)
+        biases = np.array([[-1.0, -2.0], [-0.5, -1.5]], dtype=np.float32)
+        x = np.arange(1, 17, dtype=np.float32) * np.float32(0.25)
+        (got_y,) = ctx.run_kernel(
+            gemv_wgsl,
+            inputs=[x, w_packed, scales, biases],
+            output_specs=[((2,), np.float32)],
+            workgroups=(2, 1, 1),
+            uniforms=pack_u32(2, 16, 8, 2),
+        )
+        codes = np.array(
+            [
+                [3, 14, 0, 9, 5, 12, 1, 6, 15, 2, 8, 4, 11, 7, 13, 10],
+                [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+            ],
+            dtype=np.float32,
+        )
+        expected_y = (codes * np.repeat(scales, 8, axis=1) + np.repeat(biases, 8, axis=1)) @ x
+        np.testing.assert_allclose(got_y, expected_y, rtol=1e-4, atol=1e-4)

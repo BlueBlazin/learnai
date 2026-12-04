@@ -19,41 +19,39 @@ struct Dims {
 @group(0) @binding(2) var<storage, read_write> c_buf: array<f32>;
 @group(0) @binding(3) var<uniform> dims: Dims;
 
-var<workgroup> tile_a: array<f32, 272>;
-var<workgroup> tile_b: array<f32, 272>;
+var<workgroup> tile_a: array<array<f32, 17>, 16>;
+var<workgroup> tile_b: array<array<f32, 17>, 16>;
 
 @compute @workgroup_size(16, 16, 1)
 fn main(
     @builtin(workgroup_id) wid: vec3<u32>,
     @builtin(local_invocation_id) lid: vec3<u32>,
 ) {
-    let row = wid.y * 16u + lid.y;
-    let col = wid.x * 16u + lid.x;
-    let lidx = lid.y * 17u + lid.x;
-    let row_off = lid.y * 17u;
+    let row: u32 = wid.y * 16u + lid.y;
+    let col: u32 = wid.x * 16u + lid.x;
 
     var acc: f32 = 0.0;
-    let num_tiles = (dims.k + 15u) / 16u;
+    let num_tiles: u32 = (dims.k + 15u) / 16u;
 
     for (var t: u32 = 0u; t < num_tiles; t = t + 1u) {
-        let a_col = t * 16u + lid.x;
-        let b_row = t * 16u + lid.y;
+        let a_col: u32 = t * 16u + lid.x;
+        let b_row: u32 = t * 16u + lid.y;
 
-        var va: f32 = 0.0;
         if (row < dims.m && a_col < dims.k) {
-            va = a_buf[row * dims.k + a_col];
+            tile_a[lid.y][lid.x] = a_buf[row * dims.k + a_col];
+        } else {
+            tile_a[lid.y][lid.x] = 0.0;
         }
-        var vb: f32 = 0.0;
         if (b_row < dims.k && col < dims.n) {
-            vb = b_buf[b_row * dims.n + col];
+            tile_b[lid.y][lid.x] = b_buf[b_row * dims.n + col];
+        } else {
+            tile_b[lid.y][lid.x] = 0.0;
         }
-        tile_a[lidx] = va;
-        tile_b[lidx] = vb;
 
         workgroupBarrier();
 
         for (var i: u32 = 0u; i < 16u; i = i + 1u) {
-            acc = fma(tile_a[row_off + i], tile_b[i * 17u + lid.x], acc);
+            acc = acc + tile_a[lid.y][i] * tile_b[i][lid.x];
         }
 
         workgroupBarrier();

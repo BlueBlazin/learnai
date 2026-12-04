@@ -26,27 +26,39 @@ fn main(
     @builtin(workgroup_id) wid: vec3<u32>,
     @builtin(local_invocation_id) lid: vec3<u32>,
 ) {
-    let row = wid.x;
-    if (row >= params.N) {
-        return;
-    }
-    let tid = lid.x;
-    let num_words = params.K / 8u;
-    let row_word_base = row * num_words;
-    let row_group_base = row * params.num_groups;
+    let row: u32 = wid.x;
+    let tid: u32 = lid.x;
+    let num_words: u32 = params.K / 8u;
+    let row_word_base: u32 = row * num_words;
+    let row_group_base: u32 = row * params.num_groups;
 
     var acc: f32 = 0.0;
-    for (var w_idx: u32 = tid; w_idx < num_words; w_idx = w_idx + 256u) {
-        let word = w_packed[row_word_base + w_idx];
-        let k_base = w_idx * 8u;
-        let g = k_base / params.group_size;
-        let sc = scales[row_group_base + g];
-        let bi = biases[row_group_base + g];
+    if (row < params.N) {
+        for (var w_idx: u32 = tid; w_idx < num_words; w_idx = w_idx + 256u) {
+            let word: u32 = w_packed[row_word_base + w_idx];
+            let k_base: u32 = w_idx * 8u;
+            let g: u32 = k_base / params.group_size;
+            let sc: f32 = scales[row_group_base + g];
+            let bi: f32 = biases[row_group_base + g];
 
-        for (var shift: u32 = 0u; shift < 8u; shift = shift + 1u) {
-            let code = f32((word >> (4u * shift)) & 0xFu);
-            let w_val = code * sc + bi;
-            acc = acc + x_in[k_base + shift] * w_val;
+            let c0: f32 = f32(word & 0xFu);
+            let c1: f32 = f32((word >> 4u) & 0xFu);
+            let c2: f32 = f32((word >> 8u) & 0xFu);
+            let c3: f32 = f32((word >> 12u) & 0xFu);
+            let c4: f32 = f32((word >> 16u) & 0xFu);
+            let c5: f32 = f32((word >> 20u) & 0xFu);
+            let c6: f32 = f32((word >> 24u) & 0xFu);
+            let c7: f32 = f32((word >> 28u) & 0xFu);
+
+            acc = acc
+                + x_in[k_base + 0u] * (c0 * sc + bi)
+                + x_in[k_base + 1u] * (c1 * sc + bi)
+                + x_in[k_base + 2u] * (c2 * sc + bi)
+                + x_in[k_base + 3u] * (c3 * sc + bi)
+                + x_in[k_base + 4u] * (c4 * sc + bi)
+                + x_in[k_base + 5u] * (c5 * sc + bi)
+                + x_in[k_base + 6u] * (c6 * sc + bi)
+                + x_in[k_base + 7u] * (c7 * sc + bi);
         }
     }
 
@@ -65,7 +77,7 @@ fn main(
         s = s >> 1u;
     }
 
-    if (tid == 0u) {
+    if (row < params.N && tid == 0u) {
         y_out[row] = ssum[0];
     }
 }
